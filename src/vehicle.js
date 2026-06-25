@@ -150,6 +150,8 @@ export class Vehicle {
     // Drivetrain state
     this.gearIndex = 0; // 0-based into GEAR_RATIOS
     this.reverse = false;
+    this.neutral = false; // no drive coupling (manual mode)
+    this._seqGear = 1; // sequential selector: -1=R, 0=N, 1..6=gears (manual mode)
     this.rpm = this.cfg.idleRpm;
     this.engineOmega = this.cfg.idleRpm / RPM; // engine speed (rad/s), its own state
     this.clutchPedal = 0; // 0 = released/engaged, 1 = fully depressed
@@ -207,13 +209,39 @@ export class Vehicle {
     ];
   }
 
-  // Switch between automated-manual (stall-proof) and full manual (stallable).
+  // Switch between automated-manual (stall-proof) and full manual (stallable +
+  // you row the gears yourself).
   setManualMode(on) {
     this.manualMode = on;
-    if (!on) {
+    if (on) {
+      // Neutral when stopped (safe), otherwise hold the current gear.
+      this._seqGear = this.speed < 1 ? 0 : this.reverse ? -1 : this.gearIndex + 1;
+      this._applySeqGear();
+    } else {
       this.engineRunning = true; // automated mode is always running
       this._starterTimer = 0;
+      this.neutral = false;
+      this.mode = "forward";
     }
+  }
+
+  // Sequential shifter (manual mode): R(-1) - N(0) - 1..6.
+  shiftUp() {
+    if (this.manualMode && this._seqGear < GEAR_RATIOS.length) {
+      this._seqGear++;
+      this._applySeqGear();
+    }
+  }
+  shiftDown() {
+    if (this.manualMode && this._seqGear > -1) {
+      this._seqGear--;
+      this._applySeqGear();
+    }
+  }
+  _applySeqGear() {
+    this.reverse = this._seqGear === -1;
+    this.neutral = this._seqGear === 0;
+    if (this._seqGear >= 1) this.gearIndex = this._seqGear - 1;
   }
 
   // Crank the starter. Only relevant in manual mode when the engine is dead.
@@ -249,6 +277,9 @@ export class Vehicle {
     this.steer = this.steerAngle = this.steerAngleL = this.steerAngleR = 0;
     this.gearIndex = 0;
     this.reverse = false;
+    this.neutral = false;
+    this._seqGear = this.manualMode ? 0 : 1;
+    this._applySeqGear();
     this.mode = "forward";
     this._prevW = this._prevS = false;
     this._throttleAmt = this._brakeAmt = 0;
@@ -277,6 +308,14 @@ export class Vehicle {
     const Sedge = S && !this._prevS;
     this._prevW = W;
     this._prevS = S;
+
+    if (this.manualMode) {
+      // Gear (including reverse) is selected with the shifter, not the pedals.
+      this._throttleAmt = controls.throttle;
+      this._brakeAmt = controls.brake;
+      this.reverse = this._seqGear === -1;
+      return;
+    }
 
     const stopped = this.speed < 0.8 && Math.abs(vLong) < 0.8;
     if (stopped) {
@@ -372,10 +411,11 @@ export class Vehicle {
     this.rpm = Math.max(c.idleRpm, this.engineOmega * RPM);
     const revLimit = this.rpm > c.redlineRpm ? Math.max(0, 1 - (this.rpm - c.redlineRpm) / 500) : 1;
 
-    // Auto shift (forward gears only) from actual road speed.
+    // Auto shift (forward gears only) from actual road speed -- automated mode
+    // only; in full manual you row the gears yourself.
     const groundRpm = (Math.abs(vLong) / c.wheelRadius) * Math.abs(totalRatio) * RPM;
     this.shiftTimer -= h;
-    if (!this.reverse && this.shiftTimer <= 0) {
+    if (!this.manualMode && !this.reverse && this.shiftTimer <= 0) {
       if (groundRpm > c.upshiftRpm && vLong > 0.5 && this.gearIndex < GEAR_RATIOS.length - 1) {
         this.gearIndex++;
         this.shiftTimer = 0.4;
@@ -430,10 +470,12 @@ export class Vehicle {
       if (this.speed < 1.5 && throttleAmt < 0.02) engagement = 0; // hold the clutch in at rest
     }
     if (this.shiftTimer > 0) engagement *= clamp(1 - this.shiftTimer / 0.25, 0, 1); // dip during a shift
+    if (this.neutral) engagement = 0; // neutral: drivetrain disconnected
     const cap = c.clutchMaxTorque * engagement;
 
     const slip = this.engineOmega - omegaTI;
     const running = this.engineRunning && this._starterTimer <= 0;
+    const flywheelInertia = Math.max(0.04, c.flywheelMass * FLYWHEEL_R2);
     let axleDriveTorque;
     if (this._starterTimer > 0) {
       // Cranking: the clutch passes only the starter's (limited) torque to the
@@ -443,15 +485,18 @@ export class Vehicle {
       axleDriveTorque = tClutch * totalRatio * c.driveEfficiency;
       this.clutchSlipping = false;
     } else if (Math.abs(CLUTCH_STIFF * slip) <= cap && omegaTI >= idleOmega && running) {
-      // Clutch holds: engine and wheels turn together.
+      // Clutch holds: engine and wheels turn together. The flywheel's reflected
+      // inertia resists axle acceleration -> a heavier flywheel picks up lazily
+      // AND coasts longer off-throttle (less engine braking on the car).
       this.engineOmega = Math.max(idleOmega, omegaTI);
       this.clutchSlipping = false;
-      axleDriveTorque = engineTorque * totalRatio * c.driveEfficiency;
+      const engineAngAccel = (this._ax / c.wheelRadius) * totalRatio; // from last step
+      axleDriveTorque =
+        (engineTorque - flywheelInertia * engineAngAccel) * totalRatio * c.driveEfficiency;
     } else {
       // Clutch slips: capacity-limited torque, engine spins on its own. The
       // flywheel inertia sets how fast it revs (and how easily it stalls).
       const tClutch = clamp(CLUTCH_STIFF * slip, -cap, cap);
-      const flywheelInertia = Math.max(0.04, c.flywheelMass * FLYWHEEL_R2);
       this.engineOmega += (h * (engineTorque - tClutch)) / flywheelInertia;
       if (!this.manualMode) {
         this.engineOmega = Math.max(idleOmega, this.engineOmega); // automated mode can't stall
@@ -664,6 +709,9 @@ export class Vehicle {
 
   // Readable gear label for the HUD.
   get gearLabel() {
+    if (this.manualMode) {
+      return this._seqGear === -1 ? "R" : this._seqGear === 0 ? "N" : String(this._seqGear);
+    }
     if (this.reverse) return "R";
     if (this.speed < 0.4 && this.localVx < 0.4) return "N";
     return String(this.gearIndex + 1);

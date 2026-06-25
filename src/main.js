@@ -34,7 +34,7 @@ input.onFirstKey = () => {
 };
 
 // ---- HUD toggles (overlays + sound + gearbox mode) ------------------------
-const overlays = { forces: true, velocity: true };
+const overlays = { forces: false, velocity: false };
 let startBtn; // engine-start button, updated each frame in updateHud
 setupToggles();
 
@@ -73,6 +73,14 @@ function setupToggles() {
   window.addEventListener("keydown", (e) => {
     if (e.code === "KeyI") {
       vehicle.startEngine();
+      return;
+    }
+    if (e.code === "KeyE" && !e.repeat) {
+      vehicle.shiftUp(); // sequential up (manual mode)
+      return;
+    }
+    if (e.code === "KeyQ" && !e.repeat) {
+      vehicle.shiftDown(); // sequential down (manual mode)
       return;
     }
     const d = defs.find((x) => x.code === e.code);
