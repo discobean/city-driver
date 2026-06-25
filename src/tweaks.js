@@ -31,8 +31,11 @@ const GROUPS = [
   {
     title: "Differential (LSD)",
     items: [
-      { key: "diffLock", label: "LSD lock", min: 0, max: 1, step: 0.05, fmt: (v) => `${(v * 100).toFixed(0)}%` },
-      { key: "diffPreload", label: "Preload", min: 0, max: 400, step: 10, fmt: (v) => `${v} Nm` },
+      { key: "diffLock", label: "Axle LSD lock", min: 0, max: 1, step: 0.05, fmt: (v) => `${(v * 100).toFixed(0)}%` },
+      { key: "diffPreload", label: "Axle preload", min: 0, max: 400, step: 10, fmt: (v) => `${v} Nm` },
+      { key: "centerBias", label: "AWD front bias", min: 0, max: 1, step: 0.05, fmt: (v) => `${(v * 100).toFixed(0)}% F` },
+      { key: "centerLock", label: "AWD centre lock", min: 0, max: 1, step: 0.05, fmt: (v) => `${(v * 100).toFixed(0)}%` },
+      { key: "centerPreload", label: "AWD centre preload", min: 0, max: 400, step: 10, fmt: (v) => `${v} Nm` },
     ],
   },
   {

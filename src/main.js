@@ -60,6 +60,19 @@ function setupToggles() {
     bar.appendChild(btn);
   }
 
+  // Drive-layout cycle (RWD -> FWD -> AWD).
+  const layoutBtn = document.createElement("button");
+  layoutBtn.className = "ov-btn";
+  const syncLayout = () => (layoutBtn.innerHTML = `Drive: <b>${vehicle.driveLayout}</b><kbd>L</kbd>`);
+  const cycleLayout = () => {
+    const order = ["RWD", "FWD", "AWD"];
+    vehicle.setLayout(order[(order.indexOf(vehicle.driveLayout) + 1) % order.length]);
+    syncLayout();
+  };
+  layoutBtn.addEventListener("click", cycleLayout);
+  syncLayout();
+  bar.appendChild(layoutBtn);
+
   // Engine-start button (momentary).
   startBtn = document.createElement("button");
   startBtn.className = "ov-btn ov-start";
@@ -73,6 +86,10 @@ function setupToggles() {
   window.addEventListener("keydown", (e) => {
     if (e.code === "KeyI") {
       vehicle.startEngine();
+      return;
+    }
+    if (e.code === "KeyL") {
+      cycleLayout();
       return;
     }
     const d = defs.find((x) => x.code === e.code);

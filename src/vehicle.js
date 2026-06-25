@@ -8,8 +8,9 @@
 // from open to fully locked (the "LSD"). Front wheels steer with Ackermann
 // geometry. SI units throughout: m, kg, N, Nm, rad, s.
 
-import { clamp, sign, approach, RPM } from "./utils.js";
-import { AutoGearbox, ManualGearbox } from "./transmission.js";
+import { clamp, approach, RPM } from "./utils.js";
+import { AutomatedManualGearbox, ManualGearbox } from "./transmission.js";
+import { RwdDriveline, makeDriveline } from "./driveline.js";
 
 const GRAVITY = 9.81;
 
@@ -80,9 +81,14 @@ export const DEFAULTS = {
   upshiftRpm: 6500,
   downshiftRpm: 2700,
 
-  // Differential / LSD (rear-wheel drive)
+  // Differential / LSD (per driven axle)
   diffLock: 0.3, // 0 = open, 1 = fully locked
   diffPreload: 60, // Nm always-on locking torque
+
+  // Centre diff / transfer case (only used by the AWD driveline)
+  centerBias: 0.4, // static FRONT torque fraction (0.4 = 40/60 front/rear)
+  centerLock: 0.3, // 0 = open centre, 1 = locked front-to-rear
+  centerPreload: 60, // Nm always-on centre locking torque
 
   // Brakes
   brakeTorque: 5500, // Nm total at full brake (strong enough to reach tire grip)
@@ -102,9 +108,8 @@ export const DEFAULTS = {
   steerSpeed: 3.4,
 };
 
-// Gear ratios + shift logic live in transmission.js now. These are the shared
-// drivetrain/engine constants the Vehicle owns.
-const DIFF_MAX_LOCK = 1400; // Nm max LSD locking torque at full lock
+// Gear ratios + shift logic live in transmission.js; the diffs/torque-split
+// live in driveline.js. These are the shared engine/clutch constants.
 const CLUTCH_STIFF = 600; // clutch lock stiffness (Nm per rad/s of slip)
 const FLYWHEEL_R2 = 0.02; // effective flywheel radius^2 (m^2): inertia = mass * this
 const STARTER_TORQUE = 190; // Nm the starter motor cranks with (kept below rear-tire grip so an in-gear crank lurches the car rather than spinning the tyres)
@@ -146,11 +151,13 @@ export class Vehicle {
     this.steerAngleL = 0;
     this.steerAngleR = 0;
 
-    // Drivetrain: the gearbox is a pluggable module (see transmission.js). It
-    // decides the gear/ratio + clutch policy; the Vehicle owns the engine, the
-    // clutch torque-link, the diff and the wheels.
+    // Drivetrain: two pluggable modules. The transmission (transmission.js)
+    // picks the gear/ratio + clutch policy; the driveline (driveline.js) splits
+    // the drive torque to the wheels through its diffs. The Vehicle owns the
+    // engine, the clutch torque-link and the wheels in between.
     this.manualMode = false; // false = automated-manual (stall-proof), true = full manual
-    this.transmission = new AutoGearbox(this.cfg);
+    this.transmission = new AutomatedManualGearbox(this.cfg);
+    this.driveline = new RwdDriveline(); // RWD by default
     this.shiftEvent = null; // 'engaged' one-frame HUD/audio feedback (from the transmission)
 
     // Engine / clutch state (shared, drivetrain-agnostic)
@@ -174,8 +181,7 @@ export class Vehicle {
       spin: 0, // |slip| magnitude, for the renderer
       driven: false,
     }));
-    this.wheels[RL].driven = true;
-    this.wheels[RR].driven = true;
+    this._applyDriven();
 
     // Telemetry
     this.slipFront = 0;
@@ -212,13 +218,25 @@ export class Vehicle {
   setManualMode(on) {
     this.manualMode = on;
     const prev = this.transmission;
-    this.transmission = on ? new ManualGearbox(this.cfg) : new AutoGearbox(this.cfg);
+    this.transmission = on ? new ManualGearbox(this.cfg) : new AutomatedManualGearbox(this.cfg);
     this.transmission.adopt(prev, this.speed);
     if (!on) {
       this.engineRunning = true; // automated mode is always running
       this._starterTimer = 0;
     }
   }
+
+  // Swap the drive layout: "RWD" (default) / "FWD" / "AWD". The wheels keep
+  // their motion -- only where the drive torque goes changes.
+  setLayout(name) {
+    this.driveline = makeDriveline(name);
+    this._applyDriven();
+  }
+  _applyDriven() {
+    const d = this.driveline.driven;
+    for (let i = 0; i < 4; i++) this.wheels[i].driven = d[i];
+  }
+  get driveLayout() { return this.driveline.label; }
 
   // Delegated drivetrain state (lives in the transmission module).
   get neutral() { return this.transmission.neutral; }
@@ -228,7 +246,7 @@ export class Vehicle {
 
   // Read-only snapshot of engine/wheel state the transmission needs to decide.
   _txSnapshot(controls) {
-    const axleOmega = (this.wheels[RL].omega + this.wheels[RR].omega) / 2;
+    const axleOmega = this.driveline.axleOmega(this.wheels);
     return {
       rpm: this.rpm,
       engineOmega: this.engineOmega,
@@ -252,12 +270,10 @@ export class Vehicle {
   get speed() {
     return Math.hypot(this.vx, this.vy);
   }
-  // Speed implied by the driven (rear) wheel rotation -- what a transmission
+  // Speed implied by the driven-wheel rotation -- what a transmission
   // speedometer reads. Drops to ~0 when the wheels lock, jumps up on wheelspin.
   get wheelSpeed() {
-    return (
-      Math.abs((this.wheels[RL].omega + this.wheels[RR].omega) / 2) * this.cfg.wheelRadius
-    );
+    return Math.abs(this.driveline.axleOmega(this.wheels)) * this.cfg.wheelRadius;
   }
   get dirX() {
     return Math.cos(this.heading);
@@ -370,9 +386,9 @@ export class Vehicle {
     if (this.clutchPedal > 0.15) this._manualClutchTimer = 1.2;
     else this._manualClutchTimer = Math.max(0, this._manualClutchTimer - h);
 
-    // ---- Gearbox: signed total ratio from the transmission (0 in neutral) ----
+    // ---- Gearbox ratio + driven-axle speed (both from the pluggable modules) ----
     const totalRatio = this.transmission.ratio;
-    const axleOmega = (this.wheels[RL].omega + this.wheels[RR].omega) / 2;
+    const axleOmega = this.driveline.axleOmega(this.wheels);
     const idleOmega = c.idleRpm / RPM;
 
     // Engine speed is its own state -> rpm, with a free-rev limiter.
@@ -395,7 +411,8 @@ export class Vehicle {
     } else if (this.engineRunning) {
       let driveNm = throttleAmt > 0 ? throttleAmt * c.peakTorque * curveLookup(this.rpm) * revLimit : 0;
       if (c.tcAmount > 0 && throttleAmt > 0) {
-        const spin = Math.max(this.wheels[RL].slipRatio, this.wheels[RR].slipRatio);
+        let spin = 0; // worst wheelspin among the DRIVEN wheels
+        for (const w of this.wheels) if (w.driven && w.slipRatio > spin) spin = w.slipRatio;
         const targetSlip = 0.3 - 0.24 * c.tcAmount; // 0.30 (gentle) .. 0.06 (aggressive)
         if (spin > targetSlip) {
           const cut = Math.min(1, (spin - targetSlip) * 5);
@@ -460,22 +477,8 @@ export class Vehicle {
     }
     this.rpm = Math.max(0, this.engineOmega * RPM);
 
-    // ---- Differential split (RWD) with LSD ----
-    const wRL = this.wheels[RL];
-    const wRR = this.wheels[RR];
-    const lockCap = c.diffPreload + c.diffLock * DIFF_MAX_LOCK;
-    const lockStiff = c.diffLock * 400; // Nm per rad/s of speed difference
-    let tLock = clamp(lockStiff * (wRR.omega - wRL.omega), -lockCap, lockCap);
-    // Preload: a minimum locking torque opposing any speed difference.
-    if (c.diffPreload > 0) {
-      tLock += clamp(
-        -c.diffPreload * Math.sign(wRL.omega - wRR.omega),
-        -c.diffPreload,
-        c.diffPreload
-      );
-      tLock = clamp(tLock, -lockCap, lockCap);
-    }
-    const driveTorque = [0, 0, axleDriveTorque / 2 + tLock, axleDriveTorque / 2 - tLock];
+    // ---- Driveline: split the drive torque to the wheels through its diffs ----
+    const driveTorque = this.driveline.distribute(axleDriveTorque, this.wheels, c);
 
     // ---- Brakes (per wheel) ----
     const fBrake = brakeAmt * c.brakeTorque * c.brakeBias * 0.5; // per front wheel

@@ -180,7 +180,7 @@ export class ManualGearbox extends Transmission {
 // Automated-manual: always in gear, never stalls. Shifts up/down on engine
 // speed, slips the clutch away from a stop, and reverses off the brake pedal
 // from a standstill.
-export class AutoGearbox extends Transmission {
+export class AutomatedManualGearbox extends Transmission {
   constructor(cfg) {
     super(cfg);
     this._gearIndex = 0; // 0-based into GEAR_RATIOS
