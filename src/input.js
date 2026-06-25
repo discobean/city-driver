@@ -43,6 +43,7 @@ export class Input {
     const left = this.has("KeyA", "ArrowLeft");
     const right = this.has("KeyD", "ArrowRight");
     const ebrake = this.has("Space");
+    const clutch = this.has("KeyC");
     const reset = this.has("KeyR");
 
     return {
@@ -50,6 +51,7 @@ export class Input {
       brake: down ? 1 : 0,
       steer: (right ? 1 : 0) - (left ? 1 : 0),
       ebrake: ebrake ? 1 : 0,
+      clutch: clutch ? 1 : 0,
       reset,
     };
   }

@@ -143,6 +143,11 @@ function createInputDisplay() {
         <div class="in-cap">BRK</div>
         <div class="in-val" id="val-brk">0%</div>
       </div>
+      <div class="in-col">
+        <div class="in-track"><div class="in-fill clu" id="fill-clu"></div></div>
+        <div class="in-cap">CLU</div>
+        <div class="in-val" id="val-clu">0%</div>
+      </div>
     </div>
     <div class="in-steerrow">
       <div class="in-strack"><span class="in-scenter"></span><div class="in-sfill" id="fill-str"></div></div>
@@ -151,17 +156,20 @@ function createInputDisplay() {
   document.getElementById("hud").appendChild(wrap);
 
   const el = (id) => wrap.querySelector("#" + id);
-  const fThr = el("fill-thr"), fBrk = el("fill-brk"), fStr = el("fill-str");
-  const vThr = el("val-thr"), vBrk = el("val-brk"), vStr = el("val-str");
+  const fThr = el("fill-thr"), fBrk = el("fill-brk"), fClu = el("fill-clu"), fStr = el("fill-str");
+  const vThr = el("val-thr"), vBrk = el("val-brk"), vClu = el("val-clu"), vStr = el("val-str");
 
   return {
     update(controls, vehicle) {
       const t = Math.round(controls.throttle * 100);
       const b = Math.round(controls.brake * 100);
+      const cl = Math.round(vehicle.clutchPedal * 100); // ramped pedal position
       fThr.style.height = t + "%";
       vThr.textContent = t + "%";
       fBrk.style.height = b + "%";
       vBrk.textContent = b + "%";
+      fClu.style.height = cl + "%";
+      vClu.textContent = cl + "%";
 
       // Steering: the actual (smoothed) front-wheel angle as a fraction of lock.
       const s = Math.max(-1, Math.min(1, vehicle.steerAngle / vehicle.cfg.maxSteer));

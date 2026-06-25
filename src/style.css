@@ -245,6 +245,10 @@ body {
   background: #e8643c;
 }
 
+.in-fill.clu {
+  background: #7aa0ff;
+}
+
 .in-cap {
   font-size: 10px;
   letter-spacing: 1px;

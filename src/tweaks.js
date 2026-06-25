@@ -20,6 +20,14 @@ const GROUPS = [
     ],
   },
   {
+    title: "Clutch",
+    items: [
+      { key: "clutchMaxTorque", label: "Clutch torque", min: 200, max: 1200, step: 25, fmt: (v) => `${v} Nm` },
+      { key: "clutchBite", label: "Bite point", min: 0.1, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
+      { key: "clutchSlip", label: "Clutch slip", min: 0, max: 1, step: 0.05, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`) },
+    ],
+  },
+  {
     title: "Differential (LSD)",
     items: [
       { key: "diffLock", label: "LSD lock", min: 0, max: 1, step: 0.05, fmt: (v) => `${(v * 100).toFixed(0)}%` },

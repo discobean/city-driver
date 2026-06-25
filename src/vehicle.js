@@ -67,6 +67,12 @@ export const DEFAULTS = {
   redlineRpm: 7400,
   idleRpm: 900,
   engineBraking: 22, // Nm of engine braking per 1000 rpm, off-throttle
+  engineInertia: 0.22, // kg m^2 flywheel -- how quickly the engine free-revs
+
+  // Clutch (sits between engine and gearbox)
+  clutchMaxTorque: 650, // Nm the clutch holds when fully engaged
+  clutchBite: 0.5, // pedal-release fraction at which it fully grabs
+  clutchSlip: 0.0, // grabbiness loss: 0 normal .. 1 fully slipping (never grips)
 
   // Gearbox (automatic) + final drive
   finalDrive: 3.7,
@@ -100,6 +106,7 @@ export const DEFAULTS = {
 const GEAR_RATIOS = [3.6, 2.1, 1.48, 1.15, 0.95, 0.82];
 const REVERSE_RATIO = 3.4;
 const DIFF_MAX_LOCK = 1400; // Nm max LSD locking torque at full lock
+const CLUTCH_STIFF = 600; // clutch lock stiffness (Nm per rad/s of slip)
 const SUBSTEPS = 4; // internal integration sub-steps for stability
 
 // Combined-slip tire curve (simplified Pacejka). Force rises to a peak at
@@ -140,6 +147,9 @@ export class Vehicle {
     this.gearIndex = 0; // 0-based into GEAR_RATIOS
     this.reverse = false;
     this.rpm = this.cfg.idleRpm;
+    this.engineOmega = this.cfg.idleRpm / RPM; // engine speed (rad/s), its own state
+    this.clutchPedal = 0; // 0 = released/engaged, 1 = fully depressed
+    this.clutchSlipping = false;
     this.shiftTimer = 0;
     this.mode = "forward"; // 'forward' | 'reverse'
     this._prevW = false;
@@ -219,6 +229,9 @@ export class Vehicle {
     this._prevW = this._prevS = false;
     this._throttleAmt = this._brakeAmt = 0;
     this.rpm = this.cfg.idleRpm;
+    this.engineOmega = this.cfg.idleRpm / RPM;
+    this.clutchPedal = 0;
+    this.clutchSlipping = false;
     this._ax = this._ay = 0;
     for (const w of this.wheels) {
       w.omega = w.slipRatio = w.slipAngle = w.spin = 0;
@@ -314,19 +327,21 @@ export class Vehicle {
     const W = controls.throttle; // raw, for the settle check
     const S = controls.brake;
 
-    // ---- Gearbox + engine ----
-    const ratio = this.reverse ? REVERSE_RATIO : GEAR_RATIOS[this.gearIndex];
-    const totalRatio = ratio * c.finalDrive;
-    const axleOmega = (this.wheels[RL].omega + this.wheels[RR].omega) / 2;
-    const rawRpm = Math.abs(axleOmega) * totalRatio * RPM;
-    this.rpm = clamp(rawRpm, c.idleRpm, c.redlineRpm);
-    // Rev limiter: cut fuel as the engine runs past redline (also stops a
-    // spinning wheel on an open diff from running away to infinity).
-    const revLimit = rawRpm > c.redlineRpm ? Math.max(0, 1 - (rawRpm - c.redlineRpm) / 500) : 1;
+    // ---- Clutch pedal (ramped so the bite is progressive on a keyboard) ----
+    this.clutchPedal = approach(this.clutchPedal, controls.clutch ? 1 : 0, 3 * h);
 
-    // Auto shift (forward gears only). Decide from actual road speed so a
-    // wheel spinning on an open diff can't fool the box into upshifting.
-    const groundRpm = (Math.abs(vLong) / c.wheelRadius) * totalRatio * RPM;
+    // ---- Gearbox: signed total ratio (negative in reverse) ----
+    const gr = this.reverse ? -REVERSE_RATIO : GEAR_RATIOS[this.gearIndex];
+    const totalRatio = gr * c.finalDrive;
+    const axleOmega = (this.wheels[RL].omega + this.wheels[RR].omega) / 2;
+    const idleOmega = c.idleRpm / RPM;
+
+    // Engine speed is its own state -> rpm, with a free-rev limiter.
+    this.rpm = Math.max(c.idleRpm, this.engineOmega * RPM);
+    const revLimit = this.rpm > c.redlineRpm ? Math.max(0, 1 - (this.rpm - c.redlineRpm) / 500) : 1;
+
+    // Auto shift (forward gears only) from actual road speed.
+    const groundRpm = (Math.abs(vLong) / c.wheelRadius) * Math.abs(totalRatio) * RPM;
     this.shiftTimer -= h;
     if (!this.reverse && this.shiftTimer <= 0) {
       if (groundRpm > c.upshiftRpm && vLong > 0.5 && this.gearIndex < GEAR_RATIOS.length - 1) {
@@ -338,12 +353,8 @@ export class Vehicle {
       }
     }
 
-    // Drive torque from the throttle. Engine braking is handled separately below
-    // so its sign always opposes the *actual* axle rotation -- otherwise a car
-    // sliding backward in a forward gear gets pushed faster backward.
+    // ---- Engine torque (drive curve minus internal friction = engine braking) ----
     let driveNm = throttleAmt > 0 ? throttleAmt * c.peakTorque * curveLookup(this.rpm) * revLimit : 0;
-
-    // ---- Traction control: cut drive torque when the driven wheels spin ----
     if (c.tcAmount > 0 && throttleAmt > 0) {
       const spin = Math.max(this.wheels[RL].slipRatio, this.wheels[RR].slipRatio);
       const targetSlip = 0.3 - 0.24 * c.tcAmount; // 0.30 (gentle) .. 0.06 (aggressive)
@@ -353,15 +364,36 @@ export class Vehicle {
         if (cut > 0.02) this.tcActive = true;
       }
     }
+    const engineTorque = driveNm - c.engineBraking * (this.rpm / 1000);
 
-    const driveDir = this.reverse ? -1 : 1;
-    let axleDriveTorque = driveDir * driveNm * totalRatio * c.driveEfficiency;
-
-    // Engine braking: always resist the real driven-axle rotation.
-    if (speed > 1 && throttleAmt < 1) {
-      const engBrakeNm = (1 - throttleAmt) * c.engineBraking * (this.rpm / 1000);
-      axleDriveTorque -= Math.sign(axleOmega) * engBrakeNm * totalRatio * c.driveEfficiency;
+    // ---- Clutch: torque link between the engine and the transmission ----
+    const omegaTI = axleOmega * totalRatio; // engine-side speed of the wheels (signed)
+    const release = 1 - this.clutchPedal; // 0 depressed .. 1 fully released
+    let engagement = clamp(release / Math.max(c.clutchBite, 0.05), 0, 1) * (1 - c.clutchSlip);
+    // Automated launch: slip the clutch from a stop so the revs can build.
+    if (throttleAmt > 0.02 && this.speed < 6) {
+      engagement = Math.min(engagement, clamp(0.2 + this.speed * 0.13, 0.2, 1) * (1 - c.clutchSlip));
     }
+    if (this.shiftTimer > 0) engagement *= clamp(1 - this.shiftTimer / 0.25, 0, 1); // dip during a shift
+    if (this.speed < 1.5 && throttleAmt < 0.02) engagement = 0; // hold the clutch in at rest
+    const cap = c.clutchMaxTorque * engagement;
+
+    const slip = this.engineOmega - omegaTI;
+    let axleDriveTorque;
+    if (Math.abs(CLUTCH_STIFF * slip) <= cap && omegaTI >= idleOmega) {
+      // Clutch holds: engine and wheels turn together.
+      this.engineOmega = Math.max(idleOmega, omegaTI);
+      this.clutchSlipping = false;
+      axleDriveTorque = engineTorque * totalRatio * c.driveEfficiency;
+    } else {
+      // Clutch slips: capacity-limited torque, engine revs on its own.
+      const tClutch = clamp(CLUTCH_STIFF * slip, -cap, cap);
+      this.engineOmega += (h * (engineTorque - tClutch)) / c.engineInertia;
+      this.engineOmega = Math.max(idleOmega, this.engineOmega);
+      this.clutchSlipping = cap > 1 && Math.abs(slip) > 3;
+      axleDriveTorque = tClutch * totalRatio * c.driveEfficiency;
+    }
+    this.rpm = Math.max(c.idleRpm, this.engineOmega * RPM);
 
     // ---- Differential split (RWD) with LSD ----
     const wRL = this.wheels[RL];
