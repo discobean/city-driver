@@ -1,0 +1,540 @@
+:root {
+  --hud-fg: #e9f0f5;
+  --hud-bg: rgba(12, 16, 22, 0.72);
+  --accent: #ffd34d;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0b0e12;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  color: var(--hud-fg);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#game {
+  position: fixed;
+  inset: 0;
+}
+
+#canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---------- HUD ---------- */
+#hud {
+  position: absolute;
+  left: 18px;
+  bottom: 18px;
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  pointer-events: none;
+}
+
+.readout {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  background: var(--hud-bg);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 12px 18px;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+/* ---------- RPM gauge (segmented linear tach) ---------- */
+#rpmgauge {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 178px;
+  margin-bottom: 4px;
+}
+
+.rpm-cap {
+  font-size: 8px;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  opacity: 0.5;
+}
+
+.rpm-cap span {
+  opacity: 0.7;
+}
+
+.rpm-bar {
+  display: flex;
+  gap: 3px;
+  height: 8px;
+}
+
+.rpm-seg {
+  flex: 1;
+  position: relative;
+  height: 100%;
+  background: rgba(255, 255, 255, 0.09);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.rpm-seg-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  width: 0%;
+  border-radius: 2px;
+  background: var(--seg);
+  transition: width 0.06s linear;
+}
+
+.rpm-seg-fill.lit {
+  box-shadow: 0 0 7px var(--seg);
+}
+
+.rpm-ticks {
+  display: flex;
+  gap: 3px;
+}
+
+.rpm-tick {
+  flex: 1;
+  text-align: center;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 8px;
+  opacity: 0.4;
+}
+
+.speed {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.speed #speed {
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -1px;
+}
+
+.speed small {
+  font-size: 13px;
+  opacity: 0.6;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.subline {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.gear {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  color: var(--accent);
+  opacity: 0.9;
+}
+
+.ground {
+  font-size: 11px;
+  opacity: 0.5;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Driver-aid indicator lights ---------- */
+.indicators {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.ind {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition: color 0.08s ease, box-shadow 0.08s ease, background 0.08s ease;
+}
+
+/* enabled but not currently engaged */
+.ind.armed {
+  color: rgba(255, 211, 77, 0.55);
+  border-color: rgba(255, 211, 77, 0.25);
+}
+
+/* actively intervening */
+.ind.on {
+  background: rgba(255, 200, 60, 0.22);
+  color: #ffd34d;
+  border-color: rgba(255, 211, 77, 0.7);
+  box-shadow: 0 0 9px rgba(255, 211, 77, 0.6);
+}
+
+/* ---------- Input display (throttle / brake / steering) ---------- */
+#inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  background: var(--hud-bg);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 12px 14px;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+.in-pedals {
+  display: flex;
+  gap: 16px;
+}
+
+.in-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.in-track {
+  position: relative;
+  width: 14px;
+  height: 56px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.in-fill {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 0%;
+  border-radius: 4px;
+}
+
+.in-fill.thr {
+  background: #5ad27a;
+}
+
+.in-fill.brk {
+  background: #e8643c;
+}
+
+.in-cap {
+  font-size: 10px;
+  letter-spacing: 1px;
+  opacity: 0.6;
+}
+
+.in-val {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 11px;
+  color: var(--accent);
+  opacity: 1;
+}
+
+.in-steerrow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.in-strack {
+  position: relative;
+  width: 100%;
+  min-width: 86px;
+  height: 8px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.in-scenter {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 1px;
+  height: 100%;
+  background: rgba(255, 255, 255, 0.32);
+  transform: translateX(-0.5px);
+}
+
+.in-sfill {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  background: #46d6ff;
+}
+
+/* ---------- Overlay toggles ---------- */
+#overlays {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+}
+
+.ov-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--hud-fg);
+  background: var(--hud-bg);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  padding: 7px 12px 7px 11px;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  opacity: 0.6;
+  transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+
+.ov-btn:hover {
+  opacity: 0.85;
+}
+
+.ov-btn.on {
+  opacity: 1;
+  border-color: rgba(255, 211, 77, 0.5);
+}
+
+.ov-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.18);
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ov-btn.on .ov-dot {
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(255, 211, 77, 0.7);
+}
+
+.ov-btn kbd {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  opacity: 0.5;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+
+/* ---------- Telemetry (physics tuning) ---------- */
+#telemetry {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  min-width: 132px;
+  background: var(--hud-bg);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 12px 16px;
+  font-family: "SF Mono", ui-monospace, "Cascadia Code", Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #aeb6bf;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+#telemetry b {
+  color: var(--hud-fg);
+  font-weight: 600;
+}
+
+/* ---------- Physics tuning panel ---------- */
+#tweaks {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  width: 252px;
+  max-height: calc(100vh - 210px);
+  display: flex;
+  flex-direction: column;
+  background: var(--hud-bg);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  font-size: 12px;
+}
+
+.tw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex: 0 0 auto;
+}
+
+.tw-title {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.tw-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.tw-actions button {
+  font: inherit;
+  font-size: 11px;
+  color: var(--hud-fg);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 7px;
+  padding: 3px 8px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.tw-actions button:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.tw-body {
+  overflow-y: auto;
+  padding: 6px 12px 12px;
+}
+
+#tweaks.collapsed .tw-body {
+  display: none;
+}
+
+.tw-group {
+  margin-top: 10px;
+}
+
+.tw-group-title {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  opacity: 0.55;
+  margin-bottom: 6px;
+}
+
+.tw-row {
+  margin-bottom: 9px;
+}
+
+.tw-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 3px;
+}
+
+.tw-val {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.tw-row input[type="range"] {
+  width: 100%;
+  height: 4px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 3px;
+  outline: none;
+  cursor: pointer;
+}
+
+.tw-row input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid #1a1d22;
+  cursor: pointer;
+}
+
+.tw-row input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #1a1d22;
+  border-radius: 50%;
+  background: var(--accent);
+  cursor: pointer;
+}
+
+/* ---------- Help card ---------- */
+#help {
+  position: absolute;
+  top: 18px;
+  left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--hud-bg);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 16px 20px;
+  font-size: 14px;
+  line-height: 1.4;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  transition: opacity 0.6s ease, transform 0.6s ease;
+}
+
+#help strong {
+  font-size: 16px;
+  margin-bottom: 6px;
+  color: var(--accent);
+}
+
+#help span {
+  opacity: 0.85;
+}
+
+#help .dismiss {
+  margin-top: 8px;
+  font-size: 12px;
+  opacity: 0.5;
+  font-style: italic;
+}
+
+#help.hidden {
+  opacity: 0;
+  transform: translateY(-10px);
+  pointer-events: none;
+}

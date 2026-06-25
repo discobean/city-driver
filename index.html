@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>City Driver</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="game">
+      <canvas id="canvas"></canvas>
+
+      <!-- HUD -->
+      <div id="hud">
+        <div class="readout">
+          <div class="speed"><span id="speed">0</span><small>km/h</small></div>
+          <div class="subline">
+            <span class="gear" id="gear">N</span>
+            <span class="ground"><span id="ground">0</span> over ground</span>
+          </div>
+          <div class="indicators">
+            <span class="ind" id="ind-tc">TC</span>
+            <span class="ind" id="ind-abs">ABS</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="telemetry"></div>
+
+      <div id="help">
+        <strong>City Driver &mdash; physics test bed</strong>
+        <span>W / ↑ &mdash; accelerate</span>
+        <span>S / ↓ &mdash; brake (reverse when stopped)</span>
+        <span>A D / ← → &mdash; steer</span>
+        <span>Space &mdash; handbrake (drift)</span>
+        <span>R &mdash; reset car</span>
+        <span>T &mdash; panel &nbsp; F / V &mdash; overlays &nbsp; M &mdash; sound</span>
+        <span class="dismiss">press any key to start</span>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

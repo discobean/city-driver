@@ -1,0 +1,295 @@
+// Entry point: a minimal driving test bed (grid + box car + skids) for working
+// on the vehicle physics.
+
+import { PHYSICS_DT } from "./config.js";
+import { Vehicle } from "./vehicle.js";
+import { Camera } from "./camera.js";
+import { Input } from "./input.js";
+import { Renderer } from "./renderer.js";
+import { createTweakPanel } from "./tweaks.js";
+import { EngineAudio } from "./engineAudio.js";
+
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+const speedEl = document.getElementById("speed");
+const gearEl = document.getElementById("gear");
+const groundEl = document.getElementById("ground");
+const indTcEl = document.getElementById("ind-tc");
+const indAbsEl = document.getElementById("ind-abs");
+const telemetryEl = document.getElementById("telemetry");
+const helpEl = document.getElementById("help");
+
+// ---- actors ---------------------------------------------------------------
+const vehicle = new Vehicle(0, 0, 0);
+const camera = new Camera();
+const input = new Input();
+const renderer = new Renderer();
+const engineAudio = new EngineAudio();
+
+input.onFirstKey = () => {
+  helpEl.classList.add("hidden");
+  if (engineAudio.enabled) engineAudio.start(); // AudioContext needs a gesture
+};
+
+// ---- HUD toggles (overlays + sound) ---------------------------------------
+const overlays = { forces: true, velocity: true };
+setupToggles();
+
+function setupToggles() {
+  const bar = document.createElement("div");
+  bar.id = "overlays";
+  const defs = [
+    { code: "KeyF", label: "Force vectors", hint: "F", get: () => overlays.forces, set: (v) => (overlays.forces = v) },
+    { code: "KeyV", label: "Velocity", hint: "V", get: () => overlays.velocity, set: (v) => (overlays.velocity = v) },
+    { code: "KeyM", label: "Sound", hint: "M", get: () => engineAudio.enabled, set: (v) => engineAudio.setEnabled(v) },
+  ];
+  for (const d of defs) {
+    const btn = document.createElement("button");
+    btn.className = "ov-btn";
+    btn.innerHTML = `<span class="ov-dot"></span>${d.label}<kbd>${d.hint}</kbd>`;
+    d.sync = () => btn.classList.toggle("on", d.get());
+    btn.addEventListener("click", () => {
+      d.set(!d.get());
+      d.sync();
+    });
+    d.sync();
+    bar.appendChild(btn);
+  }
+  document.getElementById("game").appendChild(bar);
+
+  // Keyboard shortcuts stay in sync with the buttons.
+  window.addEventListener("keydown", (e) => {
+    const d = defs.find((x) => x.code === e.code);
+    if (d) {
+      d.set(!d.get());
+      d.sync();
+    }
+  });
+}
+
+// ---- RPM gauge (segmented linear tach, above the speedo) ------------------
+const rpmGauge = createRpmGauge();
+
+function createRpmGauge() {
+  const wrap = document.createElement("div");
+  wrap.id = "rpmgauge";
+  wrap.innerHTML = `
+    <div class="rpm-cap">RPM <span>×1000</span></div>
+    <div class="rpm-bar"></div>
+    <div class="rpm-ticks"></div>`;
+  const bar = wrap.querySelector(".rpm-bar");
+  const ticks = wrap.querySelector(".rpm-ticks");
+
+  // Sit above the KM/H readout.
+  const readout = document.querySelector("#hud .readout");
+  readout.insertBefore(wrap, readout.firstChild);
+
+  let segCount = 0;
+  let fills = [];
+
+  function build(n, redline) {
+    bar.innerHTML = "";
+    ticks.innerHTML = "";
+    fills = [];
+    for (let i = 0; i < n; i++) {
+      const seg = document.createElement("div");
+      seg.className = "rpm-seg";
+      const fill = document.createElement("div");
+      fill.className = "rpm-seg-fill";
+      // Zone colour by where this band sits relative to redline.
+      const frac = (i * 1000 + 500) / redline;
+      seg.style.setProperty("--seg", frac > 0.85 ? "#ff4d4d" : frac > 0.66 ? "#ffd24a" : "#46d6ff");
+      seg.appendChild(fill);
+      bar.appendChild(seg);
+      fills.push(fill);
+
+      const tick = document.createElement("div");
+      tick.className = "rpm-tick";
+      tick.textContent = i + 1;
+      ticks.appendChild(tick);
+    }
+    segCount = n;
+  }
+
+  return {
+    update(rpm, redline) {
+      const n = Math.max(1, Math.ceil(redline / 1000));
+      if (n !== segCount) build(n, redline);
+      for (let i = 0; i < fills.length; i++) {
+        const f = Math.max(0, Math.min(1, (rpm - i * 1000) / 1000));
+        fills[i].style.width = f * 100 + "%";
+        fills[i].classList.toggle("lit", f > 0.02);
+      }
+    },
+  };
+}
+
+// ---- input display (throttle / brake / steering bars) --------------------
+const inputDisplay = createInputDisplay();
+
+function createInputDisplay() {
+  const wrap = document.createElement("div");
+  wrap.id = "inputs";
+  wrap.innerHTML = `
+    <div class="in-pedals">
+      <div class="in-col">
+        <div class="in-track"><div class="in-fill thr" id="fill-thr"></div></div>
+        <div class="in-cap">THR</div>
+        <div class="in-val" id="val-thr">0%</div>
+      </div>
+      <div class="in-col">
+        <div class="in-track"><div class="in-fill brk" id="fill-brk"></div></div>
+        <div class="in-cap">BRK</div>
+        <div class="in-val" id="val-brk">0%</div>
+      </div>
+    </div>
+    <div class="in-steerrow">
+      <div class="in-strack"><span class="in-scenter"></span><div class="in-sfill" id="fill-str"></div></div>
+      <div class="in-cap">STEER <span class="in-val" id="val-str">0%</span></div>
+    </div>`;
+  document.getElementById("hud").appendChild(wrap);
+
+  const el = (id) => wrap.querySelector("#" + id);
+  const fThr = el("fill-thr"), fBrk = el("fill-brk"), fStr = el("fill-str");
+  const vThr = el("val-thr"), vBrk = el("val-brk"), vStr = el("val-str");
+
+  return {
+    update(controls, vehicle) {
+      const t = Math.round(controls.throttle * 100);
+      const b = Math.round(controls.brake * 100);
+      fThr.style.height = t + "%";
+      vThr.textContent = t + "%";
+      fBrk.style.height = b + "%";
+      vBrk.textContent = b + "%";
+
+      // Steering: the actual (smoothed) front-wheel angle as a fraction of lock.
+      const s = Math.max(-1, Math.min(1, vehicle.steerAngle / vehicle.cfg.maxSteer));
+      const mag = Math.abs(s) * 50;
+      if (s >= 0) {
+        fStr.style.left = "50%";
+        fStr.style.width = mag + "%";
+      } else {
+        fStr.style.left = 50 - mag + "%";
+        fStr.style.width = mag + "%";
+      }
+      const p = Math.round(Math.abs(s) * 100);
+      vStr.textContent = p === 0 ? "0%" : (s > 0 ? "R " : "L ") + p + "%";
+    },
+  };
+}
+
+// Live physics tuning panel (sliders that edit the car's config in real time).
+const tweaks = createTweakPanel(vehicle, engineAudio);
+
+// Exposed for debugging / tuning in the console.
+window.__game = { vehicle, camera, input, tweaks, inputDisplay, rpmGauge, engineAudio, ctx, renderer, get skids() { return skids; } };
+
+// Skid marks: ring buffer of segments. Each wheel lays rubber whenever its
+// contact patch is actually sliding; the faster the slide, the darker the mark.
+const SKID_MAX = 2600;
+const SKID_MIN_SLIP = 2.0; // m/s of contact sliding before a mark appears
+const SKID_FULL_SLIP = 14; // m/s for a full-darkness mark
+const skids = [];
+const prevWheel = [null, null, null, null];
+
+// ---- canvas sizing (devicePixelRatio aware) -------------------------------
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  canvas.width = Math.floor(w * dpr);
+  canvas.height = Math.floor(h * dpr);
+  canvas.style.width = w + "px";
+  canvas.style.height = h + "px";
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  camera.resize(w, h);
+}
+window.addEventListener("resize", resize);
+
+// ---- skid marks -----------------------------------------------------------
+// Lay a mark under any wheel whose contact patch is sliding; darkness scales
+// with how fast it slides (spin, lockup, or lateral slide all count).
+function updateSkids() {
+  for (let i = 0; i < 4; i++) {
+    const ss = vehicle.wheels[i].slipSpeed;
+    const pos = vehicle.wheelWorldPos(i);
+    if (ss > SKID_MIN_SLIP && prevWheel[i]) {
+      const a = Math.max(
+        0.12,
+        Math.min(1, (ss - SKID_MIN_SLIP) / (SKID_FULL_SLIP - SKID_MIN_SLIP))
+      );
+      skids.push({ x1: prevWheel[i].x, y1: prevWheel[i].y, x2: pos.x, y2: pos.y, a });
+    }
+    // Keep continuity while sliding (slight hysteresis), else drop the trail.
+    prevWheel[i] = ss > SKID_MIN_SLIP * 0.7 ? pos : null;
+  }
+  while (skids.length > SKID_MAX) skids.shift();
+}
+
+// ---- HUD ------------------------------------------------------------------
+const DEG = 180 / Math.PI;
+function updateHud() {
+  speedEl.textContent = Math.round(vehicle.wheelSpeed * 3.6); // driven-wheel (transmission) speed
+  groundEl.textContent = Math.round(vehicle.speed * 3.6) + " km/h";
+  gearEl.textContent = vehicle.gearLabel;
+  indTcEl.classList.toggle("on", vehicle.tcActive);
+  indAbsEl.classList.toggle("on", vehicle.absActive);
+  indTcEl.classList.toggle("armed", vehicle.cfg.tcAmount > 0);
+  indAbsEl.classList.toggle("armed", vehicle.cfg.absAmount > 0);
+
+  // Physics telemetry, handy while tuning.
+  telemetryEl.innerHTML =
+    `gear <b>${vehicle.gearLabel}</b>  rpm <b>${Math.round(vehicle.rpm)}</b><br>` +
+    `fwd <b>${vehicle.localVx.toFixed(1)}</b> m/s<br>` +
+    `lat <b>${vehicle.localVy.toFixed(1)}</b> m/s<br>` +
+    `slip F <b>${(vehicle.slipFront * DEG).toFixed(0)}°</b> R <b>${(vehicle.slipRear * DEG).toFixed(0)}°</b><br>` +
+    `rear spin <b>${vehicle.rearSlipRatio.toFixed(2)}</b><br>` +
+    `yaw <b>${(vehicle.yawRate * DEG).toFixed(0)}°/s</b>`;
+}
+
+// ---- fixed-timestep loop --------------------------------------------------
+let last = performance.now();
+let acc = 0;
+
+function frame(now) {
+  let dt = (now - last) / 1000;
+  last = now;
+  if (dt > 0.1) dt = 0.1;
+  acc += dt;
+
+  const controls = input.sample();
+  if (controls.reset) {
+    vehicle.reset(0, 0, 0);
+    skids.length = 0;
+    prevWheel.fill(null);
+  }
+
+  let steps = 0;
+  while (acc >= PHYSICS_DT && steps < 8) {
+    vehicle.update(PHYSICS_DT, controls);
+    acc -= PHYSICS_DT;
+    steps++;
+  }
+  updateSkids();
+  inputDisplay.update(controls, vehicle);
+  rpmGauge.update(vehicle.rpm, vehicle.cfg.redlineRpm);
+
+  // Engine sound: drive pitch from rpm, timbre from throttle.
+  const idle = vehicle.cfg.idleRpm;
+  const rpmNorm = Math.max(0, Math.min(1, (vehicle.rpm - idle) / (vehicle.cfg.redlineRpm - idle)));
+  engineAudio.update(vehicle.rpm, vehicle._throttleAmt, rpmNorm);
+
+  camera.update(dt, vehicle);
+
+  ctx.save();
+  camera.applyTransform(ctx);
+  renderer.draw(ctx, camera, vehicle, skids, overlays.forces, overlays.velocity);
+  ctx.restore();
+
+  updateHud();
+  requestAnimationFrame(frame);
+}
+
+resize();
+requestAnimationFrame(frame);
