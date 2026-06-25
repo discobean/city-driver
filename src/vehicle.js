@@ -150,6 +150,7 @@ export class Vehicle {
     this.engineOmega = this.cfg.idleRpm / RPM; // engine speed (rad/s), its own state
     this.clutchPedal = 0; // 0 = released/engaged, 1 = fully depressed
     this.clutchSlipping = false;
+    this._manualClutchTimer = 0; // suppresses auto launch-slip while you work the clutch
     this.shiftTimer = 0;
     this.mode = "forward"; // 'forward' | 'reverse'
     this._prevW = false;
@@ -232,6 +233,7 @@ export class Vehicle {
     this.engineOmega = this.cfg.idleRpm / RPM;
     this.clutchPedal = 0;
     this.clutchSlipping = false;
+    this._manualClutchTimer = 0;
     this._ax = this._ay = 0;
     for (const w of this.wheels) {
       w.omega = w.slipRatio = w.slipAngle = w.spin = 0;
@@ -254,8 +256,9 @@ export class Vehicle {
     const stopped = this.speed < 0.8 && Math.abs(vLong) < 0.8;
     if (stopped) {
       this.gearIndex = 0; // always pull away in 1st
-      if (this.mode === "forward" && Sedge) this.mode = "reverse";
-      else if (this.mode === "reverse" && Wedge) this.mode = "forward";
+      // Don't flip to reverse if the throttle is also down (brake-stand burnout).
+      if (this.mode === "forward" && Sedge && controls.throttle < 0.02) this.mode = "reverse";
+      else if (this.mode === "reverse" && Wedge && controls.brake < 0.02) this.mode = "forward";
     }
 
     if (this.mode === "reverse") {
@@ -329,6 +332,10 @@ export class Vehicle {
 
     // ---- Clutch pedal (ramped so the bite is progressive on a keyboard) ----
     this.clutchPedal = approach(this.clutchPedal, controls.clutch ? 1 : 0, 3 * h);
+    // Working the clutch hands you full manual control for a moment (so a
+    // rev-and-dump actually dumps), suppressing the automatic launch-slip.
+    if (this.clutchPedal > 0.15) this._manualClutchTimer = 1.2;
+    else this._manualClutchTimer = Math.max(0, this._manualClutchTimer - h);
 
     // ---- Gearbox: signed total ratio (negative in reverse) ----
     const gr = this.reverse ? -REVERSE_RATIO : GEAR_RATIOS[this.gearIndex];
@@ -370,8 +377,9 @@ export class Vehicle {
     const omegaTI = axleOmega * totalRatio; // engine-side speed of the wheels (signed)
     const release = 1 - this.clutchPedal; // 0 depressed .. 1 fully released
     let engagement = clamp(release / Math.max(c.clutchBite, 0.05), 0, 1) * (1 - c.clutchSlip);
-    // Automated launch: slip the clutch from a stop so the revs can build.
-    if (throttleAmt > 0.02 && this.speed < 6) {
+    // Automated launch: slip the clutch from a stop so the revs can build --
+    // but only when you're NOT working the clutch yourself (so dumps work).
+    if (this._manualClutchTimer <= 0 && throttleAmt > 0.02 && this.speed < 6) {
       engagement = Math.min(engagement, clamp(0.2 + this.speed * 0.13, 0.2, 1) * (1 - c.clutchSlip));
     }
     if (this.shiftTimer > 0) engagement *= clamp(1 - this.shiftTimer / 0.25, 0, 1); // dip during a shift
