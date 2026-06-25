@@ -165,6 +165,11 @@ function createInputDisplay() {
         <div class="in-cap">CLU</div>
         <div class="in-val" id="val-clu">0%</div>
       </div>
+      <div class="in-col">
+        <div class="in-track"><div class="in-fill hbk" id="fill-hbk"></div></div>
+        <div class="in-cap">HBK</div>
+        <div class="in-val" id="val-hbk">0%</div>
+      </div>
     </div>
     <div class="in-steerrow">
       <div class="in-strack"><span class="in-scenter"></span><div class="in-sfill" id="fill-str"></div></div>
@@ -173,20 +178,23 @@ function createInputDisplay() {
   document.getElementById("hud").appendChild(wrap);
 
   const el = (id) => wrap.querySelector("#" + id);
-  const fThr = el("fill-thr"), fBrk = el("fill-brk"), fClu = el("fill-clu"), fStr = el("fill-str");
-  const vThr = el("val-thr"), vBrk = el("val-brk"), vClu = el("val-clu"), vStr = el("val-str");
+  const fThr = el("fill-thr"), fBrk = el("fill-brk"), fClu = el("fill-clu"), fHbk = el("fill-hbk"), fStr = el("fill-str");
+  const vThr = el("val-thr"), vBrk = el("val-brk"), vClu = el("val-clu"), vHbk = el("val-hbk"), vStr = el("val-str");
 
   return {
     update(controls, vehicle) {
       const t = Math.round(controls.throttle * 100);
       const b = Math.round(controls.brake * 100);
       const cl = Math.round(vehicle.clutchPedal * 100); // ramped pedal position
+      const hb = Math.round(vehicle.ebrakePedal * 100); // ramped handbrake (analogue)
       fThr.style.height = t + "%";
       vThr.textContent = t + "%";
       fBrk.style.height = b + "%";
       vBrk.textContent = b + "%";
       fClu.style.height = cl + "%";
       vClu.textContent = cl + "%";
+      fHbk.style.height = hb + "%";
+      vHbk.textContent = hb + "%";
 
       // Steering: the actual (smoothed) front-wheel angle as a fraction of lock.
       const s = Math.max(-1, Math.min(1, vehicle.steerAngle / vehicle.cfg.maxSteer));
@@ -267,16 +275,25 @@ function onShiftEvent(ev) {
 
 // ---- HUD ------------------------------------------------------------------
 const DEG = 180 / Math.PI;
-let displaySpeed = 0; // damped speedo reading (the wheel speed itself is noisy)
+// A damped + hysteresis km/h readout: smooths the (noisy) input like a real
+// needle, then only repaints the digit once the smoothed value has clearly
+// crossed into a new integer, so jitter can't flick it back and forth.
+function makeSpeedReadout() {
+  let display = 0;
+  let shown = 0;
+  return (targetKmh, dt) => {
+    display += (targetKmh - display) * (1 - Math.exp(-dt / 0.28)); // ~0.28s
+    if (targetKmh < 0.5 && display < 0.6) display = 0;
+    if (display === 0) shown = 0;
+    else if (Math.abs(display - shown) >= 0.75) shown = Math.round(display);
+    return shown;
+  };
+}
+const wheelReadout = makeSpeedReadout(); // driven-wheel speed (the big speedo)
+const groundReadout = makeSpeedReadout(); // true over-ground speed
 function updateHud(dt = 1 / 60) {
-  // The speedo follows the (noisy) driven-wheel speed, damped like a real
-  // needle so it doesn't flicker. Snap to 0 when essentially stopped/reset.
-  const targetKmh = vehicle.wheelSpeed * 3.6;
-  const k = 1 - Math.exp(-dt / 0.18); // ~0.18s time constant
-  displaySpeed += (targetKmh - displaySpeed) * k;
-  if (targetKmh < 0.5 && displaySpeed < 0.6) displaySpeed = 0;
-  speedEl.textContent = Math.round(displaySpeed);
-  groundEl.textContent = Math.round(vehicle.speed * 3.6) + " km/h";
+  speedEl.textContent = wheelReadout(vehicle.wheelSpeed * 3.6, dt);
+  groundEl.textContent = groundReadout(vehicle.speed * 3.6, dt) + " km/h";
   gearEl.textContent = vehicle.gearLabel;
   // Red while a shift key is held and it hasn't slotted in yet; the yellow
   // post-shift confirm wins for its brief moment, so don't fight it here.

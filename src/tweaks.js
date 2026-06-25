@@ -22,6 +22,7 @@ const GROUPS = [
     items: [
       { key: "peakTorque", label: "Peak torque", min: 150, max: 900, step: 10, fmt: (v) => `${v} Nm` },
       { key: "redlineRpm", label: "Redline", min: 5000, max: 9000, step: 100, fmt: (v) => `${v} rpm` },
+      { key: "revBounce", label: "Limiter bounce", min: 0, max: 800, step: 25, fmt: (v) => (v === 0 ? "soft" : `${v} rpm`) },
       { key: "flywheelMass", label: "Flywheel", min: 3, max: 28, step: 0.5, fmt: (v) => `${v.toFixed(1)} kg` },
     ],
   },
@@ -52,6 +53,7 @@ const GROUPS = [
     title: "Resistance",
     items: [
       { key: "rollResist", label: "Rolling resist", min: 2, max: 22, step: 0.5, fmt: (v) => v.toFixed(1) },
+      { key: "rollStatic", label: "Static roll", min: 0, max: 800, step: 10, fmt: (v) => `${v} N` },
       { key: "airResist", label: "Aero drag", min: 0.2, max: 6, step: 0.1, fmt: (v) => v.toFixed(2) },
     ],
   },

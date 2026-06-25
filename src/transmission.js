@@ -279,16 +279,12 @@ export class AutomatedManualGearbox extends Transmission {
     const c = this.cfg;
     let e = base;
     // Slip the clutch from a stop so the revs can build (unless you're working
-    // it yourself with the pedal).
+    // it yourself with the pedal). Coasting/braking to a stop is handled by the
+    // engine-side rule in vehicle.js (off throttle the engine can't drive the
+    // car), so there's no speed-threshold creep hack here.
     if (s.manualClutchTimer <= 0 && s.throttle > 0.02 && s.speed < 6) {
       e = Math.min(e, clamp(0.2 + s.speed * 0.13, 0.2, 1) * (1 - c.clutchSlip));
     }
-    // Off throttle near a stop, open the clutch so the engine's idle creep can't
-    // fight the brakes (or stall). An automated-manual opens its clutch to stop;
-    // it doesn't creep like a torque-converter auto. Braking opens it sooner so
-    // the car brakes all the way down instead of holding at idle-creep speed.
-    if (s.throttle < 0.02 && s.speed < 1.5) e = 0; // hold the clutch in at rest
-    if (s.throttle < 0.02 && s.brake > 0.02 && s.speed < 4) e = 0; // braking to a stop
     if (this._shiftTimer > 0) e *= clamp(1 - this._shiftTimer / 0.25, 0, 1); // dip during a shift
     return e;
   }

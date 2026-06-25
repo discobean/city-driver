@@ -286,6 +286,10 @@ body {
   background: #7aa0ff;
 }
 
+.in-fill.hbk {
+  background: #e8c34a;
+}
+
 .in-cap {
   font-size: 10px;
   letter-spacing: 1px;

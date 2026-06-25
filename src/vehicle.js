@@ -66,6 +66,7 @@ export const DEFAULTS = {
   // Engine
   peakTorque: 420, // Nm
   redlineRpm: 7400,
+  revBounce: 250, // rpm the limiter lets the revs fall before re-firing (the "bounce"); 0 = sits on the limiter
   idleRpm: 900,
   engineBraking: 22, // Nm of engine braking per 1000 rpm, off-throttle
   flywheelMass: 11, // kg -- heavier = lazy, momentum-rich revs; lighter = snappy & stall-prone
@@ -102,7 +103,8 @@ export const DEFAULTS = {
   absAmount: 0, // ABS: eases brake pressure to limit lockup
 
   // Resistance (realistic aero so the engine can pull the taller gears)
-  rollResist: 9.0,
+  rollResist: 9.0, // speed-proportional drag (N per m/s) -- dominates mid-range
+  rollStatic: 250, // rolling resistance at the reference mass (N); scales with weight
   airResist: 0.5,
 
   // Steering
@@ -165,10 +167,12 @@ export class Vehicle {
     this.rpm = this.cfg.idleRpm;
     this.engineOmega = this.cfg.idleRpm / RPM; // engine speed (rad/s), its own state
     this.clutchPedal = 0; // 0 = released/engaged, 1 = fully depressed
+    this.ebrakePedal = 0; // handbrake, ramped 0..1 so it's progressive (analogue)
     this.clutchSlipping = false;
     this._manualClutchTimer = 0; // suppresses auto launch-slip while you work the clutch
     this.engineRunning = true; // can become false (stalled) in manual mode
     this._starterTimer = 0; // starter cranking countdown
+    this._limiterCut = false; // rev limiter latched (fuel cut) -> bounce
     this._throttleAmt = 0;
     this._brakeAmt = 0;
 
@@ -298,10 +302,12 @@ export class Vehicle {
     this.rpm = this.cfg.idleRpm;
     this.engineOmega = this.cfg.idleRpm / RPM;
     this.clutchPedal = 0;
+    this.ebrakePedal = 0;
     this.clutchSlipping = false;
     this._manualClutchTimer = 0;
     this.engineRunning = true;
     this._starterTimer = 0;
+    this._limiterCut = false;
     this._ax = this._ay = 0;
     for (const w of this.wheels) {
       w.omega = w.slipRatio = w.slipAngle = w.spin = 0;
@@ -382,8 +388,9 @@ export class Vehicle {
     const W = controls.throttle; // raw, for the settle check
     const S = controls.brake;
 
-    // ---- Clutch pedal (ramped so the bite is progressive on a keyboard) ----
+    // ---- Clutch + handbrake (ramped so they're progressive on a keyboard) ----
     this.clutchPedal = approach(this.clutchPedal, controls.clutch ? 1 : 0, 3 * h);
+    this.ebrakePedal = approach(this.ebrakePedal, controls.ebrake ? 1 : 0, 5 * h);
     // Working the clutch hands you full manual control for a moment (so a
     // rev-and-dump actually dumps), suppressing the automatic launch-slip.
     if (this.clutchPedal > 0.15) this._manualClutchTimer = 1.2;
@@ -394,9 +401,14 @@ export class Vehicle {
     const axleOmega = this.driveline.axleOmega(this.wheels);
     const idleOmega = c.idleRpm / RPM;
 
-    // Engine speed is its own state -> rpm, with a free-rev limiter.
+    // Engine speed is its own state -> rpm.
     this.rpm = Math.max(c.idleRpm, this.engineOmega * RPM);
-    const revLimit = this.rpm > c.redlineRpm ? Math.max(0, 1 - (this.rpm - c.redlineRpm) / 500) : 1;
+    // Rev limiter: a latching fuel cut. It cuts on touching the redline and only
+    // re-fires once the revs have fallen by `revBounce`, so the engine bounces
+    // off the limiter on its own friction (revBounce = 0 -> sits on it).
+    if (this.rpm >= c.redlineRpm) this._limiterCut = true;
+    else if (this.rpm < c.redlineRpm - c.revBounce) this._limiterCut = false;
+    const revLimit = this._limiterCut ? 0 : 1;
 
     // ---- Engine torque: cranking / running / stalled ----
     const stallOmega = idleOmega * 0.45;
@@ -433,6 +445,7 @@ export class Vehicle {
 
     // ---- Clutch: torque link between the engine and the transmission ----
     const omegaTI = axleOmega * totalRatio; // engine-side speed of the wheels (signed)
+    const slip = this.engineOmega - omegaTI; // >0: engine drives wheels; <0: engine braking
     const release = 1 - this.clutchPedal; // 0 depressed .. 1 fully released
     let engagement = clamp(release / Math.max(c.clutchBite, 0.05), 0, 1) * (1 - c.clutchSlip);
     // The transmission shapes engagement: auto-clutch from a stop, the dip
@@ -443,9 +456,14 @@ export class Vehicle {
       brake: brakeAmt,
       manualClutchTimer: this._manualClutchTimer,
     });
+    // Off throttle, the engine may only BRAKE the car, never drive it. If it's
+    // spinning faster than the driveshaft (slip > 0 -> it would push the car:
+    // idle creep, or a slipping-clutch limit cycle), open the clutch so the car
+    // coasts and brakes to a stop on its own. Engine braking (engine slower) is
+    // untouched. Skipped while cranking, so an in-gear start can still lurch.
+    if (throttleAmt < 0.02 && slip > 0 && this._starterTimer <= 0) engagement = 0;
     const cap = c.clutchMaxTorque * engagement;
 
-    const slip = this.engineOmega - omegaTI;
     const running = this.engineRunning && this._starterTimer <= 0;
     const flywheelInertia = Math.max(0.04, c.flywheelMass * FLYWHEEL_R2);
     let axleDriveTorque;
@@ -487,7 +505,7 @@ export class Vehicle {
     // ---- Brakes (per wheel) ----
     const fBrake = brakeAmt * c.brakeTorque * c.brakeBias * 0.5; // per front wheel
     const rBrake = brakeAmt * c.brakeTorque * (1 - c.brakeBias) * 0.5;
-    const eBrake = controls.ebrake * c.ebrakeTorque * 0.5; // per rear wheel (handbrake)
+    const eBrake = this.ebrakePedal * c.ebrakeTorque * 0.5; // per rear wheel (handbrake, ramped)
     // ABS: ease off a wheel's *service* brake if it's locking (the handbrake is
     // intentionally exempt, so it can still lock the rears).
     const abs = (i, base) => {
@@ -545,7 +563,7 @@ export class Vehicle {
 
       // Grip coefficient (rear loses grip under handbrake -> easy drift)
       let mu = c.tireGrip;
-      if (i >= RL && controls.ebrake > 0) mu *= 1 - controls.ebrake * (1 - c.lockGrip);
+      if (i >= RL && this.ebrakePedal > 0) mu *= 1 - this.ebrakePedal * (1 - c.lockGrip);
 
       // Slips
       const r = c.wheelRadius;
@@ -612,6 +630,13 @@ export class Vehicle {
     // ---- Resistance (body frame) ----
     Fx += -c.rollResist * vLong - c.airResist * vLong * Math.abs(vLong);
     Fy += -c.rollResist * vLat - c.airResist * vLat * Math.abs(vLat);
+    // Constant rolling resistance: the speed-proportional terms above fade to
+    // nothing near a stop, so without this the car coasts forever at low speed.
+    // tanh-smoothed through zero so it can't shove a stopped car backwards.
+    // Scales with weight (~Crr x m x g) so the coast-down deceleration is the
+    // same whatever the mass -- as in reality. The slider is the force at the
+    // reference mass.
+    Fx += -c.rollStatic * (c.mass / DEFAULTS.mass) * Math.tanh(vLong / 0.5);
 
     // ---- Integrate body ----
     const ax = Fx / c.mass;
