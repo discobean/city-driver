@@ -67,7 +67,7 @@ export const DEFAULTS = {
   redlineRpm: 7400,
   idleRpm: 900,
   engineBraking: 22, // Nm of engine braking per 1000 rpm, off-throttle
-  engineInertia: 0.22, // kg m^2 flywheel -- how quickly the engine free-revs
+  flywheelMass: 11, // kg -- heavier = lazy, momentum-rich revs; lighter = snappy & stall-prone
 
   // Clutch (sits between engine and gearbox)
   clutchMaxTorque: 650, // Nm the clutch holds when fully engaged
@@ -107,6 +107,7 @@ const GEAR_RATIOS = [3.6, 2.1, 1.48, 1.15, 0.95, 0.82];
 const REVERSE_RATIO = 3.4;
 const DIFF_MAX_LOCK = 1400; // Nm max LSD locking torque at full lock
 const CLUTCH_STIFF = 600; // clutch lock stiffness (Nm per rad/s of slip)
+const FLYWHEEL_R2 = 0.02; // effective flywheel radius^2 (m^2): inertia = mass * this
 const STARTER_TORQUE = 190; // Nm the starter motor cranks with (kept below rear-tire grip so an in-gear crank lurches the car rather than spinning the tyres)
 const CRANK_TIME = 0.5; // seconds the starter cranks before the engine catches
 const IDLE_AUTHORITY = 55; // Nm the idle governor can add (manual mode) -- enough to idle, not to survive a clutch dump
@@ -447,9 +448,11 @@ export class Vehicle {
       this.clutchSlipping = false;
       axleDriveTorque = engineTorque * totalRatio * c.driveEfficiency;
     } else {
-      // Clutch slips: capacity-limited torque, engine spins on its own.
+      // Clutch slips: capacity-limited torque, engine spins on its own. The
+      // flywheel inertia sets how fast it revs (and how easily it stalls).
       const tClutch = clamp(CLUTCH_STIFF * slip, -cap, cap);
-      this.engineOmega += (h * (engineTorque - tClutch)) / c.engineInertia;
+      const flywheelInertia = Math.max(0.04, c.flywheelMass * FLYWHEEL_R2);
+      this.engineOmega += (h * (engineTorque - tClutch)) / flywheelInertia;
       if (!this.manualMode) {
         this.engineOmega = Math.max(idleOmega, this.engineOmega); // automated mode can't stall
       } else if (running && this.engineOmega < stallOmega) {

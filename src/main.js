@@ -252,8 +252,15 @@ function updateSkids() {
 
 // ---- HUD ------------------------------------------------------------------
 const DEG = 180 / Math.PI;
-function updateHud() {
-  speedEl.textContent = Math.round(vehicle.wheelSpeed * 3.6); // driven-wheel (transmission) speed
+let displaySpeed = 0; // damped speedo reading (the wheel speed itself is noisy)
+function updateHud(dt = 1 / 60) {
+  // The speedo follows the (noisy) driven-wheel speed, damped like a real
+  // needle so it doesn't flicker. Snap to 0 when essentially stopped/reset.
+  const targetKmh = vehicle.wheelSpeed * 3.6;
+  const k = 1 - Math.exp(-dt / 0.18); // ~0.18s time constant
+  displaySpeed += (targetKmh - displaySpeed) * k;
+  if (targetKmh < 0.5 && displaySpeed < 0.6) displaySpeed = 0;
+  speedEl.textContent = Math.round(displaySpeed);
   groundEl.textContent = Math.round(vehicle.speed * 3.6) + " km/h";
   gearEl.textContent = vehicle.gearLabel;
   indTcEl.classList.toggle("on", vehicle.tcActive);
@@ -314,7 +321,7 @@ function frame(now) {
   renderer.draw(ctx, camera, vehicle, skids, overlays.forces, overlays.velocity);
   ctx.restore();
 
-  updateHud();
+  updateHud(dt);
   requestAnimationFrame(frame);
 }
 
