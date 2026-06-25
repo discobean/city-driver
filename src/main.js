@@ -75,14 +75,6 @@ function setupToggles() {
       vehicle.startEngine();
       return;
     }
-    if (e.code === "KeyE" && !e.repeat) {
-      handleShift(vehicle.shiftUp()); // sequential up (manual mode)
-      return;
-    }
-    if (e.code === "KeyQ" && !e.repeat) {
-      handleShift(vehicle.shiftDown()); // sequential down (manual mode)
-      return;
-    }
     const d = defs.find((x) => x.code === e.code);
     if (d) {
       d.set(!d.get());
@@ -258,15 +250,17 @@ function updateSkids() {
   while (skids.length > SKID_MAX) skids.shift();
 }
 
-// ---- Shift feedback (clutchless misses) -----------------------------------
+// ---- Shift feedback --------------------------------------------------------
+// Red is state-driven (held + not in gear yet, see updateHud); a gear change
+// gives a brief yellow confirm.
 let gearFlashTimer = null;
-function handleShift(result) {
-  if (result === "shifting") engineAudio.playClash(0.7); // out of gear, revs not matched -> grind
-  else if (result === "blocked") engineAudio.playClash(0.3); // torque-locked -> won't budge
-  else return; // 'shifted' / 'none'
-  gearEl.classList.add("flash-bad");
-  clearTimeout(gearFlashTimer);
-  gearFlashTimer = setTimeout(() => gearEl.classList.remove("flash-bad"), 240);
+function onShiftEvent(ev) {
+  if (ev === "engaged") {
+    engineAudio.playClash(0.12); // soft clunk as the dogs mesh
+    gearEl.classList.add("shifted"); // brief yellow confirm
+    clearTimeout(gearFlashTimer);
+    gearFlashTimer = setTimeout(() => gearEl.classList.remove("shifted"), 320);
+  }
 }
 
 // ---- HUD ------------------------------------------------------------------
@@ -282,8 +276,10 @@ function updateHud(dt = 1 / 60) {
   speedEl.textContent = Math.round(displaySpeed);
   groundEl.textContent = Math.round(vehicle.speed * 3.6) + " km/h";
   gearEl.textContent = vehicle.gearLabel;
-  // Pulse the gear while a clutchless gear is selected but not yet meshed.
-  gearEl.classList.toggle("seeking", vehicle.manualMode && vehicle.neutral && vehicle.gearLabel !== "N");
+  // Red while a shift key is held and it hasn't slotted in yet; the yellow
+  // post-shift confirm wins for its brief moment, so don't fight it here.
+  gearEl.classList.toggle("shifting", vehicle.shifting);
+  if (vehicle.shifting) gearEl.classList.remove("shifted");
   indTcEl.classList.toggle("on", vehicle.tcActive);
   indAbsEl.classList.toggle("on", vehicle.absActive);
   indTcEl.classList.toggle("armed", vehicle.cfg.tcAmount > 0);
@@ -328,6 +324,14 @@ function frame(now) {
     acc -= PHYSICS_DT;
     steps++;
   }
+
+  // Held-to-engage sequential shifter (once per frame).
+  vehicle.handleShift(controls);
+  if (vehicle.shiftEvent) {
+    onShiftEvent(vehicle.shiftEvent);
+    vehicle.shiftEvent = null;
+  }
+
   updateSkids();
   inputDisplay.update(controls, vehicle);
   rpmGauge.update(vehicle.rpm, vehicle.cfg.redlineRpm);

@@ -161,16 +161,16 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Missed clutchless shift (grind / torque-lock) */
-.gear.flash-bad {
+/* Shift key held, gear not slotted in yet -- "still trying" */
+.gear.shifting {
   color: #ff6b6b;
   text-shadow: 0 0 10px rgba(255, 90, 90, 0.8);
 }
 
-/* Clutchless gear selected but not yet meshed -- "find the revs" */
-.gear.seeking {
+/* Just changed gear -- brief confirm */
+.gear.shifted {
   color: #ffd34d;
-  animation: stallpulse 0.5s ease-in-out infinite;
+  text-shadow: 0 0 10px rgba(255, 200, 60, 0.7);
 }
 
 /* ---------- Driver-aid indicator lights ---------- */

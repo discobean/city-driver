@@ -152,8 +152,13 @@ export class Vehicle {
     // Drivetrain state
     this.gearIndex = 0; // 0-based into GEAR_RATIOS
     this.reverse = false;
-    this.neutral = false; // no drive coupling (manual mode)
-    this._seqGear = 1; // sequential selector: -1=R, 0=N, 1..6=gears (manual mode)
+    this.neutral = false; // true = out of gear (manual mode)
+    this._seqGear = 1; // currently ENGAGED gear: -1=R, 1..6 (meaningful when !neutral)
+    this._gapLo = 0; // lower gear of the neutral gap you're sitting in (N = gap above 0)
+    this._target = null; // gear being attempted while a shift key is held (null = idle)
+    this._prevShiftUp = false;
+    this._prevShiftDown = false;
+    this.shiftEvent = null; // 'blocked' | 'engaged' for one-frame HUD/audio feedback
     this.rpm = this.cfg.idleRpm;
     this.engineOmega = this.cfg.idleRpm / RPM; // engine speed (rad/s), its own state
     this.clutchPedal = 0; // 0 = released/engaged, 1 = fully depressed
@@ -215,10 +220,18 @@ export class Vehicle {
   // you row the gears yourself).
   setManualMode(on) {
     this.manualMode = on;
+    this._target = null;
     if (on) {
       // Neutral when stopped (safe), otherwise hold the current gear.
-      this._seqGear = this.speed < 1 ? 0 : this.reverse ? -1 : this.gearIndex + 1;
-      this._applySeqGear();
+      if (this.speed < 1) {
+        this.neutral = true;
+        this._seqGear = 1;
+        this._gapLo = 0;
+      } else {
+        this.neutral = false;
+        this._seqGear = this.reverse ? -1 : this.gearIndex + 1;
+        this._gapLo = Math.max(0, this._seqGear - 1);
+      }
     } else {
       this.engineRunning = true; // automated mode is always running
       this._starterTimer = 0;
@@ -227,47 +240,75 @@ export class Vehicle {
     }
   }
 
-  // Sequential shifter (manual mode): R(-1) - N(0) - 1..6.
-  // Returns 'shifted' | 'blocked' | 'clash' | 'none' for HUD/audio feedback.
-  shiftUp() {
-    if (this.manualMode && this._seqGear < GEAR_RATIOS.length) return this._attemptShift(this._seqGear + 1);
-    return "none";
-  }
-  shiftDown() {
-    if (this.manualMode && this._seqGear > -1) return this._attemptShift(this._seqGear - 1);
-    return "none";
-  }
+  // Sequential shifter (manual mode), held-to-engage with a real neutral.
+  //
+  // Holding a shift key tries to slot the chosen gear: it first comes OUT into
+  // neutral (only possible when the box is unloaded -- off-throttle, or clutch
+  // in), then drops INTO the gear once the dogs line up (rev-matched, or clutch
+  // in). Letting go leaves it wherever it is -- if it's out of gear you STAY in
+  // neutral, and can then row up/down into the gear above or below the gap.
+  // Call once per frame; sets `shiftEvent` for HUD/audio.
+  handleShift(controls) {
+    const up = !!controls.shiftUp;
+    const down = !!controls.shiftDown;
+    const upEdge = up && !this._prevShiftUp;
+    const downEdge = down && !this._prevShiftDown;
+    this._prevShiftUp = up;
+    this._prevShiftDown = down;
+    if (!this.manualMode) return;
 
-  _attemptShift(target) {
-    // Clutch in -> the synchros do the work, so it engages immediately (as before).
-    if (this.clutchPedal > CLUTCH_FREE_SHIFT) {
-      this._seqGear = target;
-      this._applySeqGear();
-      return "shifted";
+    const MAXG = GEAR_RATIOS.length;
+    const clutchIn = this.clutchPedal > CLUTCH_FREE_SHIFT;
+
+    // A fresh press picks the single gear to go for, based on the gate we're in.
+    // Engaged: up/down head to the adjacent gear. In neutral: up takes the gear
+    // above the gap, down the gear below it (gap 0 = N, so down from there -> R).
+    if (upEdge || downEdge) {
+      if (!this.neutral) {
+        const g = this._seqGear;
+        if (upEdge && g < MAXG) { this._gapLo = g; this._target = g + 1; }
+        else if (downEdge && g > -1) { this._gapLo = g - 1; this._target = g - 1; }
+      } else {
+        if (upEdge) this._target = Math.min(MAXG, this._gapLo + 1);
+        else if (downEdge) this._target = this._gapLo <= 0 ? -1 : this._gapLo;
+      }
     }
-    // --- Clutchless (float) shift ---
-    // It won't leave the gate while a gear is engaged AND loaded (on the throttle).
-    if (this._seqGear !== 0 && !this.neutral && this._throttleAmt > 0.2) return "blocked";
-    this._seqGear = target;
-    if (target >= 1) this.gearIndex = target - 1;
-    this.reverse = target === -1;
-    if (target === 0) {
-      this.neutral = true; // selected neutral
-      return "shifted";
+
+    // Not holding a shift key -> stop trying. Whatever's engaged stays engaged;
+    // if we're out of gear we STAY in neutral (no snapping back).
+    if (!up && !down) { this._target = null; return; }
+    if (this._target == null) return; // nothing that way (at a gear limit)
+    if (!this.neutral && this._seqGear === this._target) { this._target = null; return; }
+
+    // Phase 1: come out of the current gear. Needs the box unloaded, else it's
+    // torque-locked and won't budge (the HUD stays red while you keep trying).
+    if (!this.neutral) {
+      if (!clutchIn && this._throttleAmt > 0.2) return;
+      this.neutral = true; // out of gear, sitting in the gap
     }
-    // A gear only meshes once the revs line up; until then you're out of gear.
-    if (this._revMatched(target)) {
+
+    // Selecting neutral itself -> settle there (gap 0 = N).
+    if (this._target === 0) {
+      this._gapLo = 0;
+      this._target = null;
+      return;
+    }
+
+    // Phase 2: drop into the target gear once the dogs line up.
+    if (clutchIn || this._revMatched(this._target)) {
+      this._seqGear = this._target;
+      this.reverse = this._target === -1;
+      if (this._target >= 1) this.gearIndex = this._target - 1;
       this.neutral = false;
-      return "shifted"; // slotted straight in (already matched)
+      this.shiftEvent = "engaged";
+      this._target = null;
     }
-    this.neutral = true; // out of gear, blip/lift to find the revs
-    return "shifting";
   }
 
-  _applySeqGear() {
-    this.reverse = this._seqGear === -1;
-    this.neutral = this._seqGear === 0;
-    if (this._seqGear >= 1) this.gearIndex = this._seqGear - 1;
+  // True while a shift key is held and the gear hasn't slotted in yet -- the HUD
+  // shows the gear in red until it engages.
+  get shifting() {
+    return this.manualMode && this._target != null;
   }
 
   // Are the engine and the selected gear close enough to slot the dogs in?
@@ -311,9 +352,11 @@ export class Vehicle {
     this.steer = this.steerAngle = this.steerAngleL = this.steerAngleR = 0;
     this.gearIndex = 0;
     this.reverse = false;
-    this.neutral = false;
-    this._seqGear = this.manualMode ? 0 : 1;
-    this._applySeqGear();
+    this.neutral = this.manualMode; // manual starts out of gear (N)
+    this._seqGear = 1; // engaged gear once one is selected
+    this._gapLo = 0; // N gap: up -> 1st, down -> R
+    this._target = null;
+    this._prevShiftUp = this._prevShiftDown = false;
     this.mode = "forward";
     this._prevW = this._prevS = false;
     this._throttleAmt = this._brakeAmt = 0;
@@ -347,7 +390,7 @@ export class Vehicle {
       // Gear (including reverse) is selected with the shifter, not the pedals.
       this._throttleAmt = controls.throttle;
       this._brakeAmt = controls.brake;
-      this.reverse = this._seqGear === -1;
+      this.reverse = !this.neutral && this._seqGear === -1;
       return;
     }
 
@@ -393,13 +436,6 @@ export class Vehicle {
     this.absActive = false;
     const h = dt / SUBSTEPS;
     for (let i = 0; i < SUBSTEPS; i++) this._step(h, controls);
-
-    // Float-shift: a selected-but-not-engaged gear slots in once the engine
-    // and gearbox speeds line up (the engine drops on an upshift / you blip on
-    // a downshift). Clutched shifts engage instantly and never wait here.
-    if (this.manualMode && this.neutral && this._seqGear !== 0 && this._revMatched(this._seqGear)) {
-      this.neutral = false;
-    }
 
     // Telemetry roll-up
     this.slipFront = (this.wheels[FL].slipAngle + this.wheels[FR].slipAngle) / 2;
@@ -751,7 +787,8 @@ export class Vehicle {
   // Readable gear label for the HUD.
   get gearLabel() {
     if (this.manualMode) {
-      return this._seqGear === -1 ? "R" : this._seqGear === 0 ? "N" : String(this._seqGear);
+      if (this.neutral) return "N";
+      return this._seqGear === -1 ? "R" : String(this._seqGear);
     }
     if (this.reverse) return "R";
     if (this.speed < 0.4 && this.localVx < 0.4) return "N";

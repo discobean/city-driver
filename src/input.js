@@ -52,6 +52,8 @@ export class Input {
       steer: (right ? 1 : 0) - (left ? 1 : 0),
       ebrake: ebrake ? 1 : 0,
       clutch: clutch ? 1 : 0,
+      shiftUp: this.has("KeyE"), // held -> keep trying to engage the next gear up
+      shiftDown: this.has("KeyQ"),
       reset,
     };
   }
