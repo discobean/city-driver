@@ -76,11 +76,11 @@ function setupToggles() {
       return;
     }
     if (e.code === "KeyE" && !e.repeat) {
-      vehicle.shiftUp(); // sequential up (manual mode)
+      handleShift(vehicle.shiftUp()); // sequential up (manual mode)
       return;
     }
     if (e.code === "KeyQ" && !e.repeat) {
-      vehicle.shiftDown(); // sequential down (manual mode)
+      handleShift(vehicle.shiftDown()); // sequential down (manual mode)
       return;
     }
     const d = defs.find((x) => x.code === e.code);
@@ -258,6 +258,17 @@ function updateSkids() {
   while (skids.length > SKID_MAX) skids.shift();
 }
 
+// ---- Shift feedback (clutchless misses) -----------------------------------
+let gearFlashTimer = null;
+function handleShift(result) {
+  if (result === "shifting") engineAudio.playClash(0.7); // out of gear, revs not matched -> grind
+  else if (result === "blocked") engineAudio.playClash(0.3); // torque-locked -> won't budge
+  else return; // 'shifted' / 'none'
+  gearEl.classList.add("flash-bad");
+  clearTimeout(gearFlashTimer);
+  gearFlashTimer = setTimeout(() => gearEl.classList.remove("flash-bad"), 240);
+}
+
 // ---- HUD ------------------------------------------------------------------
 const DEG = 180 / Math.PI;
 let displaySpeed = 0; // damped speedo reading (the wheel speed itself is noisy)
@@ -271,6 +282,8 @@ function updateHud(dt = 1 / 60) {
   speedEl.textContent = Math.round(displaySpeed);
   groundEl.textContent = Math.round(vehicle.speed * 3.6) + " km/h";
   gearEl.textContent = vehicle.gearLabel;
+  // Pulse the gear while a clutchless gear is selected but not yet meshed.
+  gearEl.classList.toggle("seeking", vehicle.manualMode && vehicle.neutral && vehicle.gearLabel !== "N");
   indTcEl.classList.toggle("on", vehicle.tcActive);
   indAbsEl.classList.toggle("on", vehicle.absActive);
   indTcEl.classList.toggle("armed", vehicle.cfg.tcAmount > 0);

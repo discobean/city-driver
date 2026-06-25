@@ -161,6 +161,18 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Missed clutchless shift (grind / torque-lock) */
+.gear.flash-bad {
+  color: #ff6b6b;
+  text-shadow: 0 0 10px rgba(255, 90, 90, 0.8);
+}
+
+/* Clutchless gear selected but not yet meshed -- "find the revs" */
+.gear.seeking {
+  color: #ffd34d;
+  animation: stallpulse 0.5s ease-in-out infinite;
+}
+
 /* ---------- Driver-aid indicator lights ---------- */
 .indicators {
   display: flex;

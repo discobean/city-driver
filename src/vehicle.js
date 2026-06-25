@@ -108,6 +108,8 @@ const REVERSE_RATIO = 3.4;
 const DIFF_MAX_LOCK = 1400; // Nm max LSD locking torque at full lock
 const CLUTCH_STIFF = 600; // clutch lock stiffness (Nm per rad/s of slip)
 const FLYWHEEL_R2 = 0.02; // effective flywheel radius^2 (m^2): inertia = mass * this
+const CLUTCH_FREE_SHIFT = 0.6; // clutch pedal past this -> synchros handle the shift (free)
+const REVMATCH_WINDOW = 500; // rpm tolerance for a clean clutchless (float) engagement
 const STARTER_TORQUE = 190; // Nm the starter motor cranks with (kept below rear-tire grip so an in-gear crank lurches the car rather than spinning the tyres)
 const CRANK_TIME = 0.5; // seconds the starter cranks before the engine catches
 const IDLE_AUTHORITY = 55; // Nm the idle governor can add (manual mode) -- enough to idle, not to survive a clutch dump
@@ -226,22 +228,54 @@ export class Vehicle {
   }
 
   // Sequential shifter (manual mode): R(-1) - N(0) - 1..6.
+  // Returns 'shifted' | 'blocked' | 'clash' | 'none' for HUD/audio feedback.
   shiftUp() {
-    if (this.manualMode && this._seqGear < GEAR_RATIOS.length) {
-      this._seqGear++;
-      this._applySeqGear();
-    }
+    if (this.manualMode && this._seqGear < GEAR_RATIOS.length) return this._attemptShift(this._seqGear + 1);
+    return "none";
   }
   shiftDown() {
-    if (this.manualMode && this._seqGear > -1) {
-      this._seqGear--;
-      this._applySeqGear();
-    }
+    if (this.manualMode && this._seqGear > -1) return this._attemptShift(this._seqGear - 1);
+    return "none";
   }
+
+  _attemptShift(target) {
+    // Clutch in -> the synchros do the work, so it engages immediately (as before).
+    if (this.clutchPedal > CLUTCH_FREE_SHIFT) {
+      this._seqGear = target;
+      this._applySeqGear();
+      return "shifted";
+    }
+    // --- Clutchless (float) shift ---
+    // It won't leave the gate while a gear is engaged AND loaded (on the throttle).
+    if (this._seqGear !== 0 && !this.neutral && this._throttleAmt > 0.2) return "blocked";
+    this._seqGear = target;
+    if (target >= 1) this.gearIndex = target - 1;
+    this.reverse = target === -1;
+    if (target === 0) {
+      this.neutral = true; // selected neutral
+      return "shifted";
+    }
+    // A gear only meshes once the revs line up; until then you're out of gear.
+    if (this._revMatched(target)) {
+      this.neutral = false;
+      return "shifted"; // slotted straight in (already matched)
+    }
+    this.neutral = true; // out of gear, blip/lift to find the revs
+    return "shifting";
+  }
+
   _applySeqGear() {
     this.reverse = this._seqGear === -1;
     this.neutral = this._seqGear === 0;
     if (this._seqGear >= 1) this.gearIndex = this._seqGear - 1;
+  }
+
+  // Are the engine and the selected gear close enough to slot the dogs in?
+  _revMatched(seqGear) {
+    const axleOmega = (this.wheels[RL].omega + this.wheels[RR].omega) / 2;
+    const ratio = (seqGear === -1 ? -REVERSE_RATIO : GEAR_RATIOS[seqGear - 1]) * this.cfg.finalDrive;
+    const syncRpm = Math.abs(axleOmega * ratio) * RPM;
+    return Math.abs(this.rpm - syncRpm) <= REVMATCH_WINDOW;
   }
 
   // Crank the starter. Only relevant in manual mode when the engine is dead.
@@ -359,6 +393,13 @@ export class Vehicle {
     this.absActive = false;
     const h = dt / SUBSTEPS;
     for (let i = 0; i < SUBSTEPS; i++) this._step(h, controls);
+
+    // Float-shift: a selected-but-not-engaged gear slots in once the engine
+    // and gearbox speeds line up (the engine drops on an upshift / you blip on
+    // a downshift). Clutched shifts engage instantly and never wait here.
+    if (this.manualMode && this.neutral && this._seqGear !== 0 && this._revMatched(this._seqGear)) {
+      this.neutral = false;
+    }
 
     // Telemetry roll-up
     this.slipFront = (this.wheels[FL].slipAngle + this.wheels[FR].slipAngle) / 2;

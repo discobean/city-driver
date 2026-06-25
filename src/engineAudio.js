@@ -48,6 +48,7 @@ export class EngineAudio {
     comp.ratio.value = 8;
     this.master.connect(comp);
     comp.connect(ctx.destination);
+    this._fxOut = comp; // one-shot SFX bypass the master gain (heard even when engine off)
 
     // Oscillator bank -> low-pass -> oscGain -> master
     this.lowpass = ctx.createBiquadFilter();
@@ -76,6 +77,7 @@ export class EngineAudio {
     const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const data = buf.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    this._noise = buf; // reused for one-shot gear-grind SFX
     const noise = ctx.createBufferSource();
     noise.buffer = buf;
     noise.loop = true;
@@ -103,6 +105,30 @@ export class EngineAudio {
       this.start();
       this.resume();
     }
+  }
+
+  // One-shot gear grind/clash burst (strength ~0..1). Bypasses the master gain
+  // so a missed shift is audible even with the engine off.
+  playClash(strength = 1) {
+    if (!this._started || !this.ctx || !this.enabled) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this._noise;
+    src.loop = true;
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = 1800 + strength * 900;
+    bp.Q.value = 0.8;
+    const g = ctx.createGain();
+    const lvl = (0.06 + 0.32 * strength) * this.params.volume;
+    g.gain.setValueAtTime(lvl, t);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + 0.18 + strength * 0.08);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this._fxOut);
+    src.start(t);
+    src.stop(t + 0.3);
   }
 
   // rpm (crankshaft speed), throttle (0..1), running (combustion vs just spinning)
