@@ -107,6 +107,9 @@ const GEAR_RATIOS = [3.6, 2.1, 1.48, 1.15, 0.95, 0.82];
 const REVERSE_RATIO = 3.4;
 const DIFF_MAX_LOCK = 1400; // Nm max LSD locking torque at full lock
 const CLUTCH_STIFF = 600; // clutch lock stiffness (Nm per rad/s of slip)
+const STARTER_TORQUE = 190; // Nm the starter motor cranks with (kept below rear-tire grip so an in-gear crank lurches the car rather than spinning the tyres)
+const CRANK_TIME = 0.5; // seconds the starter cranks before the engine catches
+const IDLE_AUTHORITY = 55; // Nm the idle governor can add (manual mode) -- enough to idle, not to survive a clutch dump
 const SUBSTEPS = 4; // internal integration sub-steps for stability
 
 // Combined-slip tire curve (simplified Pacejka). Force rises to a peak at
@@ -151,6 +154,9 @@ export class Vehicle {
     this.clutchPedal = 0; // 0 = released/engaged, 1 = fully depressed
     this.clutchSlipping = false;
     this._manualClutchTimer = 0; // suppresses auto launch-slip while you work the clutch
+    this.manualMode = false; // false = automated-manual (stall-proof), true = full manual
+    this.engineRunning = true; // can become false (stalled) in manual mode
+    this._starterTimer = 0; // starter cranking countdown
     this.shiftTimer = 0;
     this.mode = "forward"; // 'forward' | 'reverse'
     this._prevW = false;
@@ -200,6 +206,22 @@ export class Vehicle {
     ];
   }
 
+  // Switch between automated-manual (stall-proof) and full manual (stallable).
+  setManualMode(on) {
+    this.manualMode = on;
+    if (!on) {
+      this.engineRunning = true; // automated mode is always running
+      this._starterTimer = 0;
+    }
+  }
+
+  // Crank the starter. Only relevant in manual mode when the engine is dead.
+  startEngine() {
+    if (this.manualMode && !this.engineRunning && this._starterTimer <= 0) {
+      this._starterTimer = CRANK_TIME;
+    }
+  }
+
   get speed() {
     return Math.hypot(this.vx, this.vy);
   }
@@ -234,6 +256,8 @@ export class Vehicle {
     this.clutchPedal = 0;
     this.clutchSlipping = false;
     this._manualClutchTimer = 0;
+    this.engineRunning = true;
+    this._starterTimer = 0;
     this._ax = this._ay = 0;
     for (const w of this.wheels) {
       w.omega = w.slipRatio = w.slipAngle = w.spin = 0;
@@ -360,48 +384,82 @@ export class Vehicle {
       }
     }
 
-    // ---- Engine torque (drive curve minus internal friction = engine braking) ----
-    let driveNm = throttleAmt > 0 ? throttleAmt * c.peakTorque * curveLookup(this.rpm) * revLimit : 0;
-    if (c.tcAmount > 0 && throttleAmt > 0) {
-      const spin = Math.max(this.wheels[RL].slipRatio, this.wheels[RR].slipRatio);
-      const targetSlip = 0.3 - 0.24 * c.tcAmount; // 0.30 (gentle) .. 0.06 (aggressive)
-      if (spin > targetSlip) {
-        const cut = Math.min(1, (spin - targetSlip) * 5);
-        driveNm *= 1 - cut;
-        if (cut > 0.02) this.tcActive = true;
+    // ---- Engine torque: cranking / running / stalled ----
+    const stallOmega = idleOmega * 0.45;
+    let engineTorque;
+    if (this._starterTimer > 0) {
+      // Starter cranking: it spins the engine up to a low crank speed and holds
+      // it there (the engine speed is forced, not torque-driven).
+      this._starterTimer -= h;
+      this.engineOmega = approach(this.engineOmega, idleOmega * 0.3, 200 * h);
+      engineTorque = 0;
+      if (this._starterTimer <= 0) {
+        this.engineRunning = true; // it fires
+        this.engineOmega = Math.max(this.engineOmega, idleOmega);
       }
+    } else if (this.engineRunning) {
+      let driveNm = throttleAmt > 0 ? throttleAmt * c.peakTorque * curveLookup(this.rpm) * revLimit : 0;
+      if (c.tcAmount > 0 && throttleAmt > 0) {
+        const spin = Math.max(this.wheels[RL].slipRatio, this.wheels[RR].slipRatio);
+        const targetSlip = 0.3 - 0.24 * c.tcAmount; // 0.30 (gentle) .. 0.06 (aggressive)
+        if (spin > targetSlip) {
+          const cut = Math.min(1, (spin - targetSlip) * 5);
+          driveNm *= 1 - cut;
+          if (cut > 0.02) this.tcActive = true;
+        }
+      }
+      // Idle governor: limited authority to hold idle (so a clutch dump stalls it in manual mode).
+      const idleGov = this.engineOmega < idleOmega ? Math.min(IDLE_AUTHORITY, 80 * (idleOmega - this.engineOmega)) : 0;
+      engineTorque = driveNm + idleGov - c.engineBraking * (this.rpm / 1000);
+    } else {
+      // Stalled: no combustion, just pumping losses.
+      engineTorque = -c.engineBraking * (this.rpm / 1000) * 0.4;
     }
-    const engineTorque = driveNm - c.engineBraking * (this.rpm / 1000);
 
     // ---- Clutch: torque link between the engine and the transmission ----
     const omegaTI = axleOmega * totalRatio; // engine-side speed of the wheels (signed)
     const release = 1 - this.clutchPedal; // 0 depressed .. 1 fully released
     let engagement = clamp(release / Math.max(c.clutchBite, 0.05), 0, 1) * (1 - c.clutchSlip);
-    // Automated launch: slip the clutch from a stop so the revs can build --
-    // but only when you're NOT working the clutch yourself (so dumps work).
-    if (this._manualClutchTimer <= 0 && throttleAmt > 0.02 && this.speed < 6) {
-      engagement = Math.min(engagement, clamp(0.2 + this.speed * 0.13, 0.2, 1) * (1 - c.clutchSlip));
+    // Auto-clutch conveniences -- automated-manual mode only.
+    if (!this.manualMode) {
+      // Slip the clutch from a stop so the revs can build (unless you're working it yourself).
+      if (this._manualClutchTimer <= 0 && throttleAmt > 0.02 && this.speed < 6) {
+        engagement = Math.min(engagement, clamp(0.2 + this.speed * 0.13, 0.2, 1) * (1 - c.clutchSlip));
+      }
+      if (this.speed < 1.5 && throttleAmt < 0.02) engagement = 0; // hold the clutch in at rest
     }
     if (this.shiftTimer > 0) engagement *= clamp(1 - this.shiftTimer / 0.25, 0, 1); // dip during a shift
-    if (this.speed < 1.5 && throttleAmt < 0.02) engagement = 0; // hold the clutch in at rest
     const cap = c.clutchMaxTorque * engagement;
 
     const slip = this.engineOmega - omegaTI;
+    const running = this.engineRunning && this._starterTimer <= 0;
     let axleDriveTorque;
-    if (Math.abs(CLUTCH_STIFF * slip) <= cap && omegaTI >= idleOmega) {
+    if (this._starterTimer > 0) {
+      // Cranking: the clutch passes only the starter's (limited) torque to the
+      // wheels -- enough to lurch the car in gear, not enough to spin the tyres.
+      const effCap = Math.min(cap, STARTER_TORQUE);
+      const tClutch = clamp(CLUTCH_STIFF * slip, -effCap, effCap);
+      axleDriveTorque = tClutch * totalRatio * c.driveEfficiency;
+      this.clutchSlipping = false;
+    } else if (Math.abs(CLUTCH_STIFF * slip) <= cap && omegaTI >= idleOmega && running) {
       // Clutch holds: engine and wheels turn together.
       this.engineOmega = Math.max(idleOmega, omegaTI);
       this.clutchSlipping = false;
       axleDriveTorque = engineTorque * totalRatio * c.driveEfficiency;
     } else {
-      // Clutch slips: capacity-limited torque, engine revs on its own.
+      // Clutch slips: capacity-limited torque, engine spins on its own.
       const tClutch = clamp(CLUTCH_STIFF * slip, -cap, cap);
       this.engineOmega += (h * (engineTorque - tClutch)) / c.engineInertia;
-      this.engineOmega = Math.max(idleOmega, this.engineOmega);
+      if (!this.manualMode) {
+        this.engineOmega = Math.max(idleOmega, this.engineOmega); // automated mode can't stall
+      } else if (running && this.engineOmega < stallOmega) {
+        this.engineRunning = false; // STALL
+      }
+      this.engineOmega = Math.max(0, this.engineOmega);
       this.clutchSlipping = cap > 1 && Math.abs(slip) > 3;
       axleDriveTorque = tClutch * totalRatio * c.driveEfficiency;
     }
-    this.rpm = Math.max(c.idleRpm, this.engineOmega * RPM);
+    this.rpm = Math.max(0, this.engineOmega * RPM);
 
     // ---- Differential split (RWD) with LSD ----
     const wRL = this.wheels[RL];
@@ -564,8 +622,10 @@ export class Vehicle {
     const yawAccel = Mz / this.inertia;
     this.yawRate += yawAccel * h;
 
-    // Settle when essentially stopped with no driver input.
-    if (this.speed < 0.35 && W < 0.01 && S < 0.01) {
+    // Settle when essentially stopped with no driver input. Skipped while the
+    // starter is cranking, so it can lurch the car forward if you're in gear
+    // with the clutch out.
+    if (this.speed < 0.35 && W < 0.01 && S < 0.01 && this._starterTimer <= 0) {
       this.vx = this.vy = 0;
       this.yawRate = 0;
       for (const w of this.wheels) w.omega = 0;

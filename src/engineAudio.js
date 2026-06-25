@@ -105,30 +105,39 @@ export class EngineAudio {
     }
   }
 
-  // rpm, throttle (0..1), rpmNorm (0..1 idle..redline)
-  update(rpm, throttle, rpmNorm) {
+  // rpm (crankshaft speed), throttle (0..1), running (combustion vs just spinning)
+  update(rpm, throttle, running = true) {
     if (!this._started || !this.ctx) return;
     const { ctx, params: p } = this;
     const t = ctx.currentTime;
     const TC = 0.04; // smoothing time constant -> avoids zipper noise
+    rpm = Math.max(0, rpm);
+
+    // The engine's voice is tied to crank speed: silent stopped, present from
+    // idle up. A dead engine (stalled / cranking) only spins -- no combustion --
+    // so it's quieter, duller, and ignores the throttle.
+    const presence = Math.min(1, rpm / 1300); // loudness ramp: full by ~1300 rpm
+    const bright = Math.min(1, rpm / 6500); // filter opens with revs
+    const thr = running ? throttle : 0;
+    const combustion = running ? 1 : 0.4;
 
     // Cylinder firing frequency (4-stroke: cylinders/2 firings per rev).
-    const firing = Math.max(18, (rpm / 60) * (p.cylinders / 2) * p.pitch);
+    const firing = Math.max(12, (rpm / 60) * (p.cylinders / 2) * p.pitch);
     for (const { o, def } of this.oscs) {
       o.frequency.setTargetAtTime(firing * def.mult, t, TC);
     }
 
     // Brightness opens with revs + throttle.
-    const cutoff = Math.min(12000, (320 + rpmNorm * 3400 + throttle * 1700) * p.brightness);
+    const cutoff = Math.min(12000, (360 + bright * 3200 + thr * 1600) * p.brightness);
     this.lowpass.frequency.setTargetAtTime(cutoff, t, TC);
 
     // Exhaust/induction noise.
-    const ng = (0.015 + throttle * 0.11 + rpmNorm * 0.05) * p.rasp;
+    const ng = (presence * 0.04 + thr * 0.1) * p.rasp * combustion;
     this.noiseGain.gain.setTargetAtTime(ng, t, 0.05);
-    this.noiseBP.frequency.setTargetAtTime(500 + rpmNorm * 1600, t, 0.05);
+    this.noiseBP.frequency.setTargetAtTime(500 + bright * 1600, t, 0.05);
 
-    // Loudness: idle floor + presence under load/revs.
-    const level = this.enabled ? p.volume * (0.32 + throttle * 0.5 + rpmNorm * 0.32) : 0;
+    // Loudness: scales with crank speed, fuller with combustion + load.
+    const level = this.enabled ? p.volume * combustion * (presence * 0.5 + thr * 0.42) : 0;
     this.master.gain.setTargetAtTime(level, t, 0.06);
   }
 }

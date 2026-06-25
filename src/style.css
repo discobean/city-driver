@@ -194,6 +194,31 @@ body {
   box-shadow: 0 0 9px rgba(255, 211, 77, 0.6);
 }
 
+/* STALL light glows red, not amber */
+.ind-stall.on {
+  background: rgba(255, 70, 70, 0.22);
+  color: #ff6b6b;
+  border-color: rgba(255, 90, 90, 0.7);
+  box-shadow: 0 0 9px rgba(255, 90, 90, 0.6);
+  animation: stallpulse 0.9s ease-in-out infinite;
+}
+
+@keyframes stallpulse {
+  50% { opacity: 0.45; }
+}
+
+/* Engine start button */
+.ov-start.dim {
+  opacity: 0.4;
+}
+.ov-start.alert {
+  opacity: 1;
+  color: #ff8a5c;
+  border-color: rgba(255, 120, 70, 0.8);
+  box-shadow: 0 0 12px rgba(255, 120, 70, 0.6);
+  animation: stallpulse 0.9s ease-in-out infinite;
+}
+
 /* ---------- Input display (throttle / brake / steering) ---------- */
 #inputs {
   display: flex;

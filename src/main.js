@@ -17,6 +17,7 @@ const gearEl = document.getElementById("gear");
 const groundEl = document.getElementById("ground");
 const indTcEl = document.getElementById("ind-tc");
 const indAbsEl = document.getElementById("ind-abs");
+const indStallEl = document.getElementById("ind-stall");
 const telemetryEl = document.getElementById("telemetry");
 const helpEl = document.getElementById("help");
 
@@ -32,8 +33,9 @@ input.onFirstKey = () => {
   if (engineAudio.enabled) engineAudio.start(); // AudioContext needs a gesture
 };
 
-// ---- HUD toggles (overlays + sound) ---------------------------------------
+// ---- HUD toggles (overlays + sound + gearbox mode) ------------------------
 const overlays = { forces: true, velocity: true };
+let startBtn; // engine-start button, updated each frame in updateHud
 setupToggles();
 
 function setupToggles() {
@@ -43,6 +45,7 @@ function setupToggles() {
     { code: "KeyF", label: "Force vectors", hint: "F", get: () => overlays.forces, set: (v) => (overlays.forces = v) },
     { code: "KeyV", label: "Velocity", hint: "V", get: () => overlays.velocity, set: (v) => (overlays.velocity = v) },
     { code: "KeyM", label: "Sound", hint: "M", get: () => engineAudio.enabled, set: (v) => engineAudio.setEnabled(v) },
+    { code: "KeyG", label: "Full manual", hint: "G", get: () => vehicle.manualMode, set: (v) => vehicle.setManualMode(v) },
   ];
   for (const d of defs) {
     const btn = document.createElement("button");
@@ -56,10 +59,22 @@ function setupToggles() {
     d.sync();
     bar.appendChild(btn);
   }
+
+  // Engine-start button (momentary).
+  startBtn = document.createElement("button");
+  startBtn.className = "ov-btn ov-start";
+  startBtn.innerHTML = `⚡ Start<kbd>I</kbd>`;
+  startBtn.addEventListener("click", () => vehicle.startEngine());
+  bar.appendChild(startBtn);
+
   document.getElementById("game").appendChild(bar);
 
   // Keyboard shortcuts stay in sync with the buttons.
   window.addEventListener("keydown", (e) => {
+    if (e.code === "KeyI") {
+      vehicle.startEngine();
+      return;
+    }
     const d = defs.find((x) => x.code === e.code);
     if (d) {
       d.set(!d.get());
@@ -246,6 +261,12 @@ function updateHud() {
   indTcEl.classList.toggle("armed", vehicle.cfg.tcAmount > 0);
   indAbsEl.classList.toggle("armed", vehicle.cfg.absAmount > 0);
 
+  // Engine stall / start state.
+  const stalled = vehicle.manualMode && !vehicle.engineRunning;
+  indStallEl.classList.toggle("on", stalled);
+  startBtn.classList.toggle("alert", stalled); // pulse the start button when dead
+  startBtn.classList.toggle("dim", !vehicle.manualMode); // not needed in auto mode
+
   // Physics telemetry, handy while tuning.
   telemetryEl.innerHTML =
     `gear <b>${vehicle.gearLabel}</b>  rpm <b>${Math.round(vehicle.rpm)}</b><br>` +
@@ -283,10 +304,8 @@ function frame(now) {
   inputDisplay.update(controls, vehicle);
   rpmGauge.update(vehicle.rpm, vehicle.cfg.redlineRpm);
 
-  // Engine sound: drive pitch from rpm, timbre from throttle.
-  const idle = vehicle.cfg.idleRpm;
-  const rpmNorm = Math.max(0, Math.min(1, (vehicle.rpm - idle) / (vehicle.cfg.redlineRpm - idle)));
-  engineAudio.update(vehicle.rpm, vehicle._throttleAmt, rpmNorm);
+  // Engine sound: loudness + pitch follow crank speed; throttle adds load.
+  engineAudio.update(vehicle.rpm, vehicle._throttleAmt, vehicle.engineRunning);
 
   camera.update(dt, vehicle);
 
