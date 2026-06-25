@@ -41,11 +41,12 @@ setupToggles();
 function setupToggles() {
   const bar = document.createElement("div");
   bar.id = "overlays";
+  // Gearbox + driveline selection now live in the Setup panel; these are the
+  // remaining overlay toggles.
   const defs = [
     { code: "KeyF", label: "Force vectors", hint: "F", get: () => overlays.forces, set: (v) => (overlays.forces = v) },
     { code: "KeyV", label: "Velocity", hint: "V", get: () => overlays.velocity, set: (v) => (overlays.velocity = v) },
     { code: "KeyM", label: "Sound", hint: "M", get: () => engineAudio.enabled, set: (v) => engineAudio.setEnabled(v) },
-    { code: "KeyG", label: "Full manual", hint: "G", get: () => vehicle.manualMode, set: (v) => vehicle.setManualMode(v) },
   ];
   for (const d of defs) {
     const btn = document.createElement("button");
@@ -60,19 +61,6 @@ function setupToggles() {
     bar.appendChild(btn);
   }
 
-  // Drive-layout cycle (RWD -> FWD -> AWD).
-  const layoutBtn = document.createElement("button");
-  layoutBtn.className = "ov-btn";
-  const syncLayout = () => (layoutBtn.innerHTML = `Drive: <b>${vehicle.driveLayout}</b><kbd>L</kbd>`);
-  const cycleLayout = () => {
-    const order = ["RWD", "FWD", "AWD"];
-    vehicle.setLayout(order[(order.indexOf(vehicle.driveLayout) + 1) % order.length]);
-    syncLayout();
-  };
-  layoutBtn.addEventListener("click", cycleLayout);
-  syncLayout();
-  bar.appendChild(layoutBtn);
-
   // Engine-start button (momentary).
   startBtn = document.createElement("button");
   startBtn.className = "ov-btn ov-start";
@@ -82,16 +70,13 @@ function setupToggles() {
 
   document.getElementById("game").appendChild(bar);
 
-  // Keyboard shortcuts stay in sync with the buttons.
+  // Keyboard shortcuts. G / L cycle the gearbox / driveline via the Setup panel
+  // (which owns those dropdowns); `tweaks` is created later but only read here
+  // when a key actually fires.
   window.addEventListener("keydown", (e) => {
-    if (e.code === "KeyI") {
-      vehicle.startEngine();
-      return;
-    }
-    if (e.code === "KeyL") {
-      cycleLayout();
-      return;
-    }
+    if (e.code === "KeyI") return void vehicle.startEngine();
+    if (e.code === "KeyG") return void tweaks.cycleGearbox();
+    if (e.code === "KeyL") return void tweaks.cycleDriveline();
     const d = defs.find((x) => x.code === e.code);
     if (d) {
       d.set(!d.get());

@@ -490,6 +490,37 @@ body {
   margin-bottom: 6px;
 }
 
+/* Swappable module sections (Gearbox / Driveline): title + mode dropdown. */
+.tw-module {
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.tw-module-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.tw-module-head .tw-group-title {
+  margin-bottom: 0;
+}
+.tw-select {
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  padding: 3px 6px;
+  cursor: pointer;
+  outline: none;
+}
+.tw-select:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
 .tw-row {
   margin-bottom: 9px;
 }

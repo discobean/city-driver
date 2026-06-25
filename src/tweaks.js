@@ -1,41 +1,28 @@
-// Live tuning panel. Sliders mutate either the vehicle config (physics) or the
-// engine-audio params, in place, so changes take effect immediately. Values
-// persist to localStorage; Reset restores defaults; Copy dumps the physics
-// numbers as a snippet you can paste into vehicle.js.
+// Live tuning panel.
+//
+// Gearbox and Driveline get their own sections, each with a mode dropdown. The
+// selected module *presents* the controls it can tune (clutch + shift points
+// for a gearbox, diffs for a driveline) and the panel just renders them -- so a
+// new gearbox/driveline automatically gets the right sliders, no UI changes.
+// The remaining groups tune the shared physics. Everything mutates the live
+// config in place and persists to localStorage.
 
 import { DEFAULTS } from "./vehicle.js";
 import { AUDIO_DEFAULTS } from "./engineAudio.js";
+import { GEARBOXES } from "./transmission.js";
+import { DRIVELINES } from "./driveline.js";
 
 const RAD2DEG = 180 / Math.PI;
 
-// Slider schema, grouped. Items default to the vehicle config; `src: "audio"`
-// items target the engine-audio params instead.
+// Shared-physics groups (the gearbox/driveline-owned controls live on the
+// modules themselves). Items target the vehicle config unless `src: "audio"`.
 const GROUPS = [
   {
-    title: "Engine & gearbox",
+    title: "Engine",
     items: [
       { key: "peakTorque", label: "Peak torque", min: 150, max: 900, step: 10, fmt: (v) => `${v} Nm` },
-      { key: "finalDrive", label: "Final drive", min: 2.5, max: 5.0, step: 0.05, fmt: (v) => `${v.toFixed(2)}:1` },
       { key: "redlineRpm", label: "Redline", min: 5000, max: 9000, step: 100, fmt: (v) => `${v} rpm` },
       { key: "flywheelMass", label: "Flywheel", min: 3, max: 28, step: 0.5, fmt: (v) => `${v.toFixed(1)} kg` },
-    ],
-  },
-  {
-    title: "Clutch",
-    items: [
-      { key: "clutchMaxTorque", label: "Clutch torque", min: 200, max: 1200, step: 25, fmt: (v) => `${v} Nm` },
-      { key: "clutchBite", label: "Bite point", min: 0.1, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
-      { key: "clutchSlip", label: "Clutch slip", min: 0, max: 1, step: 0.05, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`) },
-    ],
-  },
-  {
-    title: "Differential (LSD)",
-    items: [
-      { key: "diffLock", label: "Axle LSD lock", min: 0, max: 1, step: 0.05, fmt: (v) => `${(v * 100).toFixed(0)}%` },
-      { key: "diffPreload", label: "Axle preload", min: 0, max: 400, step: 10, fmt: (v) => `${v} Nm` },
-      { key: "centerBias", label: "AWD front bias", min: 0, max: 1, step: 0.05, fmt: (v) => `${(v * 100).toFixed(0)}% F` },
-      { key: "centerLock", label: "AWD centre lock", min: 0, max: 1, step: 0.05, fmt: (v) => `${(v * 100).toFixed(0)}%` },
-      { key: "centerPreload", label: "AWD centre preload", min: 0, max: 400, step: 10, fmt: (v) => `${v} Nm` },
     ],
   },
   {
@@ -94,17 +81,23 @@ const GROUPS = [
   },
 ];
 
-const STORAGE_KEY = "city-driver-tweaks";
+const STORAGE_KEY = "city-driver-tweaks"; // slider values
+const MODES_KEY = "city-driver-modes"; // selected gearbox / driveline
 
-function loadSaved() {
+function loadJSON(key) {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const obj = JSON.parse(raw);
+    const obj = JSON.parse(localStorage.getItem(key) || "null");
     return obj && typeof obj === "object" ? obj : null;
   } catch {
     return null;
   }
+}
+
+function uniqueByKey(list) {
+  const seen = new Set();
+  const out = [];
+  for (const it of list) if (!seen.has(it.key)) { seen.add(it.key); out.push(it); }
+  return out;
 }
 
 export function createTweakPanel(vehicle, audio) {
@@ -112,24 +105,35 @@ export function createTweakPanel(vehicle, audio) {
   const objFor = (it) => (it.src === "audio" ? audio.params : cfg);
   const defFor = (it) => (it.src === "audio" ? AUDIO_DEFAULTS : DEFAULTS);
 
-  // Drop the audio group entirely if there's no audio engine.
   const groups = GROUPS.filter((g) => audio || g.items.every((i) => i.src !== "audio"));
-  const items = groups.flatMap((g) => g.items);
+  const physicsItems = groups.flatMap((g) => g.items);
+  // Every cfg key any module *could* present (so save/reset/copy cover them all).
+  const moduleItems = uniqueByKey([
+    ...GEARBOXES.flatMap((g) => g.make(cfg).controls),
+    ...DRIVELINES.flatMap((d) => d.make().controls),
+  ]);
+  const allItems = uniqueByKey([...physicsItems, ...moduleItems]);
 
   function save() {
     const subset = {};
-    for (const it of items) subset[it.key] = objFor(it)[it.key];
+    for (const it of allItems) subset[it.key] = objFor(it)[it.key];
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(subset));
+      localStorage.setItem(MODES_KEY, JSON.stringify({ gearbox: vehicle.gearboxName, drive: vehicle.driveLayout }));
     } catch {
       /* ignore quota / private mode */
     }
   }
 
-  // Apply any previously-saved tuning before building the UI.
-  const saved = loadSaved();
+  // Restore the saved modes + tuning before building the UI.
+  const savedModes = loadJSON(MODES_KEY);
+  if (savedModes) {
+    if (savedModes.gearbox) vehicle.setGearbox(savedModes.gearbox);
+    if (savedModes.drive) vehicle.setLayout(savedModes.drive);
+  }
+  const saved = loadJSON(STORAGE_KEY);
   if (saved) {
-    for (const it of items) if (it.key in saved) objFor(it)[it.key] = saved[it.key];
+    for (const it of allItems) if (it.key in saved) objFor(it)[it.key] = saved[it.key];
     vehicle.recompute();
   }
 
@@ -137,71 +141,135 @@ export function createTweakPanel(vehicle, audio) {
   panel.id = "tweaks";
   panel.innerHTML = `
     <div class="tw-head">
-      <span class="tw-title">⚙ Physics</span>
+      <span class="tw-title">⚙ Setup</span>
       <span class="tw-actions">
         <button data-act="copy" title="Copy physics values to clipboard">Copy</button>
-        <button data-act="reset" title="Reset to defaults">Reset</button>
+        <button data-act="reset" title="Reset tuning to defaults">Reset</button>
         <button data-act="toggle" title="Collapse (T)">–</button>
       </span>
     </div>
     <div class="tw-body"></div>
   `;
   const body = panel.querySelector(".tw-body");
-
-  // Keep slider keyboard interaction from leaking to the driving controls.
+  // Keep slider/select keyboard interaction from leaking to the driving controls.
   panel.addEventListener("keydown", (e) => e.stopPropagation());
 
-  const rows = new Map(); // key -> { input, value, item }
+  // Build one slider row; returns its element + a refresh() that re-reads cfg.
+  function makeRow(item) {
+    const row = document.createElement("div");
+    row.className = "tw-row";
+    const head = document.createElement("div");
+    head.className = "tw-row-head";
+    const label = document.createElement("span");
+    label.textContent = item.label;
+    const value = document.createElement("span");
+    value.className = "tw-val";
+    value.textContent = item.fmt(objFor(item)[item.key]);
+    head.append(label, value);
 
+    const input = document.createElement("input");
+    input.type = "range";
+    input.min = item.min;
+    input.max = item.max;
+    input.step = item.step;
+    input.value = objFor(item)[item.key];
+    input.addEventListener("input", () => {
+      const v = parseFloat(input.value);
+      objFor(item)[item.key] = v;
+      if (item.src !== "audio") vehicle.recompute();
+      value.textContent = item.fmt(v);
+      save();
+    });
+
+    row.append(head, input);
+    return {
+      row,
+      refresh: () => {
+        input.value = objFor(item)[item.key];
+        value.textContent = item.fmt(objFor(item)[item.key]);
+      },
+    };
+  }
+
+  // A module section: title + mode dropdown, then the selected module's
+  // controls (re-rendered whenever the mode changes).
+  function moduleSection(title, registry, currentName, applyMode, controlsFor) {
+    const sec = document.createElement("div");
+    sec.className = "tw-group tw-module";
+    const head = document.createElement("div");
+    head.className = "tw-module-head";
+    const t = document.createElement("span");
+    t.className = "tw-group-title";
+    t.textContent = title;
+    const select = document.createElement("select");
+    select.className = "tw-select";
+    for (const e of registry) {
+      const o = document.createElement("option");
+      o.value = e.name;
+      o.textContent = e.label;
+      select.append(o);
+    }
+    head.append(t, select);
+    const sliders = document.createElement("div");
+
+    const render = () => {
+      select.value = currentName();
+      sliders.innerHTML = "";
+      for (const item of controlsFor()) sliders.append(makeRow(item).row);
+    };
+    select.addEventListener("change", () => {
+      applyMode(select.value);
+      render();
+      save();
+    });
+    sec.append(head, sliders);
+    return { sec, render };
+  }
+
+  const gearboxSec = moduleSection(
+    "Gearbox", GEARBOXES,
+    () => vehicle.gearboxName, (n) => vehicle.setGearbox(n), () => vehicle.transmission.controls
+  );
+  const drivelineSec = moduleSection(
+    "Driveline", DRIVELINES,
+    () => vehicle.driveLayout, (n) => vehicle.setLayout(n), () => vehicle.driveline.controls
+  );
+  body.append(gearboxSec.sec, drivelineSec.sec);
+  gearboxSec.render();
+  drivelineSec.render();
+
+  // Shared-physics groups.
+  const physicsRefreshers = [];
   for (const group of groups) {
     const g = document.createElement("div");
     g.className = "tw-group";
     g.innerHTML = `<div class="tw-group-title">${group.title}</div>`;
     for (const item of group.items) {
-      const row = document.createElement("div");
-      row.className = "tw-row";
-
-      const head = document.createElement("div");
-      head.className = "tw-row-head";
-      const label = document.createElement("span");
-      label.textContent = item.label;
-      const value = document.createElement("span");
-      value.className = "tw-val";
-      value.textContent = item.fmt(objFor(item)[item.key]);
-      head.append(label, value);
-
-      const input = document.createElement("input");
-      input.type = "range";
-      input.min = item.min;
-      input.max = item.max;
-      input.step = item.step;
-      input.value = objFor(item)[item.key];
-
-      input.addEventListener("input", () => {
-        const v = parseFloat(input.value);
-        objFor(item)[item.key] = v;
-        if (item.src !== "audio") vehicle.recompute();
-        value.textContent = item.fmt(v);
-        save();
-      });
-
-      row.append(head, input);
+      const { row, refresh } = makeRow(item);
       g.append(row);
-      rows.set(item.key, { input, value, item });
+      physicsRefreshers.push(refresh);
     }
     body.append(g);
   }
 
   function refreshAll() {
-    for (const r of rows.values()) {
-      const cur = objFor(r.item)[r.item.key];
-      r.input.value = cur;
-      r.value.textContent = r.item.fmt(cur);
-    }
+    physicsRefreshers.forEach((r) => r());
+    gearboxSec.render();
+    drivelineSec.render();
   }
 
+  // Cycle helpers (for the G / L keys), routed through the same logic.
+  function cycle(registry, currentName, applyMode, section) {
+    const names = registry.map((e) => e.name);
+    applyMode(names[(names.indexOf(currentName()) + 1) % names.length]);
+    section.render();
+    save();
+  }
+  const cycleGearbox = () => cycle(GEARBOXES, () => vehicle.gearboxName, (n) => vehicle.setGearbox(n), gearboxSec);
+  const cycleDriveline = () => cycle(DRIVELINES, () => vehicle.driveLayout, (n) => vehicle.setLayout(n), drivelineSec);
+
   panel.querySelector('[data-act="reset"]').addEventListener("click", () => {
-    for (const it of items) objFor(it)[it.key] = defFor(it)[it.key];
+    for (const it of allItems) objFor(it)[it.key] = defFor(it)[it.key];
     vehicle.recompute();
     refreshAll();
     try {
@@ -210,8 +278,7 @@ export function createTweakPanel(vehicle, audio) {
   });
 
   panel.querySelector('[data-act="copy"]').addEventListener("click", async (e) => {
-    // Physics values only (the ones that live in vehicle.js DEFAULTS).
-    const lines = items
+    const lines = allItems
       .filter((it) => it.src !== "audio")
       .map((it) => {
         const v = cfg[it.key];
@@ -235,12 +302,10 @@ export function createTweakPanel(vehicle, audio) {
   panel.querySelector('[data-act="toggle"]').addEventListener("click", () =>
     setCollapsed(!panel.classList.contains("collapsed"))
   );
-
-  // 'T' toggles the panel (handled here so it also works while driving).
   window.addEventListener("keydown", (e) => {
     if (e.code === "KeyT") setCollapsed(!panel.classList.contains("collapsed"));
   });
 
   document.getElementById("game").append(panel);
-  return { panel, refreshAll, setCollapsed };
+  return { panel, refreshAll, setCollapsed, cycleGearbox, cycleDriveline };
 }

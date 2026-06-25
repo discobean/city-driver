@@ -40,6 +40,19 @@ function gearbox(g) {
   return GEAR_RATIOS[g - 1];
 }
 
+// --- UI control descriptors: each gearbox "presents" what it can tune. They
+// reference vehicle-config keys; the tuning panel renders them generically. ---
+const FINAL_DRIVE = { key: "finalDrive", label: "Final drive", min: 2.5, max: 5.0, step: 0.05, fmt: (v) => `${v.toFixed(2)}:1` };
+const CLUTCH_CONTROLS = [
+  { key: "clutchMaxTorque", label: "Clutch torque", min: 200, max: 1200, step: 25, fmt: (v) => `${v} Nm` },
+  { key: "clutchBite", label: "Bite point", min: 0.1, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
+  { key: "clutchSlip", label: "Clutch slip", min: 0, max: 1, step: 0.05, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`) },
+];
+const AUTO_SHIFT_POINTS = [
+  { key: "upshiftRpm", label: "Upshift", min: 3000, max: 8500, step: 100, fmt: (v) => `${v} rpm` },
+  { key: "downshiftRpm", label: "Downshift", min: 1200, max: 5000, step: 100, fmt: (v) => `${v} rpm` },
+];
+
 // Base class: sensible no-ops so a transmission only overrides what it changes.
 class Transmission {
   constructor(cfg) {
@@ -49,6 +62,8 @@ class Transmission {
   reset() {}
   adopt() {}
   update(_controls, _s, _dt) {}
+  get name() { return ""; } // registry key for the UI
+  get controls() { return []; } // tunables this gearbox presents to the panel
   get ratio() { return 0; }
   get neutral() { return false; }
   get reverse() { return false; }
@@ -173,6 +188,8 @@ export class ManualGearbox extends Transmission {
   }
   get shifting() { return this._target != null; }
   get stallable() { return true; }
+  get name() { return "manual"; }
+  get controls() { return [FINAL_DRIVE, ...CLUTCH_CONTROLS]; }
   engagement(base) { return this._neutral ? 0 : base; }
 }
 
@@ -254,6 +271,9 @@ export class AutomatedManualGearbox extends Transmission {
   }
   get shifting() { return false; }
   get stallable() { return false; }
+  get name() { return "amt"; }
+  // Same clutch as the manual box, plus the auto up/downshift points it owns.
+  get controls() { return [FINAL_DRIVE, ...CLUTCH_CONTROLS, ...AUTO_SHIFT_POINTS]; }
 
   engagement(base, s) {
     const c = this.cfg;
@@ -263,7 +283,12 @@ export class AutomatedManualGearbox extends Transmission {
     if (s.manualClutchTimer <= 0 && s.throttle > 0.02 && s.speed < 6) {
       e = Math.min(e, clamp(0.2 + s.speed * 0.13, 0.2, 1) * (1 - c.clutchSlip));
     }
-    if (s.speed < 1.5 && s.throttle < 0.02) e = 0; // hold the clutch in at rest
+    // Off throttle near a stop, open the clutch so the engine's idle creep can't
+    // fight the brakes (or stall). An automated-manual opens its clutch to stop;
+    // it doesn't creep like a torque-converter auto. Braking opens it sooner so
+    // the car brakes all the way down instead of holding at idle-creep speed.
+    if (s.throttle < 0.02 && s.speed < 1.5) e = 0; // hold the clutch in at rest
+    if (s.throttle < 0.02 && s.brake > 0.02 && s.speed < 4) e = 0; // braking to a stop
     if (this._shiftTimer > 0) e *= clamp(1 - this._shiftTimer / 0.25, 0, 1); // dip during a shift
     return e;
   }
@@ -300,7 +325,20 @@ export class TransferCase extends Transmission {
   get label() { return this.inner.label; }
   get shifting() { return this.inner.shifting; }
   get stallable() { return this.inner.stallable; }
+  get name() { return this.inner.name; }
+  get controls() { return this.inner.controls; }
   engagement(base, s) { return this.inner.engagement(base, s); }
   pedals(controls) { return this.inner.pedals(controls); }
   takeEvent() { return this.inner.takeEvent(); }
+}
+
+// Available gearboxes for the UI (the `name` matches each class's `get name()`).
+export const GEARBOXES = [
+  { name: "amt", label: "Automated-manual", make: (cfg) => new AutomatedManualGearbox(cfg) },
+  { name: "manual", label: "Full manual", make: (cfg) => new ManualGearbox(cfg) },
+];
+
+export function makeGearbox(name, cfg) {
+  const entry = GEARBOXES.find((g) => g.name === name) || GEARBOXES[0];
+  return entry.make(cfg);
 }

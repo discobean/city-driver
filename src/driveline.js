@@ -31,12 +31,27 @@ function diffSplit(axleTorque, omegaA, omegaB, lockCap, lockStiff, preload) {
   return [axleTorque / 2 + tLock, axleTorque / 2 - tLock];
 }
 
-// An axle diff tuned from the (rear) LSD config -- reused on each driven axle.
-function axleDiff(axleTorque, omegaL, omegaR, cfg) {
-  const lockCap = cfg.diffPreload + cfg.diffLock * DIFF_MAX_LOCK;
-  const lockStiff = cfg.diffLock * 400; // Nm per rad/s of wheel-speed difference
-  return diffSplit(axleTorque, omegaL, omegaR, lockCap, lockStiff, cfg.diffPreload);
+// An axle diff with an explicit lock/preload (each driven axle has its own).
+function axleDiff(axleTorque, omegaL, omegaR, lock, preload) {
+  const lockCap = preload + lock * DIFF_MAX_LOCK;
+  const lockStiff = lock * 400; // Nm per rad/s of wheel-speed difference
+  return diffSplit(axleTorque, omegaL, omegaR, lockCap, lockStiff, preload);
 }
+
+// --- UI control descriptors: each driveline "presents" what it can tune. ---
+const FRONT_DIFF_CONTROLS = [
+  { key: "frontDiffLock", label: "Front LSD lock", min: 0, max: 1, step: 0.05, fmt: (v) => `${(v * 100).toFixed(0)}%` },
+  { key: "frontDiffPreload", label: "Front preload", min: 0, max: 400, step: 10, fmt: (v) => `${v} Nm` },
+];
+const REAR_DIFF_CONTROLS = [
+  { key: "rearDiffLock", label: "Rear LSD lock", min: 0, max: 1, step: 0.05, fmt: (v) => `${(v * 100).toFixed(0)}%` },
+  { key: "rearDiffPreload", label: "Rear preload", min: 0, max: 400, step: 10, fmt: (v) => `${v} Nm` },
+];
+const CENTER_DIFF_CONTROLS = [
+  { key: "centerBias", label: "Centre front bias", min: 0, max: 1, step: 0.05, fmt: (v) => `${(v * 100).toFixed(0)}% F` },
+  { key: "centerLock", label: "Centre LSD lock", min: 0, max: 1, step: 0.05, fmt: (v) => `${(v * 100).toFixed(0)}%` },
+  { key: "centerPreload", label: "Centre preload", min: 0, max: 400, step: 10, fmt: (v) => `${v} Nm` },
+];
 
 class Driveline {
   axleOmega() { return 0; }
@@ -50,22 +65,24 @@ class Driveline {
 export class RwdDriveline extends Driveline {
   axleOmega(w) { return (w[2].omega + w[3].omega) / 2; }
   distribute(t, w, cfg) {
-    const [rl, rr] = axleDiff(t, w[2].omega, w[3].omega, cfg);
+    const [rl, rr] = axleDiff(t, w[2].omega, w[3].omega, cfg.rearDiffLock, cfg.rearDiffPreload);
     return [0, 0, rl, rr];
   }
   get driven() { return [false, false, true, true]; }
   get label() { return "RWD"; }
+  get controls() { return REAR_DIFF_CONTROLS; }
 }
 
 // Front-wheel drive: the mirror of RWD.
 export class FwdDriveline extends Driveline {
   axleOmega(w) { return (w[0].omega + w[1].omega) / 2; }
   distribute(t, w, cfg) {
-    const [fl, fr] = axleDiff(t, w[0].omega, w[1].omega, cfg);
+    const [fl, fr] = axleDiff(t, w[0].omega, w[1].omega, cfg.frontDiffLock, cfg.frontDiffPreload);
     return [fl, fr, 0, 0];
   }
   get driven() { return [true, true, false, false]; }
   get label() { return "FWD"; }
+  get controls() { return FRONT_DIFF_CONTROLS; }
 }
 
 // All-wheel drive: a centre diff (the transfer case) biases torque front/rear
@@ -91,19 +108,25 @@ export class AwdDriveline extends Driveline {
     const frontT = t * bias + tCenter;
     const rearT = t * (1 - bias) - tCenter;
 
-    // ---- Axle diffs ----
-    const [fl, fr] = axleDiff(frontT, w[0].omega, w[1].omega, cfg);
-    const [rl, rr] = axleDiff(rearT, w[2].omega, w[3].omega, cfg);
+    // ---- Axle diffs (front and rear tuned independently) ----
+    const [fl, fr] = axleDiff(frontT, w[0].omega, w[1].omega, cfg.frontDiffLock, cfg.frontDiffPreload);
+    const [rl, rr] = axleDiff(rearT, w[2].omega, w[3].omega, cfg.rearDiffLock, cfg.rearDiffPreload);
     return [fl, fr, rl, rr];
   }
   get driven() { return [true, true, true, true]; }
   get label() { return "AWD"; }
+  // Front + rear axle diffs, plus the centre diff (transfer case) it owns.
+  get controls() { return [...FRONT_DIFF_CONTROLS, ...REAR_DIFF_CONTROLS, ...CENTER_DIFF_CONTROLS]; }
 }
 
-// Build a driveline by name (for cycling layouts at runtime).
-export const DRIVELINES = ["RWD", "FWD", "AWD"];
+// Available drive layouts for the UI (`name` matches each driveline's `label`).
+export const DRIVELINES = [
+  { name: "RWD", label: "RWD (rear)", make: () => new RwdDriveline() },
+  { name: "FWD", label: "FWD (front)", make: () => new FwdDriveline() },
+  { name: "AWD", label: "AWD", make: () => new AwdDriveline() },
+];
+
 export function makeDriveline(name) {
-  if (name === "FWD") return new FwdDriveline();
-  if (name === "AWD") return new AwdDriveline();
-  return new RwdDriveline();
+  const entry = DRIVELINES.find((d) => d.name === name) || DRIVELINES[0];
+  return entry.make();
 }

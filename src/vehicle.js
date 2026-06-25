@@ -9,7 +9,7 @@
 // geometry. SI units throughout: m, kg, N, Nm, rad, s.
 
 import { clamp, approach, RPM } from "./utils.js";
-import { AutomatedManualGearbox, ManualGearbox } from "./transmission.js";
+import { makeGearbox } from "./transmission.js";
 import { RwdDriveline, makeDriveline } from "./driveline.js";
 
 const GRAVITY = 9.81;
@@ -81,9 +81,11 @@ export const DEFAULTS = {
   upshiftRpm: 6500,
   downshiftRpm: 2700,
 
-  // Differential / LSD (per driven axle)
-  diffLock: 0.3, // 0 = open, 1 = fully locked
-  diffPreload: 60, // Nm always-on locking torque
+  // Differential / LSD (per driven axle; RWD uses the rear, FWD the front, AWD both)
+  frontDiffLock: 0.3, // 0 = open, 1 = fully locked
+  frontDiffPreload: 60, // Nm always-on locking torque
+  rearDiffLock: 0.3,
+  rearDiffPreload: 60,
 
   // Centre diff / transfer case (only used by the AWD driveline)
   centerBias: 0.4, // static FRONT torque fraction (0.4 = 40/60 front/rear)
@@ -155,8 +157,7 @@ export class Vehicle {
     // picks the gear/ratio + clutch policy; the driveline (driveline.js) splits
     // the drive torque to the wheels through its diffs. The Vehicle owns the
     // engine, the clutch torque-link and the wheels in between.
-    this.manualMode = false; // false = automated-manual (stall-proof), true = full manual
-    this.transmission = new AutomatedManualGearbox(this.cfg);
+    this.transmission = makeGearbox("amt", this.cfg); // automated-manual by default
     this.driveline = new RwdDriveline(); // RWD by default
     this.shiftEvent = null; // 'engaged' one-frame HUD/audio feedback (from the transmission)
 
@@ -212,19 +213,21 @@ export class Vehicle {
     ];
   }
 
-  // Swap the gearbox: full manual (stallable, you row the gears) vs.
-  // automated-manual (stall-proof). The new box inherits the current gear so a
-  // mid-drive switch doesn't lurch.
-  setManualMode(on) {
-    this.manualMode = on;
+  // Swap the gearbox by name (see GEARBOXES). The new box inherits the current
+  // gear so a mid-drive switch doesn't lurch.
+  setGearbox(name) {
     const prev = this.transmission;
-    this.transmission = on ? new ManualGearbox(this.cfg) : new AutomatedManualGearbox(this.cfg);
+    this.transmission = makeGearbox(name, this.cfg);
     this.transmission.adopt(prev, this.speed);
-    if (!on) {
+    if (!this.transmission.stallable) {
       this.engineRunning = true; // automated mode is always running
       this._starterTimer = 0;
     }
   }
+  // Convenience boolean wrapper (full manual on/off).
+  setManualMode(on) { this.setGearbox(on ? "manual" : "amt"); }
+  get gearboxName() { return this.transmission.name; }
+  get manualMode() { return this.transmission.stallable; } // full manual = stallable
 
   // Swap the drive layout: "RWD" (default) / "FWD" / "AWD". The wheels keep
   // their motion -- only where the drive torque goes changes.
@@ -437,6 +440,7 @@ export class Vehicle {
     engagement = this.transmission.engagement(engagement, {
       speed: this.speed,
       throttle: throttleAmt,
+      brake: brakeAmt,
       manualClutchTimer: this._manualClutchTimer,
     });
     const cap = c.clutchMaxTorque * engagement;
