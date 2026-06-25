@@ -1,5 +1,7 @@
 // Small math + RNG helpers.
 
+export const RPM = 60 / (2 * Math.PI); // rad/s -> rpm
+
 export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const sign = (v) => (v < 0 ? -1 : v > 0 ? 1 : 0);

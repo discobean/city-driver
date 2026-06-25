@@ -325,8 +325,7 @@ function frame(now) {
     steps++;
   }
 
-  // Held-to-engage sequential shifter (once per frame).
-  vehicle.handleShift(controls);
+  // The transmission runs inside update(); pick up its one-shot shift feedback.
   if (vehicle.shiftEvent) {
     onShiftEvent(vehicle.shiftEvent);
     vehicle.shiftEvent = null;

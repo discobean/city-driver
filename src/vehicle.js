@@ -8,10 +8,10 @@
 // from open to fully locked (the "LSD"). Front wheels steer with Ackermann
 // geometry. SI units throughout: m, kg, N, Nm, rad, s.
 
-import { clamp, sign, approach } from "./utils.js";
+import { clamp, sign, approach, RPM } from "./utils.js";
+import { AutoGearbox, ManualGearbox } from "./transmission.js";
 
 const GRAVITY = 9.81;
-const RPM = 60 / (2 * Math.PI); // rad/s -> rpm
 
 // Engine torque curve: rpm -> fraction of peak torque (interpolated).
 const TORQUE_CURVE = [
@@ -102,14 +102,11 @@ export const DEFAULTS = {
   steerSpeed: 3.4,
 };
 
-// Fixed forward gear ratios (not exposed as sliders).
-const GEAR_RATIOS = [3.6, 2.1, 1.48, 1.15, 0.95, 0.82];
-const REVERSE_RATIO = 3.4;
+// Gear ratios + shift logic live in transmission.js now. These are the shared
+// drivetrain/engine constants the Vehicle owns.
 const DIFF_MAX_LOCK = 1400; // Nm max LSD locking torque at full lock
 const CLUTCH_STIFF = 600; // clutch lock stiffness (Nm per rad/s of slip)
 const FLYWHEEL_R2 = 0.02; // effective flywheel radius^2 (m^2): inertia = mass * this
-const CLUTCH_FREE_SHIFT = 0.6; // clutch pedal past this -> synchros handle the shift (free)
-const REVMATCH_WINDOW = 500; // rpm tolerance for a clean clutchless (float) engagement
 const STARTER_TORQUE = 190; // Nm the starter motor cranks with (kept below rear-tire grip so an in-gear crank lurches the car rather than spinning the tyres)
 const CRANK_TIME = 0.5; // seconds the starter cranks before the engine catches
 const IDLE_AUTHORITY = 55; // Nm the idle governor can add (manual mode) -- enough to idle, not to survive a clutch dump
@@ -149,28 +146,21 @@ export class Vehicle {
     this.steerAngleL = 0;
     this.steerAngleR = 0;
 
-    // Drivetrain state
-    this.gearIndex = 0; // 0-based into GEAR_RATIOS
-    this.reverse = false;
-    this.neutral = false; // true = out of gear (manual mode)
-    this._seqGear = 1; // currently ENGAGED gear: -1=R, 1..6 (meaningful when !neutral)
-    this._gapLo = 0; // lower gear of the neutral gap you're sitting in (N = gap above 0)
-    this._target = null; // gear being attempted while a shift key is held (null = idle)
-    this._prevShiftUp = false;
-    this._prevShiftDown = false;
-    this.shiftEvent = null; // 'blocked' | 'engaged' for one-frame HUD/audio feedback
+    // Drivetrain: the gearbox is a pluggable module (see transmission.js). It
+    // decides the gear/ratio + clutch policy; the Vehicle owns the engine, the
+    // clutch torque-link, the diff and the wheels.
+    this.manualMode = false; // false = automated-manual (stall-proof), true = full manual
+    this.transmission = new AutoGearbox(this.cfg);
+    this.shiftEvent = null; // 'engaged' one-frame HUD/audio feedback (from the transmission)
+
+    // Engine / clutch state (shared, drivetrain-agnostic)
     this.rpm = this.cfg.idleRpm;
     this.engineOmega = this.cfg.idleRpm / RPM; // engine speed (rad/s), its own state
     this.clutchPedal = 0; // 0 = released/engaged, 1 = fully depressed
     this.clutchSlipping = false;
     this._manualClutchTimer = 0; // suppresses auto launch-slip while you work the clutch
-    this.manualMode = false; // false = automated-manual (stall-proof), true = full manual
     this.engineRunning = true; // can become false (stalled) in manual mode
     this._starterTimer = 0; // starter cranking countdown
-    this.shiftTimer = 0;
-    this.mode = "forward"; // 'forward' | 'reverse'
-    this._prevW = false;
-    this._prevS = false;
     this._throttleAmt = 0;
     this._brakeAmt = 0;
 
@@ -216,112 +206,45 @@ export class Vehicle {
     ];
   }
 
-  // Switch between automated-manual (stall-proof) and full manual (stallable +
-  // you row the gears yourself).
+  // Swap the gearbox: full manual (stallable, you row the gears) vs.
+  // automated-manual (stall-proof). The new box inherits the current gear so a
+  // mid-drive switch doesn't lurch.
   setManualMode(on) {
     this.manualMode = on;
-    this._target = null;
-    if (on) {
-      // Neutral when stopped (safe), otherwise hold the current gear.
-      if (this.speed < 1) {
-        this.neutral = true;
-        this._seqGear = 1;
-        this._gapLo = 0;
-      } else {
-        this.neutral = false;
-        this._seqGear = this.reverse ? -1 : this.gearIndex + 1;
-        this._gapLo = Math.max(0, this._seqGear - 1);
-      }
-    } else {
+    const prev = this.transmission;
+    this.transmission = on ? new ManualGearbox(this.cfg) : new AutoGearbox(this.cfg);
+    this.transmission.adopt(prev, this.speed);
+    if (!on) {
       this.engineRunning = true; // automated mode is always running
       this._starterTimer = 0;
-      this.neutral = false;
-      this.mode = "forward";
     }
   }
 
-  // Sequential shifter (manual mode), held-to-engage with a real neutral.
-  //
-  // Holding a shift key tries to slot the chosen gear: it first comes OUT into
-  // neutral (only possible when the box is unloaded -- off-throttle, or clutch
-  // in), then drops INTO the gear once the dogs line up (rev-matched, or clutch
-  // in). Letting go leaves it wherever it is -- if it's out of gear you STAY in
-  // neutral, and can then row up/down into the gear above or below the gap.
-  // Call once per frame; sets `shiftEvent` for HUD/audio.
-  handleShift(controls) {
-    const up = !!controls.shiftUp;
-    const down = !!controls.shiftDown;
-    const upEdge = up && !this._prevShiftUp;
-    const downEdge = down && !this._prevShiftDown;
-    this._prevShiftUp = up;
-    this._prevShiftDown = down;
-    if (!this.manualMode) return;
+  // Delegated drivetrain state (lives in the transmission module).
+  get neutral() { return this.transmission.neutral; }
+  get reverse() { return this.transmission.reverse; }
+  get gearIndex() { return this.transmission.gearIndex; }
+  get shifting() { return this.transmission.shifting; }
 
-    const MAXG = GEAR_RATIOS.length;
-    const clutchIn = this.clutchPedal > CLUTCH_FREE_SHIFT;
-
-    // A fresh press picks the single gear to go for, based on the gate we're in.
-    // Engaged: up/down head to the adjacent gear. In neutral: up takes the gear
-    // above the gap, down the gear below it (gap 0 = N, so down from there -> R).
-    if (upEdge || downEdge) {
-      if (!this.neutral) {
-        const g = this._seqGear;
-        if (upEdge && g < MAXG) { this._gapLo = g; this._target = g + 1; }
-        else if (downEdge && g > -1) { this._gapLo = g - 1; this._target = g - 1; }
-      } else {
-        if (upEdge) this._target = Math.min(MAXG, this._gapLo + 1);
-        else if (downEdge) this._target = this._gapLo <= 0 ? -1 : this._gapLo;
-      }
-    }
-
-    // Not holding a shift key -> stop trying. Whatever's engaged stays engaged;
-    // if we're out of gear we STAY in neutral (no snapping back).
-    if (!up && !down) { this._target = null; return; }
-    if (this._target == null) return; // nothing that way (at a gear limit)
-    if (!this.neutral && this._seqGear === this._target) { this._target = null; return; }
-
-    // Phase 1: come out of the current gear. Needs the box unloaded, else it's
-    // torque-locked and won't budge (the HUD stays red while you keep trying).
-    if (!this.neutral) {
-      if (!clutchIn && this._throttleAmt > 0.2) return;
-      this.neutral = true; // out of gear, sitting in the gap
-    }
-
-    // Selecting neutral itself -> settle there (gap 0 = N).
-    if (this._target === 0) {
-      this._gapLo = 0;
-      this._target = null;
-      return;
-    }
-
-    // Phase 2: drop into the target gear once the dogs line up.
-    if (clutchIn || this._revMatched(this._target)) {
-      this._seqGear = this._target;
-      this.reverse = this._target === -1;
-      if (this._target >= 1) this.gearIndex = this._target - 1;
-      this.neutral = false;
-      this.shiftEvent = "engaged";
-      this._target = null;
-    }
-  }
-
-  // True while a shift key is held and the gear hasn't slotted in yet -- the HUD
-  // shows the gear in red until it engages.
-  get shifting() {
-    return this.manualMode && this._target != null;
-  }
-
-  // Are the engine and the selected gear close enough to slot the dogs in?
-  _revMatched(seqGear) {
+  // Read-only snapshot of engine/wheel state the transmission needs to decide.
+  _txSnapshot(controls) {
     const axleOmega = (this.wheels[RL].omega + this.wheels[RR].omega) / 2;
-    const ratio = (seqGear === -1 ? -REVERSE_RATIO : GEAR_RATIOS[seqGear - 1]) * this.cfg.finalDrive;
-    const syncRpm = Math.abs(axleOmega * ratio) * RPM;
-    return Math.abs(this.rpm - syncRpm) <= REVMATCH_WINDOW;
+    return {
+      rpm: this.rpm,
+      engineOmega: this.engineOmega,
+      axleOmega,
+      speed: this.speed,
+      vLong: this.localVx,
+      wheelRadius: this.cfg.wheelRadius,
+      throttle: controls.throttle, // raw pedal (manual torque-lock + auto direction)
+      clutchPedal: this.clutchPedal,
+      manualClutchTimer: this._manualClutchTimer,
+    };
   }
 
-  // Crank the starter. Only relevant in manual mode when the engine is dead.
+  // Crank the starter. Only relevant when the box can stall the engine.
   startEngine() {
-    if (this.manualMode && !this.engineRunning && this._starterTimer <= 0) {
+    if (this.transmission.stallable && !this.engineRunning && this._starterTimer <= 0) {
       this._starterTimer = CRANK_TIME;
     }
   }
@@ -350,15 +273,8 @@ export class Vehicle {
     this.vx = this.vy = this.yawRate = 0;
     this.localVx = this.localVy = 0;
     this.steer = this.steerAngle = this.steerAngleL = this.steerAngleR = 0;
-    this.gearIndex = 0;
-    this.reverse = false;
-    this.neutral = this.manualMode; // manual starts out of gear (N)
-    this._seqGear = 1; // engaged gear once one is selected
-    this._gapLo = 0; // N gap: up -> 1st, down -> R
-    this._target = null;
-    this._prevShiftUp = this._prevShiftDown = false;
-    this.mode = "forward";
-    this._prevW = this._prevS = false;
+    this.transmission.reset();
+    this.shiftEvent = null;
     this._throttleAmt = this._brakeAmt = 0;
     this.rpm = this.cfg.idleRpm;
     this.engineOmega = this.cfg.idleRpm / RPM;
@@ -374,42 +290,13 @@ export class Vehicle {
     }
   }
 
-  // Resolve raw W/S inputs into throttle/brake + forward/reverse mode. Reverse
-  // only engages on a fresh brake press once the car has come to a stop; while
-  // moving forward the brake just brakes.
+  // Map raw pedals into throttle/brake intent. How they map (and whether a
+  // brake press means "reverse") is the transmission's call -- it has already
+  // decided the drive direction in its update().
   _resolveIntent(controls) {
-    const vLong = this.localVx;
-    const W = controls.throttle > 0;
-    const S = controls.brake > 0;
-    const Wedge = W && !this._prevW;
-    const Sedge = S && !this._prevS;
-    this._prevW = W;
-    this._prevS = S;
-
-    if (this.manualMode) {
-      // Gear (including reverse) is selected with the shifter, not the pedals.
-      this._throttleAmt = controls.throttle;
-      this._brakeAmt = controls.brake;
-      this.reverse = !this.neutral && this._seqGear === -1;
-      return;
-    }
-
-    const stopped = this.speed < 0.8 && Math.abs(vLong) < 0.8;
-    if (stopped) {
-      this.gearIndex = 0; // always pull away in 1st
-      // Don't flip to reverse if the throttle is also down (brake-stand burnout).
-      if (this.mode === "forward" && Sedge && controls.throttle < 0.02) this.mode = "reverse";
-      else if (this.mode === "reverse" && Wedge && controls.brake < 0.02) this.mode = "forward";
-    }
-
-    if (this.mode === "reverse") {
-      this._throttleAmt = controls.brake; // brake pedal drives backward
-      this._brakeAmt = controls.throttle; // throttle pedal brakes the reversing car
-    } else {
-      this._throttleAmt = controls.throttle;
-      this._brakeAmt = controls.brake; // brake pedal just brakes
-    }
-    this.reverse = this.mode === "reverse";
+    const p = this.transmission.pedals(controls);
+    this._throttleAmt = p.throttle;
+    this._brakeAmt = p.brake;
   }
 
   // World-space position of wheel i (for skid marks).
@@ -429,8 +316,13 @@ export class Vehicle {
     return drive - brake;
   }
 
-  // controls: { throttle, brake, steer, ebrake }
+  // controls: { throttle, brake, steer, ebrake, clutch, shiftUp, shiftDown }
   update(dt, controls) {
+    // Let the transmission pick the gear / drive direction first, then resolve
+    // the pedals (which depend on that direction).
+    this.transmission.update(controls, this._txSnapshot(controls), dt);
+    const ev = this.transmission.takeEvent();
+    if (ev) this.shiftEvent = ev; // latched until the HUD reads it
     this._resolveIntent(controls);
     this.tcActive = false;
     this.absActive = false;
@@ -478,29 +370,14 @@ export class Vehicle {
     if (this.clutchPedal > 0.15) this._manualClutchTimer = 1.2;
     else this._manualClutchTimer = Math.max(0, this._manualClutchTimer - h);
 
-    // ---- Gearbox: signed total ratio (negative in reverse) ----
-    const gr = this.reverse ? -REVERSE_RATIO : GEAR_RATIOS[this.gearIndex];
-    const totalRatio = gr * c.finalDrive;
+    // ---- Gearbox: signed total ratio from the transmission (0 in neutral) ----
+    const totalRatio = this.transmission.ratio;
     const axleOmega = (this.wheels[RL].omega + this.wheels[RR].omega) / 2;
     const idleOmega = c.idleRpm / RPM;
 
     // Engine speed is its own state -> rpm, with a free-rev limiter.
     this.rpm = Math.max(c.idleRpm, this.engineOmega * RPM);
     const revLimit = this.rpm > c.redlineRpm ? Math.max(0, 1 - (this.rpm - c.redlineRpm) / 500) : 1;
-
-    // Auto shift (forward gears only) from actual road speed -- automated mode
-    // only; in full manual you row the gears yourself.
-    const groundRpm = (Math.abs(vLong) / c.wheelRadius) * Math.abs(totalRatio) * RPM;
-    this.shiftTimer -= h;
-    if (!this.manualMode && !this.reverse && this.shiftTimer <= 0) {
-      if (groundRpm > c.upshiftRpm && vLong > 0.5 && this.gearIndex < GEAR_RATIOS.length - 1) {
-        this.gearIndex++;
-        this.shiftTimer = 0.4;
-      } else if (groundRpm < c.downshiftRpm && this.gearIndex > 0) {
-        this.gearIndex--;
-        this.shiftTimer = 0.4;
-      }
-    }
 
     // ---- Engine torque: cranking / running / stalled ----
     const stallOmega = idleOmega * 0.45;
@@ -538,16 +415,13 @@ export class Vehicle {
     const omegaTI = axleOmega * totalRatio; // engine-side speed of the wheels (signed)
     const release = 1 - this.clutchPedal; // 0 depressed .. 1 fully released
     let engagement = clamp(release / Math.max(c.clutchBite, 0.05), 0, 1) * (1 - c.clutchSlip);
-    // Auto-clutch conveniences -- automated-manual mode only.
-    if (!this.manualMode) {
-      // Slip the clutch from a stop so the revs can build (unless you're working it yourself).
-      if (this._manualClutchTimer <= 0 && throttleAmt > 0.02 && this.speed < 6) {
-        engagement = Math.min(engagement, clamp(0.2 + this.speed * 0.13, 0.2, 1) * (1 - c.clutchSlip));
-      }
-      if (this.speed < 1.5 && throttleAmt < 0.02) engagement = 0; // hold the clutch in at rest
-    }
-    if (this.shiftTimer > 0) engagement *= clamp(1 - this.shiftTimer / 0.25, 0, 1); // dip during a shift
-    if (this.neutral) engagement = 0; // neutral: drivetrain disconnected
+    // The transmission shapes engagement: auto-clutch from a stop, the dip
+    // during an auto-shift, and the neutral disconnect are all its policy.
+    engagement = this.transmission.engagement(engagement, {
+      speed: this.speed,
+      throttle: throttleAmt,
+      manualClutchTimer: this._manualClutchTimer,
+    });
     const cap = c.clutchMaxTorque * engagement;
 
     const slip = this.engineOmega - omegaTI;
@@ -575,8 +449,8 @@ export class Vehicle {
       // flywheel inertia sets how fast it revs (and how easily it stalls).
       const tClutch = clamp(CLUTCH_STIFF * slip, -cap, cap);
       this.engineOmega += (h * (engineTorque - tClutch)) / flywheelInertia;
-      if (!this.manualMode) {
-        this.engineOmega = Math.max(idleOmega, this.engineOmega); // automated mode can't stall
+      if (!this.transmission.stallable) {
+        this.engineOmega = Math.max(idleOmega, this.engineOmega); // can't stall
       } else if (running && this.engineOmega < stallOmega) {
         this.engineRunning = false; // STALL
       }
@@ -784,14 +658,8 @@ export class Vehicle {
     this.wheels[FR].steer = this.steerAngleR;
   }
 
-  // Readable gear label for the HUD.
+  // Readable gear label for the HUD (the transmission knows its own state).
   get gearLabel() {
-    if (this.manualMode) {
-      if (this.neutral) return "N";
-      return this._seqGear === -1 ? "R" : String(this._seqGear);
-    }
-    if (this.reverse) return "R";
-    if (this.speed < 0.4 && this.localVx < 0.4) return "N";
-    return String(this.gearIndex + 1);
+    return this.transmission.label;
   }
 }
