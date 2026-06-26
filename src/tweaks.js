@@ -1,11 +1,11 @@
-// Live tuning panel.
+// Live tuning as an interactive "garage": a top-down car schematic whose parts
+// (4 tyres, the diffs, the chassis) you CLICK to load just that part's controls,
+// plus a chip row for the non-spatial systems (engine, gearbox, brakes, ...).
 //
-// Gearbox and Driveline get their own sections, each with a mode dropdown. The
-// selected module *presents* the controls it can tune (clutch + shift points
-// for a gearbox, diffs for a driveline) and the panel just renders them -- so a
-// new gearbox/driveline automatically gets the right sliders, no UI changes.
-// The remaining groups tune the shared physics. Everything mutates the live
-// config in place and persists to localStorage.
+// Every part is already a module that presents its own `controls`, so the detail
+// pane just renders whatever the selected part exposes -- the schematic is purely
+// a visual selector. Tyres are clicked PER CORNER, so this also exposes the four
+// independent corner tyres directly (with a "copy to axle / all" convenience).
 
 import { DEFAULTS } from "./vehicle.js";
 import { AUDIO_DEFAULTS } from "./engineAudio.js";
@@ -16,68 +16,50 @@ import { TYRE_TYPES } from "./tyre.js";
 
 const RAD2DEG = 180 / Math.PI;
 
-// Shared-physics groups (the gearbox/driveline-owned controls live on the
-// modules themselves). Items target the vehicle config unless `src: "audio"`.
-const GROUPS = [
-  {
-    title: "Engine",
-    items: [
-      { key: "peakTorque", label: "Peak torque", min: 150, max: 900, step: 10, fmt: (v) => `${v} Nm` },
-      { key: "redlineRpm", label: "Redline", min: 5000, max: 9000, step: 100, fmt: (v) => `${v} rpm` },
-      { key: "revBounce", label: "Limiter bounce", min: 0, max: 800, step: 25, fmt: (v) => (v === 0 ? "soft" : `${v} rpm`) },
-      { key: "flywheelMass", label: "Flywheel", min: 3, max: 28, step: 0.5, fmt: (v) => `${v.toFixed(1)} kg` },
-    ],
-  },
-  {
-    title: "Brakes",
-    items: [
-      { key: "brakeTorque", label: "Brake torque", min: 1000, max: 8000, step: 100, fmt: (v) => `${v} Nm` },
-      { key: "brakeBias", label: "Brake bias", min: 0.4, max: 0.8, step: 0.02, fmt: (v) => `${(v * 100).toFixed(0)}% F` },
-    ],
-  },
-  {
-    title: "Driver aids",
-    items: [
-      { key: "tcAmount", label: "Traction control", min: 0, max: 1, step: 0.05, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`) },
-      { key: "absAmount", label: "ABS", min: 0, max: 1, step: 0.05, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`) },
-    ],
-  },
-  {
-    title: "Resistance",
-    items: [
-      { key: "rollResist", label: "Rolling resist", min: 2, max: 22, step: 0.5, fmt: (v) => v.toFixed(1) },
-      { key: "rollStatic", label: "Static roll", min: 0, max: 800, step: 10, fmt: (v) => `${v} N` },
-      { key: "airResist", label: "Aero drag", min: 0.2, max: 6, step: 0.1, fmt: (v) => v.toFixed(2) },
-    ],
-  },
-  {
-    title: "Steering",
-    items: [
-      { key: "maxSteer", label: "Max steer", min: 0.2, max: 0.9, step: 0.01, fmt: (v) => `${(v * RAD2DEG).toFixed(0)}°` },
-      { key: "steerSpeed", label: "Steer speed", min: 1, max: 8, step: 0.1, fmt: (v) => v.toFixed(1) },
-    ],
-  },
-  {
-    title: "Body",
-    items: [
-      { key: "mass", label: "Mass", min: 700, max: 2500, step: 25, fmt: (v) => `${v} kg` },
-      { key: "cgHeight", label: "CG height", min: 0.2, max: 0.9, step: 0.01, fmt: (v) => `${v.toFixed(2)} m` },
-    ],
-  },
-  {
-    title: "Engine sound",
-    items: [
-      { src: "audio", key: "volume", label: "Volume", min: 0, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
-      { src: "audio", key: "pitch", label: "Pitch", min: 0.5, max: 2, step: 0.05, fmt: (v) => `${v.toFixed(2)}×` },
-      { src: "audio", key: "cylinders", label: "Cylinders", min: 2, max: 12, step: 1, fmt: (v) => `${v}` },
-      { src: "audio", key: "brightness", label: "Brightness", min: 0.4, max: 2, step: 0.05, fmt: (v) => v.toFixed(2) },
-      { src: "audio", key: "rasp", label: "Rasp", min: 0, max: 2, step: 0.05, fmt: (v) => v.toFixed(2) },
-    ],
-  },
+// Non-spatial subsystems, reached from the chip row. (Spatial parts -- tyres,
+// diffs, chassis -- are clicked on the schematic instead.)
+const SYSTEMS = [
+  { id: "engine", label: "Engine", items: [
+    { key: "peakTorque", label: "Peak torque", min: 150, max: 900, step: 10, fmt: (v) => `${v} Nm` },
+    { key: "redlineRpm", label: "Redline", min: 5000, max: 9000, step: 100, fmt: (v) => `${v} rpm` },
+    { key: "revBounce", label: "Limiter bounce", min: 0, max: 800, step: 25, fmt: (v) => (v === 0 ? "soft" : `${v} rpm`) },
+    { key: "flywheelMass", label: "Flywheel", min: 3, max: 28, step: 0.5, fmt: (v) => `${v.toFixed(1)} kg` },
+  ] },
+  { id: "brakes", label: "Brakes", items: [
+    { key: "brakeTorque", label: "Brake torque", min: 1000, max: 8000, step: 100, fmt: (v) => `${v} Nm` },
+    { key: "brakeBias", label: "Brake bias", min: 0.4, max: 0.8, step: 0.02, fmt: (v) => `${(v * 100).toFixed(0)}% F` },
+  ] },
+  { id: "aids", label: "Aids", items: [
+    { key: "tcAmount", label: "Traction control", min: 0, max: 1, step: 0.05, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`) },
+    { key: "absAmount", label: "ABS", min: 0, max: 1, step: 0.05, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`) },
+  ] },
+  { id: "steering", label: "Steering", items: [
+    { key: "maxSteer", label: "Max steer", min: 0.2, max: 0.9, step: 0.01, fmt: (v) => `${(v * RAD2DEG).toFixed(0)}°` },
+    { key: "steerSpeed", label: "Steer speed", min: 1, max: 8, step: 0.1, fmt: (v) => v.toFixed(1) },
+  ] },
+  { id: "body", label: "Body", items: [
+    { key: "mass", label: "Mass", min: 700, max: 2500, step: 25, fmt: (v) => `${v} kg` },
+    { key: "cgHeight", label: "CG height", min: 0.2, max: 0.9, step: 0.01, fmt: (v) => `${v.toFixed(2)} m` },
+  ] },
+  { id: "resist", label: "Drag", items: [
+    { key: "rollResist", label: "Rolling resist", min: 2, max: 22, step: 0.5, fmt: (v) => v.toFixed(1) },
+    { key: "rollStatic", label: "Static roll", min: 0, max: 800, step: 10, fmt: (v) => `${v} N` },
+    { key: "airResist", label: "Aero drag", min: 0.2, max: 6, step: 0.1, fmt: (v) => v.toFixed(2) },
+  ] },
+  { id: "sound", label: "Sound", audio: true, items: [
+    { src: "audio", key: "volume", label: "Volume", min: 0, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
+    { src: "audio", key: "pitch", label: "Pitch", min: 0.5, max: 2, step: 0.05, fmt: (v) => `${v.toFixed(2)}×` },
+    { src: "audio", key: "cylinders", label: "Cylinders", min: 2, max: 12, step: 1, fmt: (v) => `${v}` },
+    { src: "audio", key: "brightness", label: "Brightness", min: 0.4, max: 2, step: 0.05, fmt: (v) => v.toFixed(2) },
+    { src: "audio", key: "rasp", label: "Rasp", min: 0, max: 2, step: 0.05, fmt: (v) => v.toFixed(2) },
+  ] },
 ];
 
-const STORAGE_KEY = "city-driver-tweaks"; // slider values
-const MODES_KEY = "city-driver-modes"; // selected gearbox / driveline
+const TYRE_CODE = { sport: "SPT", touring: "TUR", slick: "SLK", drift: "DRF", offroad: "ORD" };
+const CORNER = ["Front-left", "Front-right", "Rear-left", "Rear-right"];
+
+const STORAGE_KEY = "city-driver-tweaks"; // scalar values
+const MODES_KEY = "city-driver-modes"; // selected modules + per-corner tyres
 
 function loadJSON(key) {
   try {
@@ -95,21 +77,65 @@ function uniqueByKey(list) {
   return out;
 }
 
+// The top-down car schematic. Body = chassis; circles = diffs; corners = tyres.
+const CAR_SVG = `
+<svg viewBox="0 0 180 232" class="tw-car" xmlns="http://www.w3.org/2000/svg">
+  <path class="tw-nose" d="M78 31 L102 31 L90 18 Z"/>
+  <rect data-sel='{"kind":"chassis"}' class="tw-chassis" x="50" y="30" width="80" height="172" rx="18"/>
+  <g data-diff="center">
+    <line class="tw-shaft" x1="90" y1="61" x2="90" y2="171"/>
+    <g data-sel='{"kind":"diff","which":"center"}' class="tw-diff">
+      <circle class="tw-diffnode" cx="90" cy="116" r="13"/>
+      <text class="tw-difflabel" x="90" y="119.5">—</text>
+    </g>
+  </g>
+  <g data-diff="front">
+    <line class="tw-axle" x1="44" y1="61" x2="136" y2="61"/>
+    <g data-sel='{"kind":"diff","which":"front"}' class="tw-diff">
+      <circle class="tw-diffnode" cx="90" cy="61" r="11"/>
+      <text class="tw-difflabel" x="90" y="64.5">—</text>
+    </g>
+  </g>
+  <g data-diff="rear">
+    <line class="tw-axle" x1="44" y1="171" x2="136" y2="171"/>
+    <g data-sel='{"kind":"diff","which":"rear"}' class="tw-diff">
+      <circle class="tw-diffnode" cx="90" cy="171" r="11"/>
+      <text class="tw-difflabel" x="90" y="174.5">—</text>
+    </g>
+  </g>
+  <g data-wheel="0" data-sel='{"kind":"tyre","i":0}' class="tw-wheel">
+    <rect class="tw-tyre" x="26" y="44" width="18" height="34" rx="5"/>
+    <text class="tw-wlabel" x="35" y="64.5">—</text>
+  </g>
+  <g data-wheel="1" data-sel='{"kind":"tyre","i":1}' class="tw-wheel">
+    <rect class="tw-tyre" x="136" y="44" width="18" height="34" rx="5"/>
+    <text class="tw-wlabel" x="145" y="64.5">—</text>
+  </g>
+  <g data-wheel="2" data-sel='{"kind":"tyre","i":2}' class="tw-wheel">
+    <rect class="tw-tyre" x="26" y="154" width="18" height="34" rx="5"/>
+    <text class="tw-wlabel" x="35" y="174.5">—</text>
+  </g>
+  <g data-wheel="3" data-sel='{"kind":"tyre","i":3}' class="tw-wheel">
+    <rect class="tw-tyre" x="136" y="154" width="18" height="34" rx="5"/>
+    <text class="tw-wlabel" x="145" y="174.5">—</text>
+  </g>
+</svg>`;
+
 export function createTweakPanel(vehicle, audio) {
   const cfg = vehicle.cfg;
   const objFor = (it) => (it.src === "audio" ? audio.params : cfg);
   const defFor = (it) => (it.src === "audio" ? AUDIO_DEFAULTS : DEFAULTS);
 
-  const groups = GROUPS.filter((g) => audio || g.items.every((i) => i.src !== "audio"));
-  const physicsItems = groups.flatMap((g) => g.items);
-  // Every cfg key any module *could* present (so save/reset/copy cover them all).
-  const moduleItems = uniqueByKey([
+  const systems = SYSTEMS.filter((s) => audio || !s.audio);
+  // Every cfg/audio scalar any control edits, so save/reset/copy cover them all.
+  const moduleControls = uniqueByKey([
     ...GEARBOXES.flatMap((g) => g.make(cfg).controls),
     ...DRIVELINES.flatMap((d) => d.make().controls),
     ...CHASSIS.flatMap((ch) => ch.make(cfg).controls),
   ]);
-  const allItems = uniqueByKey([...physicsItems, ...moduleItems]);
+  const allItems = uniqueByKey([...systems.flatMap((s) => s.items), ...moduleControls]);
 
+  // ---- persistence ----
   function save() {
     const subset = {};
     for (const it of allItems) subset[it.key] = objFor(it)[it.key];
@@ -119,22 +145,26 @@ export function createTweakPanel(vehicle, audio) {
         gearbox: vehicle.gearboxName,
         drive: vehicle.driveLayout,
         chassis: vehicle.chassisName,
-        tyreFront: vehicle.tyreFront.serialize(),
-        tyreRear: vehicle.tyreRear.serialize(),
+        tyres: vehicle.tyres.map((t) => t.serialize()),
       }));
     } catch {
       /* ignore quota / private mode */
     }
+    updateSchematic();
   }
 
-  // Restore the saved modes + tuning before building the UI.
+  // Restore saved modules + tuning before building the UI.
   const savedModes = loadJSON(MODES_KEY);
   if (savedModes) {
     if (savedModes.gearbox) vehicle.setGearbox(savedModes.gearbox);
     if (savedModes.drive) vehicle.setLayout(savedModes.drive);
     if (savedModes.chassis) vehicle.setChassis(savedModes.chassis);
-    vehicle.tyreFront.restore(savedModes.tyreFront);
-    vehicle.tyreRear.restore(savedModes.tyreRear);
+    if (Array.isArray(savedModes.tyres)) {
+      savedModes.tyres.forEach((s, i) => vehicle.tyres[i] && vehicle.tyres[i].restore(s));
+    } else { // back-compat with the old front/rear axle save
+      vehicle.tyreFront.restore(savedModes.tyreFront);
+      vehicle.tyreRear.restore(savedModes.tyreRear);
+    }
   }
   const saved = loadJSON(STORAGE_KEY);
   if (saved) {
@@ -142,26 +172,31 @@ export function createTweakPanel(vehicle, audio) {
     vehicle.recompute();
   }
 
+  // ---- panel shell ----
   const panel = document.createElement("div");
   panel.id = "tweaks";
   panel.innerHTML = `
     <div class="tw-head">
-      <span class="tw-title">⚙ Setup</span>
+      <span class="tw-title">⚙ Garage</span>
       <span class="tw-actions">
         <button data-act="copy" title="Copy physics values to clipboard">Copy</button>
         <button data-act="reset" title="Reset tuning to defaults">Reset</button>
         <button data-act="toggle" title="Collapse (T)">–</button>
       </span>
     </div>
-    <div class="tw-body"></div>
-  `;
-  const body = panel.querySelector(".tw-body");
-  // Keep slider/select keyboard interaction from leaking to the driving controls.
+    <div class="tw-body">
+      <div class="tw-layout"></div>
+      <div class="tw-schematic">${CAR_SVG}</div>
+      <div class="tw-chips"></div>
+      <div class="tw-detail"></div>
+    </div>`;
   panel.addEventListener("keydown", (e) => e.stopPropagation());
+  const layoutEl = panel.querySelector(".tw-layout");
+  const schemEl = panel.querySelector(".tw-schematic");
+  const chipsEl = panel.querySelector(".tw-chips");
+  const detailEl = panel.querySelector(".tw-detail");
 
-  // Build one slider row. `target` is the object whose property it edits --
-  // defaults to the config (or audio params); module sections pass an instance
-  // (e.g. a Tyre) so the slider edits that object directly.
+  // ---- a single control row (edits target[key] live) ----
   function makeRow(item, target) {
     const obj = target || objFor(item);
     const row = document.createElement("div");
@@ -188,129 +223,215 @@ export function createTweakPanel(vehicle, audio) {
       value.textContent = item.fmt(v);
       save();
     });
-
     row.append(head, input);
-    return {
-      row,
-      refresh: () => {
-        input.value = obj[item.key];
-        value.textContent = item.fmt(obj[item.key]);
-      },
-    };
+    return row;
   }
 
-  // A module section: title + mode dropdown, then the selected module's
-  // controls (re-rendered whenever the mode changes). `targetFor` (optional)
-  // returns the object the sliders edit -- used by tyre sections to target the
-  // Tyre instance instead of the global config.
-  function moduleSection(title, registry, currentName, applyMode, controlsFor, targetFor) {
-    const sec = document.createElement("div");
-    sec.className = "tw-group tw-module";
-    const head = document.createElement("div");
-    head.className = "tw-module-head";
-    const t = document.createElement("span");
-    t.className = "tw-group-title";
-    t.textContent = title;
-    const select = document.createElement("select");
-    select.className = "tw-select";
+  function makeDropdown(registry, current, apply) {
+    const sel = document.createElement("select");
+    sel.className = "tw-select";
     for (const e of registry) {
       const o = document.createElement("option");
       o.value = e.name;
       o.textContent = e.label;
-      select.append(o);
+      sel.append(o);
     }
-    head.append(t, select);
-    const sliders = document.createElement("div");
-
-    const render = () => {
-      select.value = currentName();
-      sliders.innerHTML = "";
-      const target = targetFor ? targetFor() : undefined;
-      for (const item of controlsFor()) sliders.append(makeRow(item, target).row);
-    };
-    select.addEventListener("change", () => {
-      applyMode(select.value);
-      render();
+    sel.value = current();
+    sel.addEventListener("change", () => {
+      apply(sel.value);
       save();
+      renderDetail();
+      updateSchematic();
     });
-    sec.append(head, sliders);
-    return { sec, render };
+    return sel;
   }
 
-  const gearboxSec = moduleSection(
-    "Gearbox", GEARBOXES,
-    () => vehicle.gearboxName, (n) => vehicle.setGearbox(n), () => vehicle.transmission.controls
-  );
-  const drivelineSec = moduleSection(
-    "Driveline", DRIVELINES,
-    () => vehicle.driveLayout, (n) => vehicle.setLayout(n), () => vehicle.driveline.controls
-  );
-  const chassisSec = moduleSection(
-    "Chassis", CHASSIS,
-    () => vehicle.chassisName, (n) => vehicle.setChassis(n), () => vehicle.chassis.controls
-  );
-  const frontTyreSec = moduleSection(
-    "Front tyre", TYRE_TYPES,
-    () => vehicle.tyreFront.type, (n) => vehicle.setTyre("front", n),
-    () => vehicle.tyreFront.controls, () => vehicle.tyreFront
-  );
-  const rearTyreSec = moduleSection(
-    "Rear tyre", TYRE_TYPES,
-    () => vehicle.tyreRear.type, (n) => vehicle.setTyre("rear", n),
-    () => vehicle.tyreRear.controls, () => vehicle.tyreRear
-  );
-  body.append(gearboxSec.sec, drivelineSec.sec, chassisSec.sec, frontTyreSec.sec, rearTyreSec.sec);
-  gearboxSec.render();
-  drivelineSec.render();
-  chassisSec.render();
-  frontTyreSec.render();
-  rearTyreSec.render();
+  // ---- selection model ----
+  let selected = { kind: "chassis" };
+  const selEq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-  // Shared-physics groups.
-  const physicsRefreshers = [];
-  for (const group of groups) {
-    const g = document.createElement("div");
-    g.className = "tw-group";
-    g.innerHTML = `<div class="tw-group-title">${group.title}</div>`;
-    for (const item of group.items) {
-      const { row, refresh } = makeRow(item);
-      g.append(row);
-      physicsRefreshers.push(refresh);
+  // What a clicked part presents: a title, an optional module dropdown, the list
+  // of control descriptors, and the object those controls edit.
+  function resolve(sel) {
+    if (sel.kind === "tyre") {
+      const i = sel.i;
+      return {
+        title: `${CORNER[i]} tyre`,
+        module: { registry: TYRE_TYPES, current: () => vehicle.tyres[i].type, apply: (n) => vehicle.tyres[i].applyType(n) },
+        items: vehicle.tyres[i].controls, target: vehicle.tyres[i], tyreIndex: i,
+      };
     }
-    body.append(g);
+    if (sel.kind === "diff") {
+      const all = vehicle.driveline.controls;
+      const pred = sel.which === "center" ? (k) => k.startsWith("center") : (k) => k.startsWith(sel.which + "Diff");
+      const titles = { front: "Front diff", rear: "Rear diff", center: "Centre diff" };
+      return { title: titles[sel.which], items: all.filter((c) => pred(c.key)), target: cfg };
+    }
+    if (sel.kind === "chassis") {
+      return { title: "Chassis", module: { registry: CHASSIS, current: () => vehicle.chassisName, apply: (n) => vehicle.setChassis(n) }, items: vehicle.chassis.controls, target: cfg };
+    }
+    if (sel.kind === "gearbox") {
+      return { title: "Gearbox", module: { registry: GEARBOXES, current: () => vehicle.gearboxName, apply: (n) => vehicle.setGearbox(n) }, items: vehicle.transmission.controls, target: cfg };
+    }
+    const s = systems.find((x) => x.id === sel.id);
+    return { title: s.label, items: s.items };
   }
 
-  function refreshAll() {
-    physicsRefreshers.forEach((r) => r());
-    gearboxSec.render();
-    drivelineSec.render();
-    chassisSec.render();
-    frontTyreSec.render();
-    rearTyreSec.render();
+  function renderDetail() {
+    const r = resolve(selected);
+    detailEl.innerHTML = "";
+    const head = document.createElement("div");
+    head.className = "tw-detail-head";
+    const t = document.createElement("span");
+    t.className = "tw-detail-title";
+    t.textContent = r.title;
+    head.append(t);
+    if (r.module) head.append(makeDropdown(r.module.registry, r.module.current, r.module.apply));
+    detailEl.append(head);
+    if (r.note) {
+      const n = document.createElement("div");
+      n.className = "tw-note";
+      n.textContent = r.note;
+      detailEl.append(n);
+    }
+    for (const item of r.items) detailEl.append(makeRow(item, r.target));
+    if (r.tyreIndex !== undefined) detailEl.append(makeTyreCopyRow(r.tyreIndex));
+    updateSelectionHighlight();
   }
 
-  // Cycle helpers (for the G / L keys), routed through the same logic.
-  function cycle(registry, currentName, applyMode, section) {
-    const names = registry.map((e) => e.name);
-    applyMode(names[(names.indexOf(currentName()) + 1) % names.length]);
-    section.render();
+  // Fit this corner's setup to its axle pair, or to all four corners.
+  function makeTyreCopyRow(i) {
+    const row = document.createElement("div");
+    row.className = "tw-copyrow";
+    const copy = (idxs) => () => {
+      const src = vehicle.tyres[i].serialize();
+      for (const j of idxs) if (j !== i) vehicle.tyres[j].restore(src);
+      save();
+    };
+    const axle = document.createElement("button");
+    axle.textContent = "Copy to axle";
+    axle.addEventListener("click", copy(i < 2 ? [0, 1] : [2, 3]));
+    const all = document.createElement("button");
+    all.textContent = "Copy to all";
+    all.addEventListener("click", copy([0, 1, 2, 3]));
+    row.append(axle, all);
+    return row;
+  }
+
+  function select(sel) {
+    selected = sel;
+    renderDetail();
+  }
+
+  // ---- schematic interactivity ----
+  const svg = schemEl.querySelector("svg");
+  svg.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-sel]");
+    if (el) select(JSON.parse(el.getAttribute("data-sel")));
+  });
+
+  const diffAvailable = (which) => {
+    const d = vehicle.driveline.driven;
+    if (which === "front") return d[0] && d[1];
+    if (which === "rear") return d[2] && d[3];
+    return d[0] && d[1] && d[2] && d[3]; // centre (AWD)
+  };
+
+  function updateSchematic() {
+    const driven = vehicle.driveline.driven;
+    for (let i = 0; i < 4; i++) {
+      const g = schemEl.querySelector(`[data-wheel="${i}"]`);
+      g.classList.toggle("driven", driven[i]);
+      g.querySelector(".tw-wlabel").textContent = TYRE_CODE[vehicle.tyres[i].type] || "?";
+    }
+    const setDiff = (which, lockKey) => {
+      const g = schemEl.querySelector(`[data-diff="${which}"]`);
+      const show = diffAvailable(which);
+      g.style.display = show ? "" : "none";
+      if (show) g.querySelector(".tw-difflabel").textContent = `${Math.round(cfg[lockKey] * 100)}%`;
+    };
+    setDiff("front", "frontDiffLock");
+    setDiff("rear", "rearDiffLock");
+    setDiff("center", "centerLock");
+    for (const b of layoutEl.querySelectorAll(".tw-laybtn")) {
+      b.classList.toggle("on", b.getAttribute("data-layout") === vehicle.driveLayout);
+    }
+    updateSelectionHighlight();
+  }
+
+  function updateSelectionHighlight() {
+    for (const el of panel.querySelectorAll("[data-sel]")) {
+      let s = null;
+      try { s = JSON.parse(el.getAttribute("data-sel")); } catch { /* */ }
+      el.classList.toggle("sel", !!s && selEq(s, selected));
+    }
+  }
+
+  // ---- chip row (non-spatial systems + gearbox / layout) ----
+  const CHIPS = [
+    { label: "Engine", sel: { kind: "system", id: "engine" } },
+    { label: "Gearbox", sel: { kind: "gearbox" } },
+    { label: "Brakes", sel: { kind: "system", id: "brakes" } },
+    { label: "Aids", sel: { kind: "system", id: "aids" } },
+    { label: "Steer", sel: { kind: "system", id: "steering" } },
+    { label: "Body", sel: { kind: "system", id: "body" } },
+    { label: "Drag", sel: { kind: "system", id: "resist" } },
+    ...(audio ? [{ label: "Sound", sel: { kind: "system", id: "sound" } }] : []),
+  ];
+  for (const c of CHIPS) {
+    const b = document.createElement("button");
+    b.className = "tw-chip";
+    b.setAttribute("data-sel", JSON.stringify(c.sel));
+    b.textContent = c.label;
+    b.addEventListener("click", () => select(c.sel));
+    chipsEl.append(b);
+  }
+
+  // ---- drive-layout selector (permanent, above the car) ----
+  for (const d of DRIVELINES) {
+    const b = document.createElement("button");
+    b.className = "tw-laybtn";
+    b.setAttribute("data-layout", d.name);
+    b.textContent = d.name;
+    b.addEventListener("click", () => {
+      vehicle.setLayout(d.name);
+      // A diff that just disappeared with the layout can't stay selected.
+      if (selected.kind === "diff" && !diffAvailable(selected.which)) selected = { kind: "chassis" };
+      save();
+      renderDetail();
+      updateSchematic();
+    });
+    layoutEl.append(b);
+  }
+
+  // ---- module cycling (G / L keys, routed from main.js) ----
+  function cycleGearbox() {
+    const n = GEARBOXES.map((e) => e.name);
+    vehicle.setGearbox(n[(n.indexOf(vehicle.gearboxName) + 1) % n.length]);
     save();
+    renderDetail();
   }
-  const cycleGearbox = () => cycle(GEARBOXES, () => vehicle.gearboxName, (n) => vehicle.setGearbox(n), gearboxSec);
-  const cycleDriveline = () => cycle(DRIVELINES, () => vehicle.driveLayout, (n) => vehicle.setLayout(n), drivelineSec);
+  function cycleDriveline() {
+    const n = DRIVELINES.map((e) => e.name);
+    vehicle.setLayout(n[(n.indexOf(vehicle.driveLayout) + 1) % n.length]);
+    // A diff that just disappeared can't stay selected.
+    if (selected.kind === "diff" && !diffAvailable(selected.which)) selected = { kind: "chassis" };
+    save();
+    renderDetail();
+    updateSchematic();
+  }
 
+  // ---- actions ----
   panel.querySelector('[data-act="reset"]').addEventListener("click", () => {
     for (const it of allItems) objFor(it)[it.key] = defFor(it)[it.key];
-    for (const tyre of [vehicle.tyreFront, vehicle.tyreRear]) {
-      tyre.applyType("sport");
-      tyre.radius = 0.32;
-    }
+    for (const tyre of vehicle.tyres) { tyre.applyType("sport"); tyre.radius = 0.32; }
     vehicle.recompute();
-    refreshAll();
+    renderDetail();
+    updateSchematic();
     try {
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(MODES_KEY);
-    } catch {}
+    } catch { /* */ }
   });
 
   panel.querySelector('[data-act="copy"]').addEventListener("click", async (e) => {
@@ -343,5 +464,7 @@ export function createTweakPanel(vehicle, audio) {
   });
 
   document.getElementById("game").append(panel);
-  return { panel, refreshAll, setCollapsed, cycleGearbox, cycleDriveline };
+  renderDetail();
+  updateSchematic();
+  return { panel, refreshAll: () => { renderDetail(); updateSchematic(); }, setCollapsed, cycleGearbox, cycleDriveline };
 }

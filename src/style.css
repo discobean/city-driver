@@ -573,6 +573,194 @@ body {
   cursor: pointer;
 }
 
+/* ---------- Drive-layout selector (segmented, above the car) ---------- */
+.tw-layout {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.tw-laybtn {
+  flex: 1;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  color: var(--hud-fg);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 7px;
+  padding: 5px 0;
+  cursor: pointer;
+  opacity: 0.6;
+  transition: opacity 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+.tw-laybtn:hover {
+  opacity: 0.9;
+}
+.tw-laybtn.on {
+  opacity: 1;
+  background: rgba(255, 211, 77, 0.16);
+  border-color: rgba(255, 211, 77, 0.5);
+  color: var(--accent);
+}
+
+/* ---------- Garage schematic ---------- */
+.tw-schematic {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 6px;
+}
+.tw-car {
+  width: 150px;
+  height: auto;
+  overflow: visible;
+}
+.tw-nose {
+  fill: rgba(255, 211, 77, 0.45);
+}
+.tw-chassis {
+  fill: rgba(255, 255, 255, 0.05);
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 1.5;
+  cursor: pointer;
+  transition: fill 0.12s ease, stroke 0.12s ease;
+}
+.tw-chassis:hover {
+  fill: rgba(255, 255, 255, 0.09);
+}
+.tw-axle,
+.tw-shaft {
+  stroke: rgba(255, 255, 255, 0.18);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+.tw-wheel {
+  cursor: pointer;
+}
+.tw-tyre {
+  fill: #2a2f37;
+  stroke: rgba(255, 255, 255, 0.18);
+  stroke-width: 1.5;
+  transition: fill 0.12s ease, stroke 0.12s ease;
+}
+.tw-wheel.driven .tw-tyre {
+  fill: #324154;
+  stroke: rgba(90, 210, 140, 0.55);
+}
+.tw-wheel:hover .tw-tyre {
+  stroke: rgba(255, 255, 255, 0.5);
+}
+.tw-wlabel {
+  fill: var(--hud-fg);
+  font-size: 9px;
+  font-weight: 600;
+  text-anchor: middle;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  pointer-events: none;
+  opacity: 0.8;
+}
+.tw-diff {
+  cursor: pointer;
+}
+.tw-diffnode {
+  fill: #38321f;
+  stroke: rgba(255, 211, 77, 0.45);
+  stroke-width: 1.5;
+  transition: fill 0.12s ease, stroke 0.12s ease;
+}
+.tw-diff:hover .tw-diffnode {
+  fill: #4a4226;
+}
+.tw-difflabel {
+  fill: var(--accent);
+  font-size: 8.5px;
+  font-weight: 700;
+  text-anchor: middle;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  pointer-events: none;
+}
+.tw-chassis.sel {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  fill: rgba(255, 211, 77, 0.08);
+}
+.tw-wheel.sel .tw-tyre,
+.tw-diff.sel .tw-diffnode {
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+
+/* ---------- Garage chips ---------- */
+.tw-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.tw-chip {
+  font: inherit;
+  font-size: 10px;
+  color: var(--hud-fg);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+  opacity: 0.7;
+  transition: opacity 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+.tw-chip:hover {
+  opacity: 1;
+}
+.tw-chip.sel {
+  opacity: 1;
+  background: rgba(255, 211, 77, 0.16);
+  border-color: rgba(255, 211, 77, 0.5);
+  color: var(--accent);
+}
+
+/* ---------- Garage detail pane ---------- */
+.tw-detail {
+  padding-top: 12px;
+}
+.tw-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.tw-detail-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--accent);
+}
+.tw-note {
+  font-size: 10px;
+  opacity: 0.5;
+  margin: -4px 0 8px;
+}
+.tw-copyrow {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.tw-copyrow button {
+  font: inherit;
+  font-size: 10px;
+  color: var(--hud-fg);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.tw-copyrow button:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
 /* ---------- Help card ---------- */
 #help {
   position: absolute;
