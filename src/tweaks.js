@@ -11,6 +11,7 @@ import { DEFAULTS } from "./vehicle.js";
 import { AUDIO_DEFAULTS } from "./engineAudio.js";
 import { GEARBOXES } from "./transmission.js";
 import { DRIVELINES } from "./driveline.js";
+import { TYRE_TYPES } from "./tyre.js";
 
 const RAD2DEG = 180 / Math.PI;
 
@@ -24,15 +25,6 @@ const GROUPS = [
       { key: "redlineRpm", label: "Redline", min: 5000, max: 9000, step: 100, fmt: (v) => `${v} rpm` },
       { key: "revBounce", label: "Limiter bounce", min: 0, max: 800, step: 25, fmt: (v) => (v === 0 ? "soft" : `${v} rpm`) },
       { key: "flywheelMass", label: "Flywheel", min: 3, max: 28, step: 0.5, fmt: (v) => `${v.toFixed(1)} kg` },
-    ],
-  },
-  {
-    title: "Tires",
-    items: [
-      { key: "tireGrip", label: "Grip (μ)", min: 0.6, max: 2.5, step: 0.05, fmt: (v) => v.toFixed(2) },
-      { key: "corneringStiffness", label: "Cornering stiff.", min: 4, max: 20, step: 0.5, fmt: (v) => v.toFixed(1) },
-      { key: "longStiffness", label: "Long. stiff.", min: 6, max: 30, step: 0.5, fmt: (v) => v.toFixed(1) },
-      { key: "lockGrip", label: "Handbrake grip", min: 0.2, max: 1.0, step: 0.05, fmt: (v) => v.toFixed(2) },
     ],
   },
   {
@@ -69,6 +61,7 @@ const GROUPS = [
     items: [
       { key: "mass", label: "Mass", min: 700, max: 2500, step: 25, fmt: (v) => `${v} kg` },
       { key: "cgHeight", label: "CG height", min: 0.2, max: 0.9, step: 0.01, fmt: (v) => `${v.toFixed(2)} m` },
+      { key: "latXferDistF", label: "Roll bias (F)", min: 0.3, max: 0.7, step: 0.01, fmt: (v) => `${(v * 100).toFixed(0)}% F` },
     ],
   },
   {
@@ -121,7 +114,12 @@ export function createTweakPanel(vehicle, audio) {
     for (const it of allItems) subset[it.key] = objFor(it)[it.key];
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(subset));
-      localStorage.setItem(MODES_KEY, JSON.stringify({ gearbox: vehicle.gearboxName, drive: vehicle.driveLayout }));
+      localStorage.setItem(MODES_KEY, JSON.stringify({
+        gearbox: vehicle.gearboxName,
+        drive: vehicle.driveLayout,
+        tyreFront: vehicle.tyreFront.serialize(),
+        tyreRear: vehicle.tyreRear.serialize(),
+      }));
     } catch {
       /* ignore quota / private mode */
     }
@@ -132,6 +130,8 @@ export function createTweakPanel(vehicle, audio) {
   if (savedModes) {
     if (savedModes.gearbox) vehicle.setGearbox(savedModes.gearbox);
     if (savedModes.drive) vehicle.setLayout(savedModes.drive);
+    vehicle.tyreFront.restore(savedModes.tyreFront);
+    vehicle.tyreRear.restore(savedModes.tyreRear);
   }
   const saved = loadJSON(STORAGE_KEY);
   if (saved) {
@@ -156,8 +156,11 @@ export function createTweakPanel(vehicle, audio) {
   // Keep slider/select keyboard interaction from leaking to the driving controls.
   panel.addEventListener("keydown", (e) => e.stopPropagation());
 
-  // Build one slider row; returns its element + a refresh() that re-reads cfg.
-  function makeRow(item) {
+  // Build one slider row. `target` is the object whose property it edits --
+  // defaults to the config (or audio params); module sections pass an instance
+  // (e.g. a Tyre) so the slider edits that object directly.
+  function makeRow(item, target) {
+    const obj = target || objFor(item);
     const row = document.createElement("div");
     row.className = "tw-row";
     const head = document.createElement("div");
@@ -166,7 +169,7 @@ export function createTweakPanel(vehicle, audio) {
     label.textContent = item.label;
     const value = document.createElement("span");
     value.className = "tw-val";
-    value.textContent = item.fmt(objFor(item)[item.key]);
+    value.textContent = item.fmt(obj[item.key]);
     head.append(label, value);
 
     const input = document.createElement("input");
@@ -174,10 +177,10 @@ export function createTweakPanel(vehicle, audio) {
     input.min = item.min;
     input.max = item.max;
     input.step = item.step;
-    input.value = objFor(item)[item.key];
+    input.value = obj[item.key];
     input.addEventListener("input", () => {
       const v = parseFloat(input.value);
-      objFor(item)[item.key] = v;
+      obj[item.key] = v;
       if (item.src !== "audio") vehicle.recompute();
       value.textContent = item.fmt(v);
       save();
@@ -187,15 +190,17 @@ export function createTweakPanel(vehicle, audio) {
     return {
       row,
       refresh: () => {
-        input.value = objFor(item)[item.key];
-        value.textContent = item.fmt(objFor(item)[item.key]);
+        input.value = obj[item.key];
+        value.textContent = item.fmt(obj[item.key]);
       },
     };
   }
 
   // A module section: title + mode dropdown, then the selected module's
-  // controls (re-rendered whenever the mode changes).
-  function moduleSection(title, registry, currentName, applyMode, controlsFor) {
+  // controls (re-rendered whenever the mode changes). `targetFor` (optional)
+  // returns the object the sliders edit -- used by tyre sections to target the
+  // Tyre instance instead of the global config.
+  function moduleSection(title, registry, currentName, applyMode, controlsFor, targetFor) {
     const sec = document.createElement("div");
     sec.className = "tw-group tw-module";
     const head = document.createElement("div");
@@ -217,7 +222,8 @@ export function createTweakPanel(vehicle, audio) {
     const render = () => {
       select.value = currentName();
       sliders.innerHTML = "";
-      for (const item of controlsFor()) sliders.append(makeRow(item).row);
+      const target = targetFor ? targetFor() : undefined;
+      for (const item of controlsFor()) sliders.append(makeRow(item, target).row);
     };
     select.addEventListener("change", () => {
       applyMode(select.value);
@@ -236,9 +242,21 @@ export function createTweakPanel(vehicle, audio) {
     "Driveline", DRIVELINES,
     () => vehicle.driveLayout, (n) => vehicle.setLayout(n), () => vehicle.driveline.controls
   );
-  body.append(gearboxSec.sec, drivelineSec.sec);
+  const frontTyreSec = moduleSection(
+    "Front tyre", TYRE_TYPES,
+    () => vehicle.tyreFront.type, (n) => vehicle.setTyre("front", n),
+    () => vehicle.tyreFront.controls, () => vehicle.tyreFront
+  );
+  const rearTyreSec = moduleSection(
+    "Rear tyre", TYRE_TYPES,
+    () => vehicle.tyreRear.type, (n) => vehicle.setTyre("rear", n),
+    () => vehicle.tyreRear.controls, () => vehicle.tyreRear
+  );
+  body.append(gearboxSec.sec, drivelineSec.sec, frontTyreSec.sec, rearTyreSec.sec);
   gearboxSec.render();
   drivelineSec.render();
+  frontTyreSec.render();
+  rearTyreSec.render();
 
   // Shared-physics groups.
   const physicsRefreshers = [];
@@ -258,6 +276,8 @@ export function createTweakPanel(vehicle, audio) {
     physicsRefreshers.forEach((r) => r());
     gearboxSec.render();
     drivelineSec.render();
+    frontTyreSec.render();
+    rearTyreSec.render();
   }
 
   // Cycle helpers (for the G / L keys), routed through the same logic.
@@ -272,10 +292,15 @@ export function createTweakPanel(vehicle, audio) {
 
   panel.querySelector('[data-act="reset"]').addEventListener("click", () => {
     for (const it of allItems) objFor(it)[it.key] = defFor(it)[it.key];
+    for (const tyre of [vehicle.tyreFront, vehicle.tyreRear]) {
+      tyre.applyType("sport");
+      tyre.radius = 0.32;
+    }
     vehicle.recompute();
     refreshAll();
     try {
       localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(MODES_KEY);
     } catch {}
   });
 

@@ -153,8 +153,8 @@ export class Renderer {
 
     ctx.rotate(v.heading);
 
-    // Wheels: each at its own steer angle (Ackermann), tinted when slipping.
-    const wr = cfg.wheelRadius * 2.0;
+    // Wheels: each at its own steer angle (Ackermann) + its own tyre size
+    // (front/rear can differ), tinted when slipping.
     const wW = 0.5;
     const t = cfg.trackWidth / 2;
     const layout = [
@@ -165,7 +165,7 @@ export class Renderer {
     ];
     for (const [px, py, w] of layout) {
       ctx.fillStyle = this._wheelColor(w ? w.spin : 0);
-      this._wheel(ctx, px, py, wr, wW, w ? w.steer : 0);
+      this._wheel(ctx, px, py, (w ? w.radius : 0.32) * 2.0, wW, w ? w.steer : 0);
     }
 
     // Body box

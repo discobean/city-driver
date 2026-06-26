@@ -8,37 +8,15 @@
 // from open to fully locked (the "LSD"). Front wheels steer with Ackermann
 // geometry. SI units throughout: m, kg, N, Nm, rad, s.
 
-import { clamp, approach, RPM } from "./utils.js";
+import { clamp, approach } from "./utils.js";
 import { makeGearbox } from "./transmission.js";
 import { RwdDriveline, makeDriveline } from "./driveline.js";
+import { makePowerplant } from "./powerplant.js";
+import { makeTyre } from "./tyre.js";
 
 const GRAVITY = 9.81;
 
-// Engine torque curve: rpm -> fraction of peak torque (interpolated).
-const TORQUE_CURVE = [
-  [800, 0.5],
-  [2000, 0.78],
-  [3000, 0.9],
-  [4000, 1.0],
-  [5200, 1.0],
-  [6200, 0.93],
-  [7200, 0.78],
-  [8000, 0.6],
-];
-
-function curveLookup(rpm) {
-  const c = TORQUE_CURVE;
-  if (rpm <= c[0][0]) return c[0][1];
-  if (rpm >= c[c.length - 1][0]) return c[c.length - 1][1];
-  for (let i = 0; i < c.length - 1; i++) {
-    if (rpm <= c[i + 1][0]) {
-      const [r0, t0] = c[i];
-      const [r1, t1] = c[i + 1];
-      return t0 + ((t1 - t0) * (rpm - r0)) / (r1 - r0);
-    }
-  }
-  return 1;
-}
+// (Engine torque curve, cranking/idle/limiter constants -> powerplant.js)
 
 // Pristine defaults (never mutated) so the tuning panel can reset.
 export const DEFAULTS = {
@@ -52,16 +30,11 @@ export const DEFAULTS = {
   halfWidth: 0.9, // half body width (visual)
   trackWidth: 1.62, // distance between L/R wheels (m)
   cgHeight: 0.55, // CG height -> weight transfer (m)
-  wheelRadius: 0.32,
-  wheelInertia: 1.8, // per wheel (kg m^2), incl. some driveline reflection
+  latXferDistF: 0.5, // front share of lateral (side-to-side) load transfer -- the roll-couple
+  // distribution. 0.5 = even (legacy); >0.5 loads the front more -> understeer; <0.5 -> oversteer.
 
-  // Tires
-  tireGrip: 1.3, // peak friction coefficient (mu); kept below the rollover
-  // threshold (~track/2·cgHeight) so the car slides on its tires, not by lifting
-  // the inside wheels
-  lockGrip: 0.6, // mu fraction when a tire is locked (handbrake)
-  corneringStiffness: 11, // lateral force per rad of slip, x load
-  longStiffness: 18, // longitudinal force per unit slip ratio, x load
+  // Tyres (grip, stiffness, relaxation, damping, diameter) are fitted PER AXLE
+  // and live on the Tyre modules (tyre.js), not here.
 
   // Engine
   peakTorque: 420, // Nm
@@ -112,13 +85,10 @@ export const DEFAULTS = {
   steerSpeed: 3.4,
 };
 
-// Gear ratios + shift logic live in transmission.js; the diffs/torque-split
-// live in driveline.js. These are the shared engine/clutch constants.
+// Gear ratios + shift logic live in transmission.js; the diffs/torque-split in
+// driveline.js; the engine (torque curve, idle, limiter, crank, stall) in
+// powerplant.js. The clutch torque-link is the one bit that stays here.
 const CLUTCH_STIFF = 600; // clutch lock stiffness (Nm per rad/s of slip)
-const FLYWHEEL_R2 = 0.02; // effective flywheel radius^2 (m^2): inertia = mass * this
-const STARTER_TORQUE = 190; // Nm the starter motor cranks with (kept below rear-tire grip so an in-gear crank lurches the car rather than spinning the tyres)
-const CRANK_TIME = 0.5; // seconds the starter cranks before the engine catches
-const IDLE_AUTHORITY = 55; // Nm the idle governor can add (manual mode) -- enough to idle, not to survive a clutch dump
 const SUBSTEPS = 4; // internal integration sub-steps for stability
 
 // Combined-slip tire curve (simplified Pacejka). Force rises to a peak at
@@ -126,7 +96,6 @@ const SUBSTEPS = 4; // internal integration sub-steps for stability
 // That falloff past the peak is what lets the tires break away and slide.
 const TIRE_B = 1.83;
 const TIRE_C = 1.46;
-const TIRE_CB = TIRE_B * TIRE_C; // initial slope factor
 
 const CONFIG = { ...DEFAULTS };
 
@@ -155,24 +124,22 @@ export class Vehicle {
     this.steerAngleL = 0;
     this.steerAngleR = 0;
 
-    // Drivetrain: two pluggable modules. The transmission (transmission.js)
-    // picks the gear/ratio + clutch policy; the driveline (driveline.js) splits
-    // the drive torque to the wheels through its diffs. The Vehicle owns the
-    // engine, the clutch torque-link and the wheels in between.
+    // Drivetrain: three pluggable modules. The powerplant (powerplant.js) makes
+    // torque + owns its crank speed; the transmission (transmission.js) picks the
+    // gear/ratio + clutch policy; the driveline (driveline.js) splits the drive
+    // torque to the wheels through its diffs. The Vehicle owns the clutch
+    // torque-link and the wheels in between.
+    this.powerplant = makePowerplant("engine", this.cfg); // petrol engine by default
     this.transmission = makeGearbox("amt", this.cfg); // automated-manual by default
     this.driveline = new RwdDriveline(); // RWD by default
+    this.tyres = [FL, FR, RL, RR].map(() => makeTyre("sport")); // one tyre per corner (tyre.js)
     this.shiftEvent = null; // 'engaged' one-frame HUD/audio feedback (from the transmission)
 
-    // Engine / clutch state (shared, drivetrain-agnostic)
-    this.rpm = this.cfg.idleRpm;
-    this.engineOmega = this.cfg.idleRpm / RPM; // engine speed (rad/s), its own state
+    // Clutch / pedal state (the clutch link stays in the Vehicle)
     this.clutchPedal = 0; // 0 = released/engaged, 1 = fully depressed
     this.ebrakePedal = 0; // handbrake, ramped 0..1 so it's progressive (analogue)
     this.clutchSlipping = false;
     this._manualClutchTimer = 0; // suppresses auto launch-slip while you work the clutch
-    this.engineRunning = true; // can become false (stalled) in manual mode
-    this._starterTimer = 0; // starter cranking countdown
-    this._limiterCut = false; // rev limiter latched (fuel cut) -> bounce
     this._throttleAmt = 0;
     this._brakeAmt = 0;
 
@@ -185,6 +152,9 @@ export class Vehicle {
       steer: 0,
       spin: 0, // |slip| magnitude, for the renderer
       driven: false,
+      radius: 0.32, // tyre radius (m); set per axle each step, used by the renderer
+      ux: 0, // longitudinal contact-patch deflection (m); transient slip ratio = ux/sigmaX
+      uy: 0, // lateral contact-patch deflection (m); transient slip = uy/sigmaY
     }));
     this._applyDriven();
 
@@ -223,15 +193,17 @@ export class Vehicle {
     const prev = this.transmission;
     this.transmission = makeGearbox(name, this.cfg);
     this.transmission.adopt(prev, this.speed);
-    if (!this.transmission.stallable) {
-      this.engineRunning = true; // automated mode is always running
-      this._starterTimer = 0;
-    }
+    if (!this.transmission.stallable) this.powerplant.ensureRunning(); // stall-proof box: always running
   }
   // Convenience boolean wrapper (full manual on/off).
   setManualMode(on) { this.setGearbox(on ? "manual" : "amt"); }
   get gearboxName() { return this.transmission.name; }
   get manualMode() { return this.transmission.stallable; } // full manual = stallable
+
+  // Powerplant proxies, so the HUD / audio / transmission read engine state as before.
+  get rpm() { return this.powerplant.rpm; }
+  get engineOmega() { return this.powerplant.engineOmega; }
+  get engineRunning() { return this.powerplant.running; }
 
   // Swap the drive layout: "RWD" (default) / "FWD" / "AWD". The wheels keep
   // their motion -- only where the drive torque goes changes.
@@ -244,6 +216,29 @@ export class Vehicle {
     for (let i = 0; i < 4; i++) this.wheels[i].driven = d[i];
   }
   get driveLayout() { return this.driveline.label; }
+
+  // Tyres are one PER CORNER (this.tyres[FL,FR,RL,RR]) -- so per-corner state
+  // (heat, wear, damage) can diverge L/R even though a matched pair is fitted
+  // per axle. The gearing/speedo see the average radius of the DRIVEN wheels.
+  _wheelTyre(i) { return this.tyres[i]; }
+  _drivenRadius() {
+    const d = this.driveline.driven;
+    let sum = 0, n = 0;
+    for (let i = 0; i < 4; i++) if (d[i]) { sum += this.tyres[i].radius; n++; }
+    return n ? sum / n : this.tyres[RL].radius;
+  }
+  // A per-axle "fitting" view: reads come from the left tyre, but WRITES go to
+  // both sides (applyType / sliders / restore) so an axle stays a matched pair
+  // until driving makes the corners' state diverge. The panel fits via this.
+  axleTyre(axle) {
+    const [l, r] = axle === "front" ? [this.tyres[FL], this.tyres[FR]] : [this.tyres[RL], this.tyres[RR]];
+    return new Proxy(l, { set: (t, k, v) => { t[k] = v; r[k] = v; return true; } });
+  }
+  get tyreFront() { return this.axleTyre("front"); }
+  get tyreRear() { return this.axleTyre("rear"); }
+  setTyre(axle, typeName) { this.axleTyre(axle).applyType(typeName); }
+  get tyreFrontName() { return this.tyres[FL].type; }
+  get tyreRearName() { return this.tyres[RL].type; }
 
   // Delegated drivetrain state (lives in the transmission module).
   get neutral() { return this.transmission.neutral; }
@@ -260,7 +255,7 @@ export class Vehicle {
       axleOmega,
       speed: this.speed,
       vLong: this.localVx,
-      wheelRadius: this.cfg.wheelRadius,
+      wheelRadius: this._drivenRadius(), // driven-axle tyre radius -> diameter sets the gearing
       throttle: controls.throttle, // raw pedal (manual torque-lock + auto direction)
       clutchPedal: this.clutchPedal,
       manualClutchTimer: this._manualClutchTimer,
@@ -269,9 +264,7 @@ export class Vehicle {
 
   // Crank the starter. Only relevant when the box can stall the engine.
   startEngine() {
-    if (this.transmission.stallable && !this.engineRunning && this._starterTimer <= 0) {
-      this._starterTimer = CRANK_TIME;
-    }
+    if (this.transmission.stallable) this.powerplant.start();
   }
 
   get speed() {
@@ -280,7 +273,7 @@ export class Vehicle {
   // Speed implied by the driven-wheel rotation -- what a transmission
   // speedometer reads. Drops to ~0 when the wheels lock, jumps up on wheelspin.
   get wheelSpeed() {
-    return Math.abs(this.driveline.axleOmega(this.wheels)) * this.cfg.wheelRadius;
+    return Math.abs(this.driveline.axleOmega(this.wheels)) * this._drivenRadius();
   }
   get dirX() {
     return Math.cos(this.heading);
@@ -297,21 +290,18 @@ export class Vehicle {
     this.localVx = this.localVy = 0;
     this.steer = this.steerAngle = this.steerAngleL = this.steerAngleR = 0;
     this.transmission.reset();
+    this.powerplant.reset();
     this.shiftEvent = null;
     this._throttleAmt = this._brakeAmt = 0;
-    this.rpm = this.cfg.idleRpm;
-    this.engineOmega = this.cfg.idleRpm / RPM;
     this.clutchPedal = 0;
     this.ebrakePedal = 0;
     this.clutchSlipping = false;
     this._manualClutchTimer = 0;
-    this.engineRunning = true;
-    this._starterTimer = 0;
-    this._limiterCut = false;
     this._ax = this._ay = 0;
     for (const w of this.wheels) {
       w.omega = w.slipRatio = w.slipAngle = w.spin = 0;
       w.slipSpeed = w.fLong = w.fLat = 0;
+      w.ux = w.uy = 0;
     }
   }
 
@@ -330,15 +320,6 @@ export class Vehicle {
     const sn = Math.sin(this.heading);
     const cs = Math.cos(this.heading);
     return { x: this.x + cs * px - sn * py, y: this.y + sn * px + cs * py };
-  }
-
-  // Engine torque (Nm) at the crank for a given rpm and throttle.
-  engineTorque(rpm, throttle) {
-    const c = this.cfg;
-    const drive = throttle * c.peakTorque * curveLookup(rpm);
-    // Engine braking when off throttle (scales with rpm).
-    const brake = (1 - throttle) * c.engineBraking * (rpm / 1000);
-    return drive - brake;
   }
 
   // controls: { throttle, brake, steer, ebrake, clutch, shiftUp, shiftDown }
@@ -385,8 +366,6 @@ export class Vehicle {
     // ---- Drive intent (resolved once per frame in _resolveIntent) ----
     const throttleAmt = this._throttleAmt;
     const brakeAmt = this._brakeAmt;
-    const W = controls.throttle; // raw, for the settle check
-    const S = controls.brake;
 
     // ---- Clutch + handbrake (ramped so they're progressive on a keyboard) ----
     this.clutchPedal = approach(this.clutchPedal, controls.clutch ? 1 : 0, 3 * h);
@@ -399,51 +378,26 @@ export class Vehicle {
     // ---- Gearbox ratio + driven-axle speed (both from the pluggable modules) ----
     const totalRatio = this.transmission.ratio;
     const axleOmega = this.driveline.axleOmega(this.wheels);
-    const idleOmega = c.idleRpm / RPM;
+    const idleOmega = this.powerplant.idleOmega;
 
-    // Engine speed is its own state -> rpm.
-    this.rpm = Math.max(c.idleRpm, this.engineOmega * RPM);
-    // Rev limiter: a latching fuel cut. It cuts on touching the redline and only
-    // re-fires once the revs have fallen by `revBounce`, so the engine bounces
-    // off the limiter on its own friction (revBounce = 0 -> sits on it).
-    if (this.rpm >= c.redlineRpm) this._limiterCut = true;
-    else if (this.rpm < c.redlineRpm - c.revBounce) this._limiterCut = false;
-    const revLimit = this._limiterCut ? 0 : 1;
-
-    // ---- Engine torque: cranking / running / stalled ----
-    const stallOmega = idleOmega * 0.45;
-    let engineTorque;
-    if (this._starterTimer > 0) {
-      // Starter cranking: it spins the engine up to a low crank speed and holds
-      // it there (the engine speed is forced, not torque-driven).
-      this._starterTimer -= h;
-      this.engineOmega = approach(this.engineOmega, idleOmega * 0.3, 200 * h);
-      engineTorque = 0;
-      if (this._starterTimer <= 0) {
-        this.engineRunning = true; // it fires
-        this.engineOmega = Math.max(this.engineOmega, idleOmega);
+    // ---- Powerplant: produce this step's crank torque ----
+    // Traction control reads driven-wheel slip (the Vehicle's domain) and hands
+    // the powerplant a torque-cut multiplier.
+    let tcCut = 1;
+    if (c.tcAmount > 0 && throttleAmt > 0) {
+      let spin = 0; // worst wheelspin among the DRIVEN wheels
+      for (const w of this.wheels) if (w.driven && w.slipRatio > spin) spin = w.slipRatio;
+      const targetSlip = 0.3 - 0.24 * c.tcAmount; // 0.30 (gentle) .. 0.06 (aggressive)
+      if (spin > targetSlip) {
+        const cut = Math.min(1, (spin - targetSlip) * 5);
+        tcCut = 1 - cut;
+        if (cut > 0.02) this.tcActive = true;
       }
-    } else if (this.engineRunning) {
-      let driveNm = throttleAmt > 0 ? throttleAmt * c.peakTorque * curveLookup(this.rpm) * revLimit : 0;
-      if (c.tcAmount > 0 && throttleAmt > 0) {
-        let spin = 0; // worst wheelspin among the DRIVEN wheels
-        for (const w of this.wheels) if (w.driven && w.slipRatio > spin) spin = w.slipRatio;
-        const targetSlip = 0.3 - 0.24 * c.tcAmount; // 0.30 (gentle) .. 0.06 (aggressive)
-        if (spin > targetSlip) {
-          const cut = Math.min(1, (spin - targetSlip) * 5);
-          driveNm *= 1 - cut;
-          if (cut > 0.02) this.tcActive = true;
-        }
-      }
-      // Idle governor: limited authority to hold idle (so a clutch dump stalls it in manual mode).
-      const idleGov = this.engineOmega < idleOmega ? Math.min(IDLE_AUTHORITY, 80 * (idleOmega - this.engineOmega)) : 0;
-      engineTorque = driveNm + idleGov - c.engineBraking * (this.rpm / 1000);
-    } else {
-      // Stalled: no combustion, just pumping losses.
-      engineTorque = -c.engineBraking * (this.rpm / 1000) * 0.4;
     }
+    this.powerplant.update({ throttle: throttleAmt, tcCut }, h);
+    const engineTorque = this.powerplant.torque();
 
-    // ---- Clutch: torque link between the engine and the transmission ----
+    // ---- Clutch: torque link between the powerplant and the transmission ----
     const omegaTI = axleOmega * totalRatio; // engine-side speed of the wheels (signed)
     const slip = this.engineOmega - omegaTI; // >0: engine drives wheels; <0: engine braking
     const release = 1 - this.clutchPedal; // 0 depressed .. 1 fully released
@@ -461,16 +415,16 @@ export class Vehicle {
     // idle creep, or a slipping-clutch limit cycle), open the clutch so the car
     // coasts and brakes to a stop on its own. Engine braking (engine slower) is
     // untouched. Skipped while cranking, so an in-gear start can still lurch.
-    if (throttleAmt < 0.02 && slip > 0 && this._starterTimer <= 0) engagement = 0;
+    if (throttleAmt < 0.02 && slip > 0 && !this.powerplant.cranking) engagement = 0;
     const cap = c.clutchMaxTorque * engagement;
 
-    const running = this.engineRunning && this._starterTimer <= 0;
-    const flywheelInertia = Math.max(0.04, c.flywheelMass * FLYWHEEL_R2);
+    const running = this.powerplant.running && !this.powerplant.cranking;
+    const flywheelInertia = this.powerplant.flywheelInertia;
     let axleDriveTorque;
-    if (this._starterTimer > 0) {
+    if (this.powerplant.cranking) {
       // Cranking: the clutch passes only the starter's (limited) torque to the
       // wheels -- enough to lurch the car in gear, not enough to spin the tyres.
-      const effCap = Math.min(cap, STARTER_TORQUE);
+      const effCap = Math.min(cap, this.powerplant.starterTorqueCap);
       const tClutch = clamp(CLUTCH_STIFF * slip, -effCap, effCap);
       axleDriveTorque = tClutch * totalRatio * c.driveEfficiency;
       this.clutchSlipping = false;
@@ -478,26 +432,21 @@ export class Vehicle {
       // Clutch holds: engine and wheels turn together. The flywheel's reflected
       // inertia resists axle acceleration -> a heavier flywheel picks up lazily
       // AND coasts longer off-throttle (less engine braking on the car).
-      this.engineOmega = Math.max(idleOmega, omegaTI);
+      this.powerplant.lockTo(omegaTI);
       this.clutchSlipping = false;
-      const engineAngAccel = (this._ax / c.wheelRadius) * totalRatio; // from last step
+      // HACK A: uses last step's BODY accel as a proxy for the driveshaft angular
+      // accel -- exact only at zero slip; diverges under wheelspin/lockup.
+      const engineAngAccel = (this._ax / this._drivenRadius()) * totalRatio;
       axleDriveTorque =
         (engineTorque - flywheelInertia * engineAngAccel) * totalRatio * c.driveEfficiency;
     } else {
-      // Clutch slips: capacity-limited torque, engine spins on its own. The
-      // flywheel inertia sets how fast it revs (and how easily it stalls).
+      // Clutch slips: capacity-limited torque, the powerplant spins on its own
+      // flywheel (and can stall, if the box allows it).
       const tClutch = clamp(CLUTCH_STIFF * slip, -cap, cap);
-      this.engineOmega += (h * (engineTorque - tClutch)) / flywheelInertia;
-      if (!this.transmission.stallable) {
-        this.engineOmega = Math.max(idleOmega, this.engineOmega); // can't stall
-      } else if (running && this.engineOmega < stallOmega) {
-        this.engineRunning = false; // STALL
-      }
-      this.engineOmega = Math.max(0, this.engineOmega);
+      this.powerplant.revFree(engineTorque - tClutch, h, this.transmission.stallable);
       this.clutchSlipping = cap > 1 && Math.abs(slip) > 3;
       axleDriveTorque = tClutch * totalRatio * c.driveEfficiency;
     }
-    this.rpm = Math.max(0, this.engineOmega * RPM);
 
     // ---- Driveline: split the drive torque to the wheels through its diffs ----
     const driveTorque = this.driveline.distribute(axleDriveTorque, this.wheels, c);
@@ -530,8 +479,19 @@ export class Vehicle {
     const staticF = (c.mass * GRAVITY * c.cgToRearAxle) / this.wheelBase;
     const staticR = (c.mass * GRAVITY * c.cgToFrontAxle) / this.wheelBase;
     const longXfer = (c.mass * this._ax * c.cgHeight) / this.wheelBase; // +accel loads rear
-    const latXferF = (c.mass * this._ay * c.cgHeight) / c.trackWidth * 0.5;
-    const latXferR = latXferF;
+    // Lateral (side-to-side) transfer. The TOTAL is fixed by physics: the roll
+    // moment m*ay*h must be reacted by a vertical couple across the track, so the
+    // inside->outside shift summed over both axles is always latTotal = m*ay*h/t
+    // -- springs/bars can't change that total, only how it SPLITS front vs rear.
+    // That split (the roll-couple distribution, latXferDistF = front share) is THE
+    // understeer/oversteer balance knob: bias it forward and the front axle goes
+    // light first (understeer); bias it back and the rear lets go (oversteer). The
+    // two shares always sum to latTotal, so total vertical load stays m*g and the
+    // roll moment still balances exactly. At 0.5 each axle gets m*ay*h/(2t) -- the
+    // old even split, byte-for-byte.
+    const latTotal = (c.mass * this._ay * c.cgHeight) / c.trackWidth; // m*ay*h/t
+    const latXferF = latTotal * c.latXferDistF; // front per-wheel inside->outside shift
+    const latXferR = latTotal * (1 - c.latXferDistF); // rear per-wheel shift
     // +ay (leftward) shifts load to the right (-y) wheels.
     const loads = [
       staticF * 0.5 - longXfer * 0.5 + latXferF, // FL (left)
@@ -546,6 +506,7 @@ export class Vehicle {
     let Mz = 0; // yaw moment about CG
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i];
+      const tyre = this._wheelTyre(i); // front tyre for 0,1; rear for 2,3
       const [px, py] = this._wpos[i];
       const load = Math.max(0, loads[i]);
       w.load = load;
@@ -562,20 +523,46 @@ export class Vehicle {
       const vLatW = -vwx * sd + vwy * cd;
 
       // Grip coefficient (rear loses grip under handbrake -> easy drift)
-      let mu = c.tireGrip;
-      if (i >= RL && this.ebrakePedal > 0) mu *= 1 - this.ebrakePedal * (1 - c.lockGrip);
+      let mu = tyre.grip;
+      if (i >= RL && this.ebrakePedal > 0) mu *= 1 - this.ebrakePedal * (1 - tyre.lockGrip);
 
-      // Slips
-      const r = c.wheelRadius;
-      const V = Math.max(Math.abs(vFwd), 1.5);
-      const slipAngle = Math.atan2(vLatW, V);
-      const kappa = (w.omega * r - vFwd) / V;
+      // Peak slip points (where grip maxes out) come from the tyre's stiffness.
+      // Hoisted above the deflection update so the anti-windup clamp can use them.
+      const saPeak = clamp(2.2 / tyre.cornering, 0.07, 0.6);
+      const srPeak = clamp(2.0 / tyre.longitudinal, 0.04, 0.35);
+
+      // ---- Transient (relaxation-length) tyre model ----
+      // Track the contact-patch carcass deflection (ux,uy, metres) instead of an
+      // instantaneous slip. The deflection relaxes toward its steady value at a
+      // rate set by rolling speed / relaxation length, and is wound by the slip
+      // SPEED (not the slip ratio), so at V=0 it becomes a pure spring that holds
+      // a parked car -- no velocity floor, no settle hack. Backward-Euler on the
+      // decay term gives amplification sigma/(sigma+h|V|) in (0,1]: unconditionally
+      // stable and monotone at every speed, including a dead stop.
+      const r = tyre.radius;
+      w.radius = r; // carry the tyre size out for the renderer
+      const Vabs = Math.abs(vFwd); // raw rolling speed; NO 1.5 floor
+      const sigX = tyre.relaxLong;
+      const sigY = tyre.relaxLat;
+      const Vsx = w.omega * r - vFwd; // longitudinal slip speed (m/s)
+      const Vsy = vLatW; // lateral slip speed (m/s)
+      // sigma*du/dt = -|V|*u + sigma*Vs  ->  u = (sigma*u + h*sigma*Vs)/(sigma+h|V|)
+      w.ux = (sigX * w.ux + h * sigX * Vsx) / (sigX + h * Vabs);
+      w.uy = (sigY * w.uy + h * sigY * Vsy) / (sigY + h * Vabs);
+      // Anti-windup: cap the deflection at the force the patch can hold before it
+      // fully slides (brush-model breakaway), so a held/forced stopped wheel can't
+      // wind the spring without bound.
+      const uxMax = 3 * srPeak * sigX;
+      const uyMax = 3 * saPeak * sigY;
+      w.ux = clamp(w.ux, -uxMax, uxMax);
+      w.uy = clamp(w.uy, -uyMax, uyMax);
+      // Transient slips feeding the (unchanged) force model. Steady state ->
+      // kappa = (omega*r - vFwd)/|V|, slipAngle = atan2(vLatW,|V|): identical to
+      // the old instantaneous slips, so high-speed feel is unchanged.
+      const slipAngle = Math.atan2(w.uy, sigY);
+      const kappa = w.ux / sigX;
       w.slipAngle = slipAngle;
       w.slipRatio = kappa;
-
-      // Peak slip points (where grip maxes out) come from the stiffness sliders.
-      const saPeak = clamp(2.2 / c.corneringStiffness, 0.07, 0.6);
-      const srPeak = clamp(2.0 / c.longStiffness, 0.04, 0.35);
 
       // Combined-slip force: rises to mu*load at normalized slip = 1, then falls
       // toward the sliding plateau. Past the peak the tire LETS GO and slides.
@@ -590,28 +577,36 @@ export class Vehicle {
         fLat = (-Fmag * sy) / rho;
       }
 
-      // Wheel angular dynamics. In the grip region (rho<=1) use a semi-implicit
-      // update for stability; once sliding (rho>1) integrate explicitly so the
-      // wheel can actually spin up (wheelspin) or lock (braking).
-      const bt = brakeTorque[i] * Math.tanh(w.omega * 4); // smooth brake sign
-      const net = driveTorque[i] - bt; // drive/brake torque applied to the wheel
-      const peakTorque = mu * load * r; // most torque the tire can react before sliding
-      if (rho <= 1 && Math.abs(net) <= peakTorque) {
-        // Gripping: stable semi-implicit update toward the rolling speed.
-        const kSlope = (mu * load * TIRE_CB) / srPeak; // dFlong/dkappa near 0
-        const k = (kSlope * r * r) / V;
-        const cterm = (kSlope * r * vFwd) / V;
-        w.omega =
-          (w.omega + (h * (net + cterm)) / c.wheelInertia) /
-          (1 + (h * k) / c.wheelInertia);
-      } else {
-        // Saturated: the tire can't hold the applied torque, so the wheel spins
-        // up (wheelspin) or decelerates to a stop (lockup under braking).
-        w.omega += (h * (net - fLong * r)) / c.wheelInertia;
+      // Lateral carcass damping (hysteresis). The relaxation carcass is an
+      // UNDAMPED spring when the tyre isn't rolling, so a car that slides to a
+      // stop sideways oscillates on it perpetually. Oppose the lateral slip
+      // velocity, but only at low ROLLING speed (so cornering / drifts at speed
+      // are untouched), and keep the total within the friction circle.
+      // Longitudinal is left alone -- the brake + rolling drag damp it, and
+      // damping it would sap launch traction.
+      const dampBlend = clamp(1 - Vabs / 2, 0, 1); // full when not rolling -> 0 by 2 m/s
+      if (dampBlend > 0) {
+        fLat -= tyre.damp * load * dampBlend * Vsy;
+        const fMag = Math.hypot(fLong, fLat);
+        const fMax = mu * load;
+        if (fMag > fMax) {
+          const s = fMax / fMag;
+          fLong *= s;
+          fLat *= s;
+        }
       }
-      if (brakeTorque[i] > 0 && Math.abs(vFwd) < 0.5 && w.omega * vFwd < 0) {
-        w.omega = 0; // settle a near-locked wheel at very low speed
-      }
+
+      // Wheel angular dynamics. fLong now comes from the RELAXED longitudinal
+      // deflection ux (a smooth, bounded function of wheel state), so the drive +
+      // tyre-reaction part integrates explicitly without the old grip/slide hack.
+      const driveNet = driveTorque[i] - fLong * r; // everything except the brake
+      const omFree = w.omega + (h * driveNet) / tyre.inertia;
+      // The brake is Coulomb friction OPPOSING rotation: it can decelerate the
+      // wheel to a stop and hold it there, but never spin it backwards. Clamping
+      // at 0 (static stick) is what makes hard braking stable -- it replaces both
+      // the tanh brake and the old low-speed omega snap.
+      const dBrake = (brakeTorque[i] * h) / tyre.inertia; // max |delta-omega| from the brake
+      w.omega = Math.abs(omFree) <= dBrake ? 0 : omFree - Math.sign(omFree) * dBrake;
 
       // Contact-patch sliding speed drives skid darkness; rho drives wheel tint.
       w.slipSpeed = Math.hypot(w.omega * r - vFwd, vLatW);
@@ -653,14 +648,9 @@ export class Vehicle {
     const yawAccel = Mz / this.inertia;
     this.yawRate += yawAccel * h;
 
-    // Settle when essentially stopped with no driver input. Skipped while the
-    // starter is cranking, so it can lurch the car forward if you're in gear
-    // with the clutch out.
-    if (this.speed < 0.35 && W < 0.01 && S < 0.01 && this._starterTimer <= 0) {
-      this.vx = this.vy = 0;
-      this.yawRate = 0;
-      for (const w of this.wheels) w.omega = 0;
-    }
+    // (No settle hack: the relaxation-length tyre carcass holds a parked car at
+    // a dead stop on its own -- a stationary wheel develops a steady deflection
+    // force opposing any nudge, instead of being teleported to zero.)
 
     this.heading += this.yawRate * h;
     this.x += this.vx * h;

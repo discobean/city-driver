@@ -1,0 +1,81 @@
+// Pluggable tyres. Same modular pattern as transmission / driveline / powerplant,
+// but fitted PER AXLE -- the car has a front tyre and a rear tyre, each a Tyre
+// instance you can pick a TYPE for (a preset bundle of grip + carcass) and set a
+// DIAMETER on independently (a free axis). The vehicle's per-wheel force model
+// reads `grip`/`cornering`/`relaxLat`/... straight off the relevant axle's tyre.
+//
+// Diameter isn't cosmetic: `radius` feeds the gearing (axle rad/s -> road speed),
+// so a taller tyre is taller gearing -- higher top speed, lazier acceleration,
+// and the speedo reads accordingly -- plus more rotating inertia.
+
+const BASE_RADIUS = 0.32; // m -- the reference radius the inertia is quoted at
+const BASE_INERTIA = 1.8; // kg.m^2 per wheel at BASE_RADIUS (incl. driveline reflection)
+
+// Tyre types: a preset bundle of the rubber's character. `sport` matches the old
+// global defaults so the car feels identical until you change anything.
+export const TYRE_TYPES = [
+  { name: "sport",   label: "Sport",    grip: 1.3,  lockGrip: 0.6,  cornering: 11, longitudinal: 18, relaxLat: 0.55, relaxLong: 0.35, damp: 3.0 },
+  { name: "touring", label: "Touring",  grip: 1.1,  lockGrip: 0.65, cornering: 9,  longitudinal: 15, relaxLat: 0.65, relaxLong: 0.42, damp: 3.0 },
+  { name: "slick",   label: "Slick",    grip: 1.6,  lockGrip: 0.5,  cornering: 15, longitudinal: 23, relaxLat: 0.42, relaxLong: 0.28, damp: 3.0 },
+  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.75, cornering: 9,  longitudinal: 14, relaxLat: 0.6,  relaxLong: 0.4,  damp: 2.5 },
+  { name: "offroad", label: "Off-road", grip: 0.85, lockGrip: 0.7,  cornering: 7,  longitudinal: 11, relaxLat: 0.75, relaxLong: 0.5,  damp: 3.5 },
+];
+
+// The sliders a tyre presents to the tuning panel (they target the tyre instance,
+// not the global config). Diameter is shown; radius is the stored value.
+const TYRE_CONTROLS = [
+  { key: "grip", label: "Grip (μ)", min: 0.6, max: 2.5, step: 0.05, fmt: (v) => v.toFixed(2) },
+  { key: "cornering", label: "Cornering stiff.", min: 4, max: 20, step: 0.5, fmt: (v) => v.toFixed(1) },
+  { key: "longitudinal", label: "Long. stiff.", min: 6, max: 30, step: 0.5, fmt: (v) => v.toFixed(1) },
+  { key: "lockGrip", label: "Handbrake grip", min: 0.2, max: 1.0, step: 0.05, fmt: (v) => v.toFixed(2) },
+  { key: "radius", label: "Diameter", min: 0.26, max: 0.42, step: 0.005, fmt: (v) => `${Math.round(v * 200)} cm` },
+];
+
+export class Tyre {
+  constructor(typeName = "sport", radius = BASE_RADIUS) {
+    this.applyType(typeName);
+    this.radius = radius;
+  }
+
+  // Apply a type preset -- sets the rubber character but LEAVES the radius alone
+  // (diameter is a free axis, independent of the compound).
+  applyType(name) {
+    const t = TYRE_TYPES.find((x) => x.name === name) || TYRE_TYPES[0];
+    this.type = t.name;
+    this.grip = t.grip;
+    this.lockGrip = t.lockGrip;
+    this.cornering = t.cornering;
+    this.longitudinal = t.longitudinal;
+    this.relaxLat = t.relaxLat;
+    this.relaxLong = t.relaxLong;
+    this.damp = t.damp;
+  }
+
+  // Rotating inertia grows with size (~ m r^2). Bigger tyre = lazier to spin up.
+  get inertia() {
+    const k = this.radius / BASE_RADIUS;
+    return BASE_INERTIA * k * k;
+  }
+
+  get controls() { return TYRE_CONTROLS; }
+
+  // Persist / restore the full tuned state (type + any slider overrides + size).
+  serialize() {
+    return {
+      type: this.type, radius: this.radius, grip: this.grip, lockGrip: this.lockGrip,
+      cornering: this.cornering, longitudinal: this.longitudinal,
+      relaxLat: this.relaxLat, relaxLong: this.relaxLong, damp: this.damp,
+    };
+  }
+  restore(o) {
+    if (!o) return;
+    if (o.type) this.applyType(o.type);
+    for (const k of ["radius", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp"]) {
+      if (typeof o[k] === "number") this[k] = o[k];
+    }
+  }
+}
+
+export function makeTyre(typeName, radius) {
+  return new Tyre(typeName, radius);
+}
