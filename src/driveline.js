@@ -60,41 +60,69 @@ class Driveline {
   get label() { return "?"; }
 }
 
-// Rear-wheel drive: the engine couples to the rear axle, a rear LSD splits to
-// the rear wheels, the fronts free-wheel. (The original, default behaviour.)
+// Helpers shared by the drivelines: an all-zero per-wheel torque vector (length =
+// wheel count) and the driven-wheel boolean mask, both derived from the bound
+// axle indices -- so a driveline works for any wheel count, not just 4.
+function zeros(n) { return new Array(n).fill(0); }
+function drivenMask(n, ...indices) {
+  const d = new Array(n).fill(false);
+  for (const list of indices) for (const i of list) d[i] = true;
+  return d;
+}
+
+// Rear-wheel drive: the engine couples to the REAR axle (bound by role from the
+// layout), a rear LSD splits to its wheels, the others free-wheel.
 export class RwdDriveline extends Driveline {
-  axleOmega(w) { return (w[2].omega + w[3].omega) / 2; }
+  constructor(layout) { super(); this.n = layout.wheelCount; this.rear = layout.rear.wheelIndices; }
+  axleOmega(w) { const [l, r] = this.rear; return (w[l].omega + w[r].omega) / 2; }
   distribute(t, w, cfg) {
-    const [rl, rr] = axleDiff(t, w[2].omega, w[3].omega, cfg.rearDiffLock, cfg.rearDiffPreload);
-    return [0, 0, rl, rr];
+    const [l, r] = this.rear;
+    const [tl, tr] = axleDiff(t, w[l].omega, w[r].omega, cfg.rearDiffLock, cfg.rearDiffPreload);
+    const out = zeros(this.n);
+    out[l] = tl; out[r] = tr;
+    return out;
   }
-  get driven() { return [false, false, true, true]; }
+  get driven() { return drivenMask(this.n, this.rear); }
   get label() { return "RWD"; }
   get controls() { return REAR_DIFF_CONTROLS; }
 }
 
-// Front-wheel drive: the mirror of RWD.
+// Front-wheel drive: the mirror of RWD, bound to the FRONT axle.
 export class FwdDriveline extends Driveline {
-  axleOmega(w) { return (w[0].omega + w[1].omega) / 2; }
+  constructor(layout) { super(); this.n = layout.wheelCount; this.front = layout.front.wheelIndices; }
+  axleOmega(w) { const [l, r] = this.front; return (w[l].omega + w[r].omega) / 2; }
   distribute(t, w, cfg) {
-    const [fl, fr] = axleDiff(t, w[0].omega, w[1].omega, cfg.frontDiffLock, cfg.frontDiffPreload);
-    return [fl, fr, 0, 0];
+    const [l, r] = this.front;
+    const [tl, tr] = axleDiff(t, w[l].omega, w[r].omega, cfg.frontDiffLock, cfg.frontDiffPreload);
+    const out = zeros(this.n);
+    out[l] = tl; out[r] = tr;
+    return out;
   }
-  get driven() { return [true, true, false, false]; }
+  get driven() { return drivenMask(this.n, this.front); }
   get label() { return "FWD"; }
   get controls() { return FRONT_DIFF_CONTROLS; }
 }
 
 // All-wheel drive: a centre diff (the transfer case) biases torque front/rear
 // and, as an LSD, shoves it toward the gripping axle; then a diff on each axle
-// splits to its wheels. Same LSD maths, applied three times.
+// splits to its wheels. Bound to the front + rear axles by role.
 export class AwdDriveline extends Driveline {
-  // The engine is tied to all four driven wheels.
-  axleOmega(w) { return (w[0].omega + w[1].omega + w[2].omega + w[3].omega) / 4; }
+  constructor(layout) {
+    super();
+    this.n = layout.wheelCount;
+    this.front = layout.front.wheelIndices;
+    this.rear = layout.rear.wheelIndices;
+  }
+  // The engine is tied to all driven wheels.
+  axleOmega(w) {
+    const [fl, fr] = this.front, [rl, rr] = this.rear;
+    return (w[fl].omega + w[fr].omega + w[rl].omega + w[rr].omega) / 4;
+  }
 
   distribute(t, w, cfg) {
-    const frontAxle = (w[0].omega + w[1].omega) / 2;
-    const rearAxle = (w[2].omega + w[3].omega) / 2;
+    const [fl, fr] = this.front, [rl, rr] = this.rear;
+    const frontAxle = (w[fl].omega + w[fr].omega) / 2;
+    const rearAxle = (w[rl].omega + w[rr].omega) / 2;
 
     // ---- Centre diff (transfer case) ----
     const bias = clamp(cfg.centerBias, 0, 1); // static FRONT torque fraction
@@ -109,11 +137,13 @@ export class AwdDriveline extends Driveline {
     const rearT = t * (1 - bias) - tCenter;
 
     // ---- Axle diffs (front and rear tuned independently) ----
-    const [fl, fr] = axleDiff(frontT, w[0].omega, w[1].omega, cfg.frontDiffLock, cfg.frontDiffPreload);
-    const [rl, rr] = axleDiff(rearT, w[2].omega, w[3].omega, cfg.rearDiffLock, cfg.rearDiffPreload);
-    return [fl, fr, rl, rr];
+    const [tfl, tfr] = axleDiff(frontT, w[fl].omega, w[fr].omega, cfg.frontDiffLock, cfg.frontDiffPreload);
+    const [trl, trr] = axleDiff(rearT, w[rl].omega, w[rr].omega, cfg.rearDiffLock, cfg.rearDiffPreload);
+    const out = zeros(this.n);
+    out[fl] = tfl; out[fr] = tfr; out[rl] = trl; out[rr] = trr;
+    return out;
   }
-  get driven() { return [true, true, true, true]; }
+  get driven() { return drivenMask(this.n, this.front, this.rear); }
   get label() { return "AWD"; }
   // Front + rear axle diffs, plus the centre diff (transfer case) it owns.
   get controls() { return [...FRONT_DIFF_CONTROLS, ...REAR_DIFF_CONTROLS, ...CENTER_DIFF_CONTROLS]; }
@@ -121,12 +151,12 @@ export class AwdDriveline extends Driveline {
 
 // Available drive layouts for the UI (`name` matches each driveline's `label`).
 export const DRIVELINES = [
-  { name: "RWD", label: "RWD (rear)", make: () => new RwdDriveline() },
-  { name: "FWD", label: "FWD (front)", make: () => new FwdDriveline() },
-  { name: "AWD", label: "AWD", make: () => new AwdDriveline() },
+  { name: "RWD", label: "RWD (rear)", make: (layout) => new RwdDriveline(layout) },
+  { name: "FWD", label: "FWD (front)", make: (layout) => new FwdDriveline(layout) },
+  { name: "AWD", label: "AWD", make: (layout) => new AwdDriveline(layout) },
 ];
 
-export function makeDriveline(name) {
+export function makeDriveline(name, layout) {
   const entry = DRIVELINES.find((d) => d.name === name) || DRIVELINES[0];
-  return entry.make();
+  return entry.make(layout);
 }

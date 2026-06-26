@@ -137,14 +137,90 @@ export class SprungChassis extends Chassis {
   get controls() { return SPRUNG_CONTROLS; }
 }
 
+const SUSPENDED_CONTROLS = [
+  { key: "rideFreq", label: "Ride freq", min: 0.8, max: 3.0, step: 0.1, fmt: (v) => `${v.toFixed(1)} Hz` },
+  { key: "rideZeta", label: "Ride damping", min: 0.1, max: 1.0, step: 0.05, fmt: (v) => v.toFixed(2) },
+];
+
+// SUSPENDED: a real 6-DOF body on four corner springs to the ground. Heave (z),
+// roll (phi) and pitch (theta) are INTEGRATED degrees of freedom, driven by the
+// per-corner spring/damper forces plus the inertial roll/pitch moments. Three
+// things now EMERGE instead of being imposed: weight transfer (the body leans on
+// the springs, loading the outer/rear corners), the load FLOORS at 0 = real
+// WHEEL-LIFT (the door to rollover), and the body leans/dives. Steady-state
+// transfer is still exactly m*a*h/t (spring-rate-independent), so the balance
+// matches the simpler chassis -- only the transient and wheel-lift are new. The
+// spring is integrated explicitly (roll/pitch modes ~2-3 Hz, w*h ~ 0.03 at 480 Hz
+// -- deep in the stable band); the damper doubles as the contact-approach damping.
+export class SuspendedChassis extends Chassis {
+  constructor(cfg, layout) {
+    super();
+    this.cfg = cfg;
+    this.layout = layout;
+    this.pos = layout.wheels.map((w) => w.pos); // [px forward, py left] per corner
+    this.reset();
+  }
+  reset() {
+    this.z = 0; this.vz = 0;    // heave (m, m/s), + up
+    this.phi = 0; this.p = 0;   // roll angle + rate; +phi raises the left side
+    this.theta = 0; this.q = 0; // pitch angle + rate; +theta raises the nose
+  }
+  computeLoads(ax, ay, h, roadZ) {
+    const c = this.cfg, N = this.layout.wheelCount, m = c.mass, hcg = c.cgHeight;
+    // Corner spring + damper from ride frequency & damping ratio.
+    const w = 2 * Math.PI * c.rideFreq;
+    const k = (m * w * w) / N;
+    const cd = (2 * c.rideZeta * m * w) / N;
+    // Static corner loads (preloads) so at rest each spring carries its share and
+    // the body sits level (sum = mg, moments balanced). 2-axle car: front/rear.
+    const sF = (m * GRAVITY * c.cgToRearAxle) / this.layout.wheelBase;
+    const sR = (m * GRAVITY * c.cgToFrontAxle) / this.layout.wheelBase;
+    // Roll/pitch inertia (box model, matches Vehicle.inertiaT).
+    const L = this.layout.wheelBase, W = c.trackWidth, H = 2 * hcg;
+    const Ixx = (m * (W * W + H * H)) / 12;
+    const Iyy = (m * (L * L + H * H)) / 12;
+
+    const Fz = new Array(N);
+    let sumF = 0, mRoll = 0, mPitch = 0;
+    for (let i = 0; i < N; i++) {
+      const px = this.pos[i][0], py = this.pos[i][1];
+      const preload = (this.layout.wheels[i].axle === 0 ? sF : sR) * 0.5;
+      const zr = roadZ ? roadZ[i] : 0; // road height under this corner (0 = flat)
+      const u = this.z + this.phi * py + this.theta * px - zr; // spring compression deviation
+      const ud = this.vz + this.p * py + this.q * px;       // its rate
+      let f = preload - k * u - cd * ud;
+      if (f < 0) f = 0; // a tyre can push, never pull -> wheel-lift
+      Fz[i] = f;
+      sumF += f; mRoll += f * py; mPitch += f * px;
+    }
+    // Body deviation dynamics (the static load is balanced by the preloads, so
+    // only the deviations + the inertial roll/pitch moments drive the body).
+    const zdd = (sumF - m * GRAVITY) / m;
+    const phidd = (mRoll + m * ay * hcg) / Ixx;    // +ay leans the body -> loads the right wheels
+    const thetadd = (mPitch + m * ax * hcg) / Iyy; // +ax pitches nose-up -> loads the rear
+    // Semi-implicit (symplectic) update: rate, then position.
+    this.vz += h * zdd; this.z += h * this.vz;
+    this.p += h * phidd; this.phi += h * this.p;
+    this.q += h * thetadd; this.theta += h * this.q;
+    return Fz;
+  }
+  get rollAngle() { return this.phi; }
+  get pitchAngle() { return this.theta; }
+  get name() { return "compliant"; }
+  get label() { return "Compliant (springs)"; }
+  get controls() { return SUSPENDED_CONTROLS; }
+}
+
 // Available chassis for the UI. SPRUNG FIRST = default (real roll/pitch lag; it
-// reduces to the rigid quasi-static loads at steady state). Rigid stays available.
+// reduces to the rigid quasi-static loads at steady state). Compliant is the full
+// 6-DOF body on springs (emergent transfer + wheel-lift). Rigid stays available.
 export const CHASSIS = [
   { name: "sprung", label: "Sprung (roll/pitch)", make: (cfg) => new SprungChassis(cfg) },
+  { name: "compliant", label: "Compliant (springs)", make: (cfg, layout) => new SuspendedChassis(cfg, layout) },
   { name: "rigid", label: "Rigid (quasi-static)", make: (cfg) => new RigidChassis(cfg) },
 ];
 
-export function makeChassis(name, cfg) {
+export function makeChassis(name, cfg, layout) {
   const entry = CHASSIS.find((ch) => ch.name === name) || CHASSIS[0];
-  return entry.make(cfg);
+  return entry.make(cfg, layout);
 }

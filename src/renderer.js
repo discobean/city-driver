@@ -156,14 +156,9 @@ export class Renderer {
     // Wheels: each at its own steer angle (Ackermann) + its own tyre size
     // (front/rear can differ), tinted when slipping.
     const wW = 0.5;
-    const t = cfg.trackWidth / 2;
-    const layout = [
-      [cfg.cgToFrontAxle, t, v.wheels[0]],
-      [cfg.cgToFrontAxle, -t, v.wheels[1]],
-      [-cfg.cgToRearAxle, t, v.wheels[2]],
-      [-cfg.cgToRearAxle, -t, v.wheels[3]],
-    ];
-    for (const [px, py, w] of layout) {
+    // Each wheel from the vehicle's compiled layout (works for any axle count).
+    const wheelDraw = v.layout.wheels.map((lw) => [lw.pos[0], lw.pos[1], v.wheels[lw.index]]);
+    for (const [px, py, w] of wheelDraw) {
       ctx.fillStyle = this._wheelColor(w ? w.spin : 0);
       this._wheel(ctx, px, py, (w ? w.radius : 0.32) * 2.0, wW, w ? w.steer : 0);
     }
@@ -181,7 +176,7 @@ export class Renderer {
     // Per-wheel force vectors (still in the car-rotated frame).
     if (showForces) {
       const SCALE = 0.0013; // metres of arrow per newton
-      for (const [px, py, w] of layout) {
+      for (const [px, py, w] of wheelDraw) {
         if (!w) continue;
         const cd = Math.cos(w.steer);
         const sd = Math.sin(w.steer);

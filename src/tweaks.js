@@ -12,6 +12,7 @@ import { AUDIO_DEFAULTS } from "./engineAudio.js";
 import { GEARBOXES } from "./transmission.js";
 import { DRIVELINES } from "./driveline.js";
 import { CHASSIS } from "./chassis.js";
+import { TERRAINS } from "./terrain.js";
 import { TYRE_TYPES } from "./tyre.js";
 
 const RAD2DEG = 180 / Math.PI;
@@ -130,8 +131,8 @@ export function createTweakPanel(vehicle, audio) {
   // Every cfg/audio scalar any control edits, so save/reset/copy cover them all.
   const moduleControls = uniqueByKey([
     ...GEARBOXES.flatMap((g) => g.make(cfg).controls),
-    ...DRIVELINES.flatMap((d) => d.make().controls),
-    ...CHASSIS.flatMap((ch) => ch.make(cfg).controls),
+    ...DRIVELINES.flatMap((d) => d.make(vehicle.layout).controls),
+    ...CHASSIS.flatMap((ch) => ch.make(cfg, vehicle.layout).controls),
   ]);
   const allItems = uniqueByKey([...systems.flatMap((s) => s.items), ...moduleControls]);
 
@@ -145,6 +146,7 @@ export function createTweakPanel(vehicle, audio) {
         gearbox: vehicle.gearboxName,
         drive: vehicle.driveLayout,
         chassis: vehicle.chassisName,
+        terrain: vehicle.terrainName,
         tyres: vehicle.tyres.map((t) => t.serialize()),
       }));
     } catch {
@@ -159,6 +161,7 @@ export function createTweakPanel(vehicle, audio) {
     if (savedModes.gearbox) vehicle.setGearbox(savedModes.gearbox);
     if (savedModes.drive) vehicle.setLayout(savedModes.drive);
     if (savedModes.chassis) vehicle.setChassis(savedModes.chassis);
+    if (savedModes.terrain) vehicle.setTerrain(savedModes.terrain);
     if (Array.isArray(savedModes.tyres)) {
       savedModes.tyres.forEach((s, i) => vehicle.tyres[i] && vehicle.tyres[i].restore(s));
     } else { // back-compat with the old front/rear axle save
@@ -273,6 +276,9 @@ export function createTweakPanel(vehicle, audio) {
     if (sel.kind === "gearbox") {
       return { title: "Gearbox", module: { registry: GEARBOXES, current: () => vehicle.gearboxName, apply: (n) => vehicle.setGearbox(n) }, items: vehicle.transmission.controls, target: cfg };
     }
+    if (sel.kind === "terrain") {
+      return { title: "Terrain", module: { registry: TERRAINS, current: () => vehicle.terrainName, apply: (n) => vehicle.setTerrain(n) }, items: [], note: "World surface — slope adds downhill gravity; ice is a low-grip patch at the origin." };
+    }
     const s = systems.find((x) => x.id === sel.id);
     return { title: s.label, items: s.items };
   }
@@ -339,7 +345,7 @@ export function createTweakPanel(vehicle, audio) {
 
   function updateSchematic() {
     const driven = vehicle.driveline.driven;
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < vehicle.layout.wheelCount; i++) {
       const g = schemEl.querySelector(`[data-wheel="${i}"]`);
       g.classList.toggle("driven", driven[i]);
       g.querySelector(".tw-wlabel").textContent = TYRE_CODE[vehicle.tyres[i].type] || "?";
@@ -371,6 +377,7 @@ export function createTweakPanel(vehicle, audio) {
   const CHIPS = [
     { label: "Engine", sel: { kind: "system", id: "engine" } },
     { label: "Gearbox", sel: { kind: "gearbox" } },
+    { label: "Terrain", sel: { kind: "terrain" } },
     { label: "Brakes", sel: { kind: "system", id: "brakes" } },
     { label: "Aids", sel: { kind: "system", id: "aids" } },
     { label: "Steer", sel: { kind: "system", id: "steering" } },

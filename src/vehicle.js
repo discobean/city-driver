@@ -10,10 +10,12 @@
 
 import { clamp, approach } from "./utils.js";
 import { makeGearbox } from "./transmission.js";
-import { RwdDriveline, makeDriveline } from "./driveline.js";
+import { makeDriveline } from "./driveline.js";
 import { makePowerplant } from "./powerplant.js";
 import { makeTyre } from "./tyre.js";
 import { makeChassis } from "./chassis.js";
+import { compileLayout, makeSpec } from "./layout.js";
+import { makeTerrain } from "./terrain.js";
 
 const GRAVITY = 9.81;
 
@@ -44,6 +46,9 @@ export const DEFAULTS = {
   pitchZeta: 0.55, // pitch damping ratio
   rollStiffFrac: 0.5, // SprungChassis front share of the lateral couple (= latXferDistF's role)
   rollGradient: 0.0524, // body lean, rad per g (~3 deg/g) -- telemetry + future tip-over hook
+  // Compliant chassis (real heave/roll/pitch DOFs on four corner springs):
+  rideFreq: 1.5, // suspension ride (heave) natural frequency (Hz); roll/pitch follow from geometry
+  rideZeta: 0.4, // suspension damping ratio
 
   // Tyres (grip, stiffness, relaxation, damping, diameter) are fitted PER AXLE
   // and live on the Tyre modules (tyre.js), not here.
@@ -143,10 +148,14 @@ export class Vehicle {
     // torque-link and the wheels in between.
     this.powerplant = makePowerplant("engine", this.cfg); // petrol engine by default
     this.transmission = makeGearbox("amt", this.cfg); // automated-manual by default
-    this.driveline = new RwdDriveline(); // RWD by default
+    // Data-driven wheel/axle layout (layout.js) -- built before the driveline so it
+    // can bind diffs to axles by role. The 2-axle car compiles to 0=FL,1=FR,2=RL,3=RR.
+    this.layout = compileLayout(makeSpec("car", this.cfg));
+    this.driveline = makeDriveline("RWD", this.layout); // RWD by default
     this._chassisName = "sprung";
-    this.chassis = makeChassis("sprung", this.cfg); // sprung roll/pitch load model by default
-    this.tyres = [FL, FR, RL, RR].map(() => makeTyre("sport")); // one tyre per corner (tyre.js)
+    this.chassis = makeChassis("sprung", this.cfg, this.layout); // sprung roll/pitch load model by default
+    this.terrain = makeTerrain("flat"); // flat ground by default (a no-op the sim short-circuits)
+    this.tyres = this.layout.wheels.map((w) => makeTyre(w.tyre, w.radius)); // one tyre per corner (tyre.js)
     this.shiftEvent = null; // 'engaged' one-frame HUD/audio feedback (from the transmission)
 
     // Clutch / pedal state (the clutch link stays in the Vehicle)
@@ -157,8 +166,9 @@ export class Vehicle {
     this._throttleAmt = 0;
     this._brakeAmt = 0;
 
-    // Per-wheel state. Each: angular speed, slip ratio, slip angle, load, forces
-    this.wheels = [FL, FR, RL, RR].map(() => ({
+    // Per-wheel dynamic state (one per layout wheel). Each: angular speed, slip
+    // ratio, slip angle, load, forces. Parallel to this.layout.wheels by index.
+    this.wheels = this.layout.wheels.map((lw) => ({
       omega: 0, // rad/s
       slipRatio: 0,
       slipAngle: 0,
@@ -166,7 +176,7 @@ export class Vehicle {
       steer: 0,
       spin: 0, // |slip| magnitude, for the renderer
       driven: false,
-      radius: 0.32, // tyre radius (m); set per axle each step, used by the renderer
+      radius: lw.radius, // tyre radius (m); set per axle each step, used by the renderer
       ux: 0, // longitudinal contact-patch deflection (m); transient slip ratio = ux/sigmaX
       uy: 0, // lateral contact-patch deflection (m); transient slip = uy/sigmaY
       mAlign: 0, // self-aligning torque this step (Nm), for telemetry / steering feel
@@ -187,20 +197,47 @@ export class Vehicle {
     this._ay = 0;
 
     this.recompute();
+    this._seedRatedLoads(); // each tyre's rated load = its static corner load
   }
 
   recompute() {
     const c = this.cfg;
-    this.wheelBase = c.cgToFrontAxle + c.cgToRearAxle;
-    this.inertia = c.mass * c.inertiaScale;
-    // Body-frame wheel positions (px forward, py left)
-    const t = c.trackWidth / 2;
-    this._wpos = [
-      [c.cgToFrontAxle, t], // FL
-      [c.cgToFrontAxle, -t], // FR
-      [-c.cgToRearAxle, t], // RL
-      [-c.cgToRearAxle, -t], // RR
-    ];
+    // Geometry comes from the compiled layout (wheel positions, wheelbase), so it
+    // is correct for any axle count. (Geometry isn't slider-tunable, so the layout
+    // built in the constructor stays valid; mass/inertiaScale are read live.)
+    this.wheelBase = this.layout.wheelBase;
+    this._wpos = this.layout.wheels.map((w) => w.pos); // [px forward, py left]
+    // Inertia tensor (diagonal, principal axes). Izz (yaw) is kept EXACTLY the
+    // legacy scalar so handling is unchanged; Ixx (roll) and Iyy (pitch) come from
+    // a box model of the body (track, wheelbase, CG height) and feed the roll/pitch
+    // DOFs. Iyy > Ixx because the wheelbase exceeds the track (a car pitches lazier
+    // than it rolls). A vehicle spec may override Ixx/Iyy later.
+    const Izz = c.mass * c.inertiaScale;
+    const L = this.wheelBase, W = c.trackWidth, H = 2 * c.cgHeight;
+    this.inertiaT = {
+      Ixx: (c.mass * (W * W + H * H)) / 12, // roll
+      Iyy: (c.mass * (L * L + H * H)) / 12, // pitch
+      Izz,
+    };
+  }
+  // Yaw inertia (compat shim for readers of the old scalar).
+  get inertia() { return this.inertiaT.Izz; }
+
+  // Seed each fitted tyre's RATED load from the static load it rests on at that
+  // corner. After this the tyre's load-sensitivity is referenced to a fixed
+  // per-tyre constant (not the live CG split), so changing mass/CG later moves the
+  // real loads without silently re-defining what "rated" grip means. Called once
+  // at build (and on a vehicle/tyre re-fit); NOT on every recompute -- that is the
+  // decoupling. (2-axle seed: axle 0 = front; a multi-axle spec would carry its
+  // own rated loads.)
+  _seedRatedLoads() {
+    const c = this.cfg;
+    const staticF = (c.mass * GRAVITY * c.cgToRearAxle) / this.wheelBase;
+    const staticR = (c.mass * GRAVITY * c.cgToFrontAxle) / this.wheelBase;
+    for (let i = 0; i < this.layout.wheelCount; i++) {
+      const onFront = this.layout.wheels[i].axle === 0;
+      this.tyres[i].ratedLoad = (onFront ? staticF : staticR) * 0.5;
+    }
   }
 
   // Swap the gearbox by name (see GEARBOXES). The new box inherits the current
@@ -224,12 +261,12 @@ export class Vehicle {
   // Swap the drive layout: "RWD" (default) / "FWD" / "AWD". The wheels keep
   // their motion -- only where the drive torque goes changes.
   setLayout(name) {
-    this.driveline = makeDriveline(name);
+    this.driveline = makeDriveline(name, this.layout);
     this._applyDriven();
   }
   _applyDriven() {
     const d = this.driveline.driven;
-    for (let i = 0; i < 4; i++) this.wheels[i].driven = d[i];
+    for (let i = 0; i < this.layout.wheelCount; i++) this.wheels[i].driven = d[i];
   }
   get driveLayout() { return this.driveline.label; }
 
@@ -237,11 +274,18 @@ export class Vehicle {
   // sprung chassis carries dynamic roll/pitch state; a fresh one starts settled.
   setChassis(name) {
     this._chassisName = name;
-    this.chassis = makeChassis(name, this.cfg);
+    this.chassis = makeChassis(name, this.cfg, this.layout);
   }
+
+  // (setLayout swaps the driveline; it re-binds diffs to axles via the layout.)
   get chassisName() { return this._chassisName; }
   get rollAngle() { return this.chassis.rollAngle; }
   get pitchAngle() { return this.chassis.pitchAngle; }
+
+  // Swap the terrain (world surface): "flat" (default) / "slope" / "ice". Flat is
+  // a no-op the physics short-circuits, so it stays byte-identical.
+  setTerrain(name) { this.terrain = makeTerrain(name); }
+  get terrainName() { return this.terrain.name; }
 
   // Tyres are one PER CORNER (this.tyres[FL,FR,RL,RR]) -- so per-corner state
   // (heat, wear, damage) can diverge L/R even though a matched pair is fitted
@@ -517,19 +561,25 @@ export class Vehicle {
 
     // ---- Vertical loads with weight transfer (owned by the chassis module) ----
     // The chassis turns the prior-substep body accel (_ax, _ay) + CG geometry into
-    // the four PRE-clamp wheel loads. RigidChassis = the legacy quasi-static
-    // algebra (instant transfer); SprungChassis adds roll/pitch lag but reduces to
-    // the same steady state. The static per-corner load is recomputed here for the
-    // tyre's load-sensitivity reference.
-    const loads = this.chassis.computeLoads(this._ax, this._ay, h);
-    const staticF = (c.mass * GRAVITY * c.cgToRearAxle) / this.wheelBase;
-    const staticR = (c.mass * GRAVITY * c.cgToFrontAxle) / this.wheelBase;
+    // the per-wheel PRE-clamp loads. RigidChassis = the legacy quasi-static algebra
+    // (instant transfer); SprungChassis adds roll/pitch lag but reduces to the same
+    // steady state. On non-flat terrain, per-corner road heights feed the compliant
+    // chassis's spring bases (other chassis ignore the 4th arg).
+    let roadZ = null;
+    if (!this.terrain.flat) {
+      roadZ = this.layout.wheels.map((w) => {
+        const wx = this.x + cs * w.pos[0] - sn * w.pos[1];
+        const wy = this.y + sn * w.pos[0] + cs * w.pos[1];
+        return this.terrain.sample(wx, wy).height;
+      });
+    }
+    const loads = this.chassis.computeLoads(this._ax, this._ay, h, roadZ);
 
     // ---- Per-wheel tire forces ----
     let Fx = 0; // body-frame total force
     let Fy = 0;
     let Mz = 0; // yaw moment about CG
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < this.layout.wheelCount; i++) {
       const w = this.wheels[i];
       const tyre = this._wheelTyre(i); // front tyre for 0,1; rear for 2,3
       const [px, py] = this._wpos[i];
@@ -548,10 +598,13 @@ export class Vehicle {
       const vLatW = -vwx * sd + vwy * cd;
 
       // Grip coefficient, load-sensitive: the tyre makes less grip-per-kg the
-      // harder it's pressed past its STATIC corner load, so dynamic weight
-      // transfer (and its front/rear split) shifts the handling balance.
-      const refLoad = (i < RL ? staticF : staticR) * 0.5; // this corner's static load
-      let mu = tyre.gripAt(load, refLoad);
+      // harder it's pressed past its RATED load, so dynamic weight transfer (and
+      // its front/rear split) shifts the handling balance.
+      let mu = tyre.gripAt(load);
+      if (!this.terrain.flat) {
+        // per-corner surface grip (wet/gravel/ice patches)
+        mu *= this.terrain.sample(this.x + cs * px - sn * py, this.y + sn * px + cs * py).mu;
+      }
       if (i >= RL && this.ebrakePedal > 0) mu *= 1 - this.ebrakePedal * (1 - tyre.lockGrip);
 
       // Peak slip points (where grip maxes out) come from the tyre's stiffness.
@@ -683,6 +736,18 @@ export class Vehicle {
     // reference mass.
     Fx += -c.rollStatic * (c.mass / DEFAULTS.mass) * Math.tanh(vLong / 0.5);
 
+    // Slope gravity: gravity's component along the ground plane pulls the car
+    // downhill. Flat ground (normal straight up) contributes nothing. The tyres
+    // must resist it to hold the car (the relaxation carcass winds up to a static
+    // hold, up to its friction limit).
+    if (!this.terrain.flat) {
+      const n = this.terrain.sample(this.x, this.y).normal;
+      const wFx = c.mass * GRAVITY * n[2] * n[0]; // world-frame downhill force
+      const wFy = c.mass * GRAVITY * n[2] * n[1];
+      Fx += cs * wFx + sn * wFy; // rotate into the body frame
+      Fy += -sn * wFx + cs * wFy;
+    }
+
     // ---- Integrate body ----
     const ax = Fx / c.mass;
     const ay = Fy / c.mass;
@@ -695,7 +760,7 @@ export class Vehicle {
     this.vx += wax * h;
     this.vy += way * h;
 
-    const yawAccel = Mz / this.inertia;
+    const yawAccel = Mz / this.inertiaT.Izz;
     this.yawRate += yawAccel * h;
 
     // (No settle hack: the relaxation-length tyre carcass holds a parked car at
@@ -726,8 +791,11 @@ export class Vehicle {
         this.steerAngleR = -inner;
       }
     }
-    this.wheels[FL].steer = this.steerAngleL;
-    this.wheels[FR].steer = this.steerAngleR;
+    // Apply to the steered axle's wheels (left index, then right). For the car
+    // that's the front axle = wheels 0 (FL) and 1 (FR), as before.
+    const [li, ri] = this.layout.front.wheelIndices;
+    this.wheels[li].steer = this.steerAngleL;
+    this.wheels[ri].steer = this.steerAngleR;
   }
 
   // Readable gear label for the HUD (the transmission knows its own state).

@@ -41,6 +41,7 @@ const TYRE_CONTROLS = [
   { key: "longitudinal", label: "Long. stiff.", min: 6, max: 30, step: 0.5, fmt: (v) => v.toFixed(1) },
   { key: "lockGrip", label: "Handbrake grip", min: 0.2, max: 1.0, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "loadSens", label: "Load sens.", min: 0, max: 0.4, step: 0.01, fmt: (v) => v.toFixed(2) },
+  { key: "ratedLoad", label: "Rated load", min: 1500, max: 7000, step: 100, fmt: (v) => `${Math.round(v)} N` },
   { key: "trail", label: "Pneumatic trail", min: 0, max: 0.08, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)} cm` },
   { key: "radius", label: "Diameter", min: 0.26, max: 0.42, step: 0.005, fmt: (v) => `${Math.round(v * 200)} cm` },
 ];
@@ -49,6 +50,11 @@ export class Tyre {
   constructor(typeName = "sport", radius = BASE_RADIUS) {
     this.applyType(typeName);
     this.radius = radius;
+    // Rated load (N): the vertical load this tyre's grip (mu) is quoted at. Load
+    // sensitivity is measured RELATIVE to it. A tyre property -- independent of
+    // the car's CG -- so the Vehicle seeds it per corner at build time, after
+    // which it stays put (changing mass/CG no longer silently re-references grip).
+    this.ratedLoad = 3500;
   }
 
   // Apply a type preset -- sets the rubber character but LEAVES the radius alone
@@ -73,16 +79,17 @@ export class Tyre {
     return BASE_INERTIA * k * k;
   }
 
-  // Effective grip at a given vertical load. `grip` is the μ at the tyre's
-  // STATIC corner load (refLoad); load sensitivity bends μ down as the tyre is
-  // pressed harder than that and up as it goes light -- a linear falloff,
-  // floored/capped so μ stays sane at extreme load. This concavity is the
-  // mechanism behind weight-transfer handling: an overloaded outer tyre can't
-  // repay the grip its lightened inner partner lost, so an axle (or the car)
-  // that piles on transfer makes less total grip.
-  gripAt(load, refLoad) {
-    if (!(refLoad > 0)) return this.grip;
-    const rel = load / refLoad - 1; // 0 at static load
+  // Effective grip at a given vertical load. `grip` is the μ at the tyre's RATED
+  // load; load sensitivity bends μ down as the tyre is pressed harder than that
+  // and up as it goes light -- a linear falloff, floored/capped so μ stays sane
+  // at extreme load. This concavity is the mechanism behind weight-transfer
+  // handling: an overloaded outer tyre can't repay the grip its lightened inner
+  // partner lost, so an axle (or the car) that piles on transfer makes less total
+  // grip. Referencing the RATED load (a tyre constant) rather than the live
+  // static corner load decouples this from where the CG sits.
+  gripAt(load) {
+    if (!(this.ratedLoad > 0)) return this.grip;
+    const rel = load / this.ratedLoad - 1; // 0 at the rated load
     return this.grip * clamp(1 - this.loadSens * rel, 0.35, 1.6);
   }
 
@@ -94,13 +101,13 @@ export class Tyre {
       type: this.type, radius: this.radius, grip: this.grip, lockGrip: this.lockGrip,
       cornering: this.cornering, longitudinal: this.longitudinal,
       relaxLat: this.relaxLat, relaxLong: this.relaxLong, damp: this.damp,
-      loadSens: this.loadSens, trail: this.trail,
+      loadSens: this.loadSens, trail: this.trail, ratedLoad: this.ratedLoad,
     };
   }
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens", "trail"]) {
+    for (const k of ["radius", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens", "trail", "ratedLoad"]) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
   }
