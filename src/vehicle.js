@@ -451,6 +451,11 @@ export class Vehicle {
 
     const running = this.powerplant.running && !this.powerplant.cranking;
     const flywheelInertia = this.powerplant.flywheelInertia;
+    let nDriven = 0;
+    for (const w of this.wheels) if (w.driven) nDriven++;
+    // Flywheel inertia reflected onto the driven wheels while the clutch is LOCKED
+    // (0 otherwise). Set in the locked branch; read in the wheel-dynamics loop.
+    let lockedReflectedInertia = 0;
     let axleDriveTorque;
     if (this.powerplant.cranking) {
       // Cranking: the clutch passes only the starter's (limited) torque to the
@@ -465,11 +470,15 @@ export class Vehicle {
       // AND coasts longer off-throttle (less engine braking on the car).
       this.powerplant.lockTo(omegaTI);
       this.clutchSlipping = false;
-      // HACK A: uses last step's BODY accel as a proxy for the driveshaft angular
-      // accel -- exact only at zero slip; diverges under wheelspin/lockup.
-      const engineAngAccel = (this._ax / this._drivenRadius()) * totalRatio;
-      axleDriveTorque =
-        (engineTorque - flywheelInertia * engineAngAccel) * totalRatio * c.driveEfficiency;
+      // Locked: engine + driveline + driven wheels are one rigid rotating assembly.
+      // Pass the raw reflected engine torque to the axle, and carry the flywheel's
+      // reflected inertia (I_fw * ratio^2, shared across the driven wheels) into
+      // those wheels' rotational inertia in the force loop below. That makes the
+      // flywheel drag EXACT at any slip -- a wheelspinning launch or a clutch dump
+      // no longer mis-credits inertia. (The old body-accel proxy, engineAngAccel =
+      // a/r * ratio, was exact only at zero slip, where a/r == wheel ang. accel.)
+      axleDriveTorque = engineTorque * totalRatio * c.driveEfficiency;
+      lockedReflectedInertia = (flywheelInertia * totalRatio * totalRatio) / Math.max(1, nDriven);
     } else {
       // Clutch slips: capacity-limited torque, the powerplant spins on its own
       // flywheel (and can stall, if the box allows it).
@@ -618,13 +627,17 @@ export class Vehicle {
       // Wheel angular dynamics. fLong now comes from the RELAXED longitudinal
       // deflection ux (a smooth, bounded function of wheel state), so the drive +
       // tyre-reaction part integrates explicitly without the old grip/slide hack.
+      // When the clutch is locked, the driven wheels also carry the engine's
+      // reflected flywheel inertia, so the same torque spins them up more slowly --
+      // exactly as a real geartrain (the flywheel is rigidly along for the ride).
+      const wheelInertia = tyre.inertia + (w.driven ? lockedReflectedInertia : 0);
       const driveNet = driveTorque[i] - fLong * r; // everything except the brake
-      const omFree = w.omega + (h * driveNet) / tyre.inertia;
+      const omFree = w.omega + (h * driveNet) / wheelInertia;
       // The brake is Coulomb friction OPPOSING rotation: it can decelerate the
       // wheel to a stop and hold it there, but never spin it backwards. Clamping
       // at 0 (static stick) is what makes hard braking stable -- it replaces both
       // the tanh brake and the old low-speed omega snap.
-      const dBrake = (brakeTorque[i] * h) / tyre.inertia; // max |delta-omega| from the brake
+      const dBrake = (brakeTorque[i] * h) / wheelInertia; // max |delta-omega| from the brake
       w.omega = Math.abs(omFree) <= dBrake ? 0 : omFree - Math.sign(omFree) * dBrake;
 
       // Contact-patch sliding speed drives skid darkness; rho drives wheel tint.
