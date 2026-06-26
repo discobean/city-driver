@@ -35,7 +35,8 @@ input.onFirstKey = () => {
 
 // ---- HUD toggles (overlays + sound + gearbox mode) ------------------------
 const overlays = { forces: false, velocity: false };
-let startBtn; // engine-start button, updated each frame in updateHud
+let startBtn; // engine-start button (momentary), updated each frame in updateHud
+let ignBtn; // ignition toggle (key RUN/OFF), updated each frame in updateHud
 setupToggles();
 
 function setupToggles() {
@@ -61,7 +62,14 @@ function setupToggles() {
     bar.appendChild(btn);
   }
 
-  // Engine-start button (momentary).
+  // Ignition (toggle, key RUN/OFF) + engine-start (momentary). Two separate
+  // controls like a real key: ignition enables fuel+spark; start cranks it.
+  ignBtn = document.createElement("button");
+  ignBtn.className = "ov-btn ov-ign";
+  ignBtn.innerHTML = `<span class="ov-dot"></span>Ignition<kbd>K</kbd>`;
+  ignBtn.addEventListener("click", () => vehicle.toggleIgnition());
+  bar.appendChild(ignBtn);
+
   startBtn = document.createElement("button");
   startBtn.className = "ov-btn ov-start";
   startBtn.innerHTML = `⚡ Start<kbd>I</kbd>`;
@@ -75,6 +83,7 @@ function setupToggles() {
   // when a key actually fires.
   window.addEventListener("keydown", (e) => {
     if (e.code === "KeyI") return void vehicle.startEngine();
+    if (e.code === "KeyK") return void vehicle.toggleIgnition();
     if (e.code === "KeyG") return void tweaks.cycleGearbox();
     if (e.code === "KeyL") return void tweaks.cycleDriveline();
     const d = defs.find((x) => x.code === e.code);
@@ -304,11 +313,15 @@ function updateHud(dt = 1 / 60) {
   indTcEl.classList.toggle("armed", vehicle.cfg.tcAmount > 0);
   indAbsEl.classList.toggle("armed", vehicle.cfg.absAmount > 0);
 
-  // Engine stall / start state.
-  const stalled = vehicle.manualMode && !vehicle.engineRunning;
+  // Engine stall / ignition state. The engine can stall in ANY gearbox now, so the
+  // STALL light tracks the engine itself: lit whenever it's dead with the key still
+  // on (needs a restart / bump). Key OFF is its own state, shown on the ignition button.
+  const ignOn = vehicle.ignitionOn;
+  const stalled = ignOn && !vehicle.engineRunning;
   indStallEl.classList.toggle("on", stalled);
-  startBtn.classList.toggle("alert", stalled); // pulse the start button when dead
-  startBtn.classList.toggle("dim", !vehicle.manualMode); // not needed in auto mode
+  ignBtn.classList.toggle("on", ignOn); // lit = key in RUN
+  startBtn.classList.toggle("alert", stalled); // pulse the start button when dead but keyed on
+  startBtn.classList.toggle("dim", !ignOn); // can't crank with the key off
 
   // Physics telemetry, handy while tuning.
   telemetryEl.innerHTML =
@@ -355,7 +368,7 @@ function frame(now) {
   rpmGauge.update(vehicle.rpm, vehicle.cfg.redlineRpm);
 
   // Engine sound: loudness + pitch follow crank speed; throttle adds load.
-  engineAudio.update(vehicle.rpm, vehicle._throttleAmt, vehicle.engineRunning);
+  engineAudio.update(vehicle.rpm, vehicle._throttleAmt, vehicle.engineRunning, vehicle.cranking);
 
   camera.update(dt, vehicle);
 

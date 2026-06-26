@@ -92,6 +92,35 @@ export class EngineAudio {
     this.noiseGain.connect(this.master);
     noise.start();
 
+    // Starter motor: a gated whirr that plays WHILE cranking. A sawtooth motor tone
+    // + brushed-noise whine, layered under the engine's own dead-crank chug. Routed
+    // past the master gain (-> _fxOut) so it's audible even with the engine dead.
+    this.starterGain = ctx.createGain();
+    this.starterGain.gain.value = 0;
+    this.starterGain.connect(this._fxOut);
+    const so = ctx.createOscillator();
+    so.type = "sawtooth";
+    so.frequency.value = 210; // electric-motor growl
+    const soLp = ctx.createBiquadFilter();
+    soLp.type = "lowpass";
+    soLp.frequency.value = 1500;
+    so.connect(soLp);
+    soLp.connect(this.starterGain);
+    so.start();
+    const sn = ctx.createBufferSource();
+    sn.buffer = this._noise;
+    sn.loop = true;
+    const snBP = ctx.createBiquadFilter();
+    snBP.type = "bandpass";
+    snBP.frequency.value = 1900;
+    snBP.Q.value = 0.6;
+    const snG = ctx.createGain();
+    snG.gain.value = 0.45; // brush/gear whine mixed under the motor tone
+    sn.connect(snBP);
+    snBP.connect(snG);
+    snG.connect(this.starterGain);
+    sn.start();
+
     this._started = true;
   }
 
@@ -131,13 +160,18 @@ export class EngineAudio {
     src.stop(t + 0.3);
   }
 
-  // rpm (crankshaft speed), throttle (0..1), running (combustion vs just spinning)
-  update(rpm, throttle, running = true) {
+  // rpm (crank speed), throttle (0..1), running (combustion vs just spinning),
+  // cranking (starter engaged -> add the starter whirr).
+  update(rpm, throttle, running = true, cranking = false) {
     if (!this._started || !this.ctx) return;
     const { ctx, params: p } = this;
     const t = ctx.currentTime;
     const TC = 0.04; // smoothing time constant -> avoids zipper noise
     rpm = Math.max(0, rpm);
+
+    // Starter motor whirr: gated by `cranking`, layered under the dead-crank chug.
+    const sg = this.enabled && cranking ? 0.16 * p.volume : 0;
+    this.starterGain.gain.setTargetAtTime(sg, t, 0.03);
 
     // The engine's voice is tied to crank speed: silent stopped, present from
     // idle up. A dead engine (stalled / cranking) only spins -- no combustion --
@@ -162,8 +196,11 @@ export class EngineAudio {
     this.noiseGain.gain.setTargetAtTime(ng, t, 0.05);
     this.noiseBP.frequency.setTargetAtTime(500 + bright * 1600, t, 0.05);
 
-    // Loudness: scales with crank speed, fuller with combustion + load.
-    const level = this.enabled ? p.volume * combustion * (presence * 0.5 + thr * 0.42) : 0;
+    // Loudness: scales with crank speed, fuller with combustion + load. While
+    // cranking, hold a small floor so the dead engine turning over is audible under
+    // the starter whirr (the firing freq at crank speed is very low otherwise).
+    let level = this.enabled ? p.volume * combustion * (presence * 0.5 + thr * 0.42) : 0;
+    if (this.enabled && cranking) level = Math.max(level, 0.12 * p.volume);
     this.master.gain.setTargetAtTime(level, t, 0.06);
   }
 }

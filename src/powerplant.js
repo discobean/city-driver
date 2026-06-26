@@ -11,12 +11,12 @@
 //   update(s, dt)               advance state (limiter latch, starter, stall) and
 //                               set the torque for this step. s = { throttle, tcCut }.
 //   torque()                    crank torque (Nm) produced this step.
-//   lockTo(omega)               LOCKED clutch branch: pin engineOmega to the wheels.
-//   revFree(net, dt, stallBox)  SLIP branch: integrate the free-revving flywheel.
-//   ensureRunning()             force the running state (switch into a stall-proof box).
-//   start()                     crank request (no-op for a motor).
+//   lockTo(omega)               LOCKED clutch branch: drive engineOmega from the wheels.
+//   revFree(net, dt)            SLIP branch: integrate the free-revving flywheel.
+//   setIgnition(on)             key RUN/OFF: master fuel+spark enable (gates run/start/catch).
+//   start()                     crank request (no-op for a motor / key off / already running).
 //   reset()
-//   getters: rpm, engineOmega, idleOmega, redline, flywheelInertia,
+//   getters: rpm, engineOmega, idleOmega, redline, flywheelInertia, ignition,
 //            starterTorqueCap, stallable, cranking, running, name, label, controls
 
 import { clamp, approach, RPM } from "./utils.js";
@@ -50,6 +50,14 @@ const FLYWHEEL_R2 = 0.02; // effective flywheel radius^2 (m^2): inertia = mass *
 const STARTER_TORQUE = 190; // Nm the starter cranks with (the clutch caps an in-gear lurch with it)
 const CRANK_TIME = 0.5; // seconds the starter cranks before the engine catches
 const IDLE_AUTHORITY = 55; // Nm the idle governor can add -- enough to idle, not to survive a clutch dump
+// Firing window (fractions of idle). Below STALL the crank is too slow to sustain
+// combustion -> it dies. At/above CATCH (with ignition live) it FIRES -- whether the
+// crank got there from the starter or from the wheels (a roll/bump start). The small
+// gap CATCH>STALL is hysteresis so it can't flutter at the boundary. (Real firing vs
+// lugging stall is load-dependent; these are realistic placeholders until the torque
+// curve makes the threshold emergent -- see the torque-curve TODO.)
+const STALL_FRAC = 0.45; // ~405 rpm at 900 idle
+const CATCH_FRAC = 0.55; // ~495 rpm at 900 idle
 
 // UI control descriptors (the tuning panel renders them generically). The keys
 // live in the vehicle config but are conceptually owned by the powerplant.
@@ -69,10 +77,12 @@ class Powerplant {
     this.cfg = cfg;
     this.engineOmega = cfg.idleRpm / RPM; // owned state (rad/s)
     this._torque = 0;
+    this._ignition = true;
   }
   reset() {
     this.engineOmega = this.cfg.idleRpm / RPM;
     this._torque = 0;
+    this._ignition = true;
   }
   update(_s, _dt) {}
   torque() { return this._torque; }
@@ -80,13 +90,14 @@ class Powerplant {
   revFree(net, dt) {
     this.engineOmega = Math.max(0, this.engineOmega + (dt * net) / this.flywheelInertia);
   }
-  ensureRunning() {}
+  setIgnition(on) { this._ignition = !!on; } // a motor has no stall, so this just gates power
   start() {}
   get flywheelInertia() { return Math.max(0.04, this.cfg.flywheelMass * FLYWHEEL_R2); }
   get starterTorqueCap() { return Infinity; }
   get rpm() { return Math.max(0, this.engineOmega * RPM); }
   get idleOmega() { return 0; }
   get redline() { return this.cfg.redlineRpm; }
+  get ignition() { return this._ignition; }
   get stallable() { return false; }
   get cranking() { return false; }
   get running() { return true; }
@@ -103,24 +114,33 @@ export class CombustionEngine extends Powerplant {
     this._starterTimer = 0;
     this._limiterCut = false;
     this._running = true;
+    this._ignition = true; // master enable (fuel + spark). Spawns ON, engine alive.
   }
   reset() {
     super.reset();
     this._starterTimer = 0;
     this._limiterCut = false;
     this._running = true;
+    this._ignition = true;
   }
-  ensureRunning() {
-    this._running = true; // a stall-proof box is always running
-    this._starterTimer = 0;
+  // Ignition (the key's RUN position): fuel + spark. With it OFF the engine can't
+  // run, can't be started (starter or bump), and a running engine dies at once.
+  setIgnition(on) {
+    this._ignition = !!on;
+    if (!this._ignition) { this._running = false; this._starterTimer = 0; }
   }
+  get ignition() { return this._ignition; }
+  // Crank the starter (momentary). No-op unless the key is ON and the engine is
+  // actually stopped -- you can't start a running engine or one with no spark.
   start() {
-    if (!this._running && this._starterTimer <= 0) this._starterTimer = CRANK_TIME;
+    if (this._ignition && !this._running && this._starterTimer <= 0) this._starterTimer = CRANK_TIME;
   }
 
   update(s, dt) {
     const c = this.cfg;
     const idle = this.idleOmega;
+    // Key OFF cuts fuel + spark: a running engine dies and the starter disengages.
+    if (!this._ignition) { this._running = false; this._starterTimer = 0; }
     const rpm = Math.max(c.idleRpm, this.engineOmega * RPM);
     // Rev limiter: a latching fuel cut. Cuts on touching the redline, re-fires
     // only once the revs have fallen by `revBounce`, so it bounces off it.
@@ -130,10 +150,11 @@ export class CombustionEngine extends Powerplant {
 
     if (this._starterTimer > 0) {
       // Starter cranking: spins the engine up to a low crank speed and holds it
-      // there (speed forced, not torque-driven), then fires.
+      // there (speed forced, not torque-driven), then it fires (ignition is live --
+      // start() only armed the starter with the key ON).
       this._starterTimer -= dt;
       this.engineOmega = approach(this.engineOmega, idle * 0.3, 200 * dt);
-      if (this._starterTimer <= 0) {
+      if (this._starterTimer <= 0 && this._ignition) {
         this._running = true;
         this.engineOmega = Math.max(this.engineOmega, idle);
       }
@@ -150,27 +171,39 @@ export class CombustionEngine extends Powerplant {
     }
   }
 
-  // LOCKED branch -- HACK B lives here: pin to the idle floor so the wheels can't
-  // drag the engine below idle while the clutch is fully locked (no lug-stall).
+  // LOCKED branch -- the wheels drive the crank rigidly. Pure setter: the engine
+  // turns at whatever the wheels demand. (The Vehicle only locks at/above idle, so
+  // this never pins below idle; a sub-idle lug is routed to revFree, which stalls.)
   lockTo(omega) {
-    this.engineOmega = Math.max(this.idleOmega, omega);
+    this.engineOmega = omega;
+    this._checkRunState();
   }
 
-  // SLIP branch -- integrate the free-revving flywheel; clamp at idle (stall-proof
-  // box) or trip the stall (manual box).
-  revFree(net, dt, stallableBox) {
-    this.engineOmega += (dt * net) / this.flywheelInertia;
-    if (!stallableBox) {
-      this.engineOmega = Math.max(this.idleOmega, this.engineOmega); // can't stall
-    } else if (this._running && this.engineOmega < this.idleOmega * 0.45) {
-      this._running = false; // STALL
+  // SLIP branch -- integrate the free-revving flywheel. The engine is self-contained:
+  // if its own speed falls too far below idle it dies; if the wheels (or starter)
+  // spin it back up past the firing speed with the key on, it CATCHES -- a clutch /
+  // bump start with no special case. No matter what box drives it.
+  revFree(net, dt) {
+    this.engineOmega = Math.max(0, this.engineOmega + (dt * net) / this.flywheelInertia);
+    this._checkRunState();
+  }
+
+  // Self-contained run latch, keyed only on crank speed + ignition. The single owner
+  // of both edges: a running engine STALLS below STALL_FRAC*idle; a stopped one FIRES
+  // at/above CATCH_FRAC*idle while the key is on (a bump/clutch start -- the wheels
+  // cranked it past the firing speed). Skipped mid-crank: the starter owns that fire.
+  _checkRunState() {
+    if (!this._ignition) { this._running = false; return; }
+    if (this._running) {
+      if (this.engineOmega < this.idleOmega * STALL_FRAC) this._running = false;
+    } else if (this._starterTimer <= 0 && this.engineOmega >= this.idleOmega * CATCH_FRAC) {
+      this._running = true;
     }
-    this.engineOmega = Math.max(0, this.engineOmega);
   }
 
   get starterTorqueCap() { return STARTER_TORQUE; }
   get idleOmega() { return this.cfg.idleRpm / RPM; }
-  get stallable() { return true; } // capable; the Vehicle gates with transmission.stallable
+  get stallable() { return true; } // engine CAN stall (now self-contained; not a gate)
   get cranking() { return this._starterTimer > 0; }
   get running() { return this._running; }
   get name() { return "engine"; }

@@ -21,9 +21,11 @@
 //   reset()                  back to the resting gear
 //   adopt(prev, speed)       carry the current gear across a mode switch
 //
-// `s` is a read-only snapshot the Vehicle hands in:
-//   { rpm, engineOmega, axleOmega, speed, vLong, wheelRadius, throttle,
-//     clutchPedal, manualClutchTimer }
+// `s` is a read-only snapshot the Vehicle hands in. The richer form (for update())
+// is { rpm, engineOmega, axleOmega, speed, vLong, wheelRadius, throttle, clutchPedal,
+// manualClutchTimer }; engagement(base, s) gets the engine-aware subset
+//   { speed, throttle, brake, manualClutchTimer, slip, cranking, engineOmega,
+//     idleOmega, running } so a box can decide off the engine's status (revs / load).
 
 import { clamp, RPM } from "./utils.js";
 
@@ -279,13 +281,21 @@ export class AutomatedManualGearbox extends Transmission {
     const c = this.cfg;
     let e = base;
     // Slip the clutch from a stop so the revs can build (unless you're working
-    // it yourself with the pedal). Coasting/braking to a stop is handled by the
-    // engine-side rule in vehicle.js (off throttle the engine can't drive the
-    // car), so there's no speed-threshold creep hack here.
+    // it yourself with the pedal).
     if (s.manualClutchTimer <= 0 && s.throttle > 0.02 && s.speed < 6) {
       e = Math.min(e, clamp(0.2 + s.speed * 0.13, 0.2, 1) * (1 - c.clutchSlip));
     }
     if (this._shiftTimer > 0) e *= clamp(1 - this._shiftTimer / 0.25, 0, 1); // dip during a shift
+    // Off throttle, the engine may only BRAKE the car, never drive it. If it's
+    // spinning faster than the driveshaft (slip > 0 -> it would push the car:
+    // idle creep, or a slipping-clutch limit cycle), open the clutch so the car
+    // coasts/brakes to a stop and the engine drops to idle instead of lugging --
+    // this is the AMT's own anti-stall. Engine braking (engine slower, slip < 0)
+    // is untouched. Skipped while cranking, so an in-gear start can still lurch.
+    // Applied LAST as a hard override. The full-manual box does NOT do this --
+    // that is what makes a clutch-dump-in-gear stall it. (Was vehicle.js's shared
+    // rule; now owned here, keyed on the enriched snapshot.)
+    if (s.throttle < 0.02 && s.slip > 0 && !s.cranking) e = 0;
     return e;
   }
 

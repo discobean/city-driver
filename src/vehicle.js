@@ -246,7 +246,9 @@ export class Vehicle {
     const prev = this.transmission;
     this.transmission = makeGearbox(name, this.cfg);
     this.transmission.adopt(prev, this.speed);
-    if (!this.transmission.stallable) this.powerplant.ensureRunning(); // stall-proof box: always running
+    // No revive on switch: the engine is fully self-contained. If it was stalled it
+    // stays stalled (the AMT can stall too now) -- restart it with the starter, or
+    // bump-start it by rolling in gear. Switching gearboxes is not an ignition event.
   }
   // Convenience boolean wrapper (full manual on/off).
   setManualMode(on) { this.setGearbox(on ? "manual" : "amt"); }
@@ -257,6 +259,13 @@ export class Vehicle {
   get rpm() { return this.powerplant.rpm; }
   get engineOmega() { return this.powerplant.engineOmega; }
   get engineRunning() { return this.powerplant.running; }
+  get cranking() { return this.powerplant.cranking; }
+  get ignitionOn() { return this.powerplant.ignition; }
+
+  // Ignition key (RUN/OFF). Turning it off kills a running engine and blocks any
+  // start (starter or bump) until it's back on.
+  setIgnition(on) { this.powerplant.setIgnition(on); }
+  toggleIgnition() { this.powerplant.setIgnition(!this.powerplant.ignition); }
 
   // Swap the drive layout: "RWD" (default) / "FWD" / "AWD". The wheels keep
   // their motion -- only where the drive torque goes changes.
@@ -332,9 +341,10 @@ export class Vehicle {
     };
   }
 
-  // Crank the starter. Only relevant when the box can stall the engine.
+  // Crank the starter. Gated by ENGINE state now, not the box: start() is a no-op
+  // unless the engine is actually stopped, so it's safe to call in any gearbox.
   startEngine() {
-    if (this.transmission.stallable) this.powerplant.start();
+    this.powerplant.start();
   }
 
   get speed() {
@@ -477,20 +487,23 @@ export class Vehicle {
     const slip = this.engineOmega - omegaTI; // >0: engine drives wheels; <0: engine braking
     const release = 1 - this.clutchPedal; // 0 depressed .. 1 fully released
     let engagement = clamp(release / Math.max(c.clutchBite, 0.05), 0, 1) * (1 - c.clutchSlip);
-    // The transmission shapes engagement: auto-clutch from a stop, the dip
-    // during an auto-shift, and the neutral disconnect are all its policy.
+    // The transmission OWNS its clutch policy: auto-clutch from a stop, the dip
+    // during an auto-shift, the neutral disconnect, AND (for the AMT) the
+    // off-throttle force-open that keeps it from lugging to a stall. We hand it a
+    // read-only snapshot of engine status (revs / slip / cranking / running) so it
+    // can decide -- the engine never reaches across the seam. The full-manual box
+    // ignores all of this (dumb: neutral?0:base), which is what makes it stall.
     engagement = this.transmission.engagement(engagement, {
       speed: this.speed,
       throttle: throttleAmt,
       brake: brakeAmt,
       manualClutchTimer: this._manualClutchTimer,
+      slip, // engineOmega - omegaTI (signed): >0 engine would drive the car
+      cranking: this.powerplant.cranking,
+      engineOmega: this.engineOmega,
+      idleOmega,
+      running: this.powerplant.running,
     });
-    // Off throttle, the engine may only BRAKE the car, never drive it. If it's
-    // spinning faster than the driveshaft (slip > 0 -> it would push the car:
-    // idle creep, or a slipping-clutch limit cycle), open the clutch so the car
-    // coasts and brakes to a stop on its own. Engine braking (engine slower) is
-    // untouched. Skipped while cranking, so an in-gear start can still lurch.
-    if (throttleAmt < 0.02 && slip > 0 && !this.powerplant.cranking) engagement = 0;
     const cap = c.clutchMaxTorque * engagement;
 
     const running = this.powerplant.running && !this.powerplant.cranking;
@@ -525,9 +538,10 @@ export class Vehicle {
       lockedReflectedInertia = (flywheelInertia * totalRatio * totalRatio) / Math.max(1, nDriven);
     } else {
       // Clutch slips: capacity-limited torque, the powerplant spins on its own
-      // flywheel (and can stall, if the box allows it).
+      // flywheel and dies on its OWN terms if dragged below idle (self-contained
+      // stall -- no gearbox gate; the AMT just avoids the condition via its policy).
       const tClutch = clamp(CLUTCH_STIFF * slip, -cap, cap);
-      this.powerplant.revFree(engineTorque - tClutch, h, this.transmission.stallable);
+      this.powerplant.revFree(engineTorque - tClutch, h);
       this.clutchSlipping = cap > 1 && Math.abs(slip) > 3;
       axleDriveTorque = tClutch * totalRatio * c.driveEfficiency;
     }
