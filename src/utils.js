@@ -6,6 +6,16 @@ export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const sign = (v) => (v < 0 ? -1 : v > 0 ? 1 : 0);
 
+// Roll/pitch/yaw inertia of the body as a uniform box (L long, W wide, H tall).
+// Single source so the Vehicle's inertia tensor and the compliant chassis can't
+// drift apart. Izz uses the SAME L,W convention; callers that keep a legacy scalar
+// yaw inertia just ignore it.
+export const boxInertia = (m, L, W, H) => ({
+  Ixx: (m * (W * W + H * H)) / 12, // roll  (about the long axis)
+  Iyy: (m * (L * L + H * H)) / 12, // pitch (about the lateral axis)
+  Izz: (m * (L * L + W * W)) / 12, // yaw   (about the vertical axis)
+});
+
 // Move `current` toward `target` by at most `maxDelta` (frame-rate aware easing
 // when used with dt-scaled maxDelta).
 export function approach(current, target, maxDelta) {

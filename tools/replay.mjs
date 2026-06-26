@@ -5,13 +5,20 @@
 // Math.random / Date), so the trace reproduces itself bit-for-bit -- that is what
 // makes it a byte-identity oracle for refactors.
 //
-//   node tools/replay.mjs           write golden.json if absent, else compare (=== )
-//   node tools/replay.mjs --write   force re-baseline (after an INTENTIONAL change)
+//   node tools/replay.mjs           write any missing golden, else compare (===)
+//   node tools/replay.mjs --write   force re-baseline ALL scenarios (INTENTIONAL change)
+//   node tools/replay.mjs --check   run physics invariants only (no golden I/O)
 //
-// Comparison is strict string equality on round-trip-exact JSON (JSON number
-// serialisation is the shortest string that round-trips, so identical doubles ->
-// identical bytes; a single-ULP drift shows up). On mismatch it prints the first
-// differing frame/field. Exit code 1 on FAIL so it can gate a build.
+// The DEFAULT scenario is the primary gate -> golden.json (unchanged since Step 0).
+// The other scenarios cover the high-risk paths the default trace never touches --
+// the compliant 6-DOF chassis (wheel-lift), slope + ice terrain, and the FWD / AWD
+// drivelines -- each with its own golden file. On TOP of byte-identity, every run
+// checks physics invariants (finite, non-negative, bounded loads; sane vertical
+// sum) that hold for ANY correct run, so a blow-up on a never-baselined path fails
+// loudly instead of being silently written into a golden.
+//
+// Comparison is strict string equality on round-trip-exact JSON (a single-ULP drift
+// shows up). On mismatch it prints the first differing frame/field. Exit 1 on FAIL.
 
 import { Vehicle } from "../src/vehicle.js";
 import { PHYSICS_DT } from "../src/config.js";
@@ -19,8 +26,9 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-const GOLDEN = join(dirname(fileURLToPath(import.meta.url)), "golden.json");
+const DIR = dirname(fileURLToPath(import.meta.url));
 const FRAMES = 600;
+const GRAVITY = 9.81;
 
 const C = (o = {}) => ({ throttle: 0, brake: 0, steer: 0, ebrake: false, clutch: false, shiftUp: false, shiftDown: false, ...o });
 
@@ -35,8 +43,19 @@ function controlsAt(f) {
   return C({ throttle: 0.4, steer: 0.5, ebrake: true });   // handbrake flick / drift
 }
 
-function runTrace() {
+// Each scenario applies a setup to a fresh Vehicle, then runs the same script.
+const SCENARIOS = [
+  { name: "default",   file: "golden.json",           setup: () => {} },
+  { name: "compliant", file: "golden-compliant.json", setup: (v) => v.setChassis("compliant") },
+  { name: "slope",     file: "golden-slope.json",     setup: (v) => v.setTerrain("slope") },
+  { name: "ice",       file: "golden-ice.json",       setup: (v) => v.setTerrain("ice") },
+  { name: "fwd",       file: "golden-fwd.json",        setup: (v) => v.setLayout("FWD") },
+  { name: "awd",       file: "golden-awd.json",        setup: (v) => v.setLayout("AWD") },
+];
+
+function runTrace(setup) {
   const v = new Vehicle(0, 0, 0);
+  setup(v);
   const trace = [];
   for (let f = 0; f < FRAMES; f++) {
     v.update(PHYSICS_DT, controlsAt(f));
@@ -44,7 +63,7 @@ function runTrace() {
     const wheels = v.wheels.map((w) => [w.load, w.omega, w.slipAngle, w.slipRatio]);
     trace.push([v.x, v.y, v.heading, v.yawRate, wheels]);
   }
-  return trace;
+  return { trace, mass: v.cfg.mass };
 }
 
 // Refuse to bake a non-finite value into a golden -- that would mean HEAD is broken.
@@ -58,53 +77,71 @@ function firstNonFinite(trace) {
   return null;
 }
 
-const trace = runTrace();
-const json = JSON.stringify(trace);
-const forceWrite = process.argv.includes("--write");
-
-if (!existsSync(GOLDEN) || forceWrite) {
-  const bad = firstNonFinite(trace);
-  if (bad) {
-    console.error(`REFUSING to write golden: non-finite value at ${bad}`);
-    process.exit(1);
+// Physics invariants -- true for ANY correct run, baseline or not. Catch NaN, a load
+// that went negative or exploded, or vertical equilibrium gone wild. Looser than
+// byte-identity (transients legitimately move the sum), but they fail on a genuine
+// blow-up the way a never-baselined golden can't.
+function checkInvariants(trace, mass) {
+  const mg = mass * GRAVITY;
+  for (let f = 0; f < trace.length; f++) {
+    const ws = trace[f][4];
+    let sum = 0;
+    for (let i = 0; i < ws.length; i++) {
+      const load = ws[i][0];
+      if (!Number.isFinite(load)) return `frame ${f} wheel ${i} load non-finite`;
+      if (load < -1e-6) return `frame ${f} wheel ${i} load negative (${load.toFixed(1)})`;
+      if (load > 20 * mg) return `frame ${f} wheel ${i} load exploded (${load.toFixed(0)} N)`;
+      sum += load;
+    }
+    if (sum > 6 * mg) return `frame ${f} total vertical load ${sum.toFixed(0)} >> mg ${mg.toFixed(0)}`;
   }
-  writeFileSync(GOLDEN, json);
-  console.log(`WROTE golden (${FRAMES} frames, ${json.length} bytes)`);
-  process.exit(0);
+  return null;
 }
 
-const golden = readFileSync(GOLDEN, "utf8");
-if (golden === json) {
-  console.log(`PASS — bit-identical (${FRAMES} frames)`);
-  process.exit(0);
-}
-
-// Locate the first divergence for a useful message.
-const g = JSON.parse(golden);
+// First differing frame/field, for a useful FAIL message.
 const bodyLabel = ["x", "y", "heading", "yawRate"];
 const wheelLabel = ["load", "omega", "slipAngle", "slipRatio"];
-if (g.length !== trace.length) {
-  console.error(`FAIL — frame count ${trace.length} vs golden ${g.length}`);
-  process.exit(1);
+function firstDiff(g, trace) {
+  if (g.length !== trace.length) return `frame count ${trace.length} vs golden ${g.length}`;
+  for (let f = 0; f < trace.length; f++) {
+    for (let k = 0; k < 4; k++)
+      if (g[f][k] !== trace[f][k]) return `frame ${f} body.${bodyLabel[k]}: golden=${g[f][k]} actual=${trace[f][k]}`;
+    const gw = g[f][4], tw = trace[f][4];
+    if (gw.length !== tw.length) return `frame ${f} wheel count ${tw.length} vs golden ${gw.length}`;
+    for (let i = 0; i < gw.length; i++) for (let k = 0; k < 4; k++)
+      if (gw[i][k] !== tw[i][k]) return `frame ${f} wheel ${i} ${wheelLabel[k]}: golden=${gw[i][k]} actual=${tw[i][k]}`;
+  }
+  return "traces differ but no scalar diff found (structure?)";
 }
-for (let f = 0; f < FRAMES; f++) {
-  for (let k = 0; k < 4; k++) {
-    if (g[f][k] !== trace[f][k]) {
-      console.error(`FAIL frame ${f} body.${bodyLabel[k]}: golden=${g[f][k]} actual=${trace[f][k]}`);
-      process.exit(1);
-    }
+
+const forceWrite = process.argv.includes("--write");
+const onlyInvariants = process.argv.includes("--check");
+let failed = false;
+
+for (const sc of SCENARIOS) {
+  const { trace, mass } = runTrace(sc.setup);
+
+  // 1) Invariants ALWAYS (the cheap blow-up guard, even on never-baselined paths).
+  const inv = checkInvariants(trace, mass);
+  if (inv) { console.error(`FAIL [${sc.name}] invariant: ${inv}`); failed = true; continue; }
+  if (onlyInvariants) { console.log(`OK   [${sc.name}] invariants (${FRAMES} frames)`); continue; }
+
+  // 2) Byte-identity golden compare / write.
+  const json = JSON.stringify(trace);
+  const path = join(DIR, sc.file);
+  if (!existsSync(path) || forceWrite) {
+    const bad = firstNonFinite(trace);
+    if (bad) { console.error(`REFUSING to write [${sc.name}] golden: non-finite at ${bad}`); failed = true; continue; }
+    writeFileSync(path, json);
+    console.log(`WROTE [${sc.name}] ${sc.file} (${FRAMES} frames, ${json.length} bytes)`);
+    continue;
   }
-  const gw = g[f][4], tw = trace[f][4];
-  if (gw.length !== tw.length) {
-    console.error(`FAIL frame ${f} — wheel count ${tw.length} vs golden ${gw.length}`);
-    process.exit(1);
+  if (readFileSync(path, "utf8") === json) {
+    console.log(`PASS [${sc.name}] bit-identical (${FRAMES} frames)`);
+    continue;
   }
-  for (let i = 0; i < gw.length; i++) for (let k = 0; k < 4; k++) {
-    if (gw[i][k] !== tw[i][k]) {
-      console.error(`FAIL frame ${f} wheel ${i} ${wheelLabel[k]}: golden=${gw[i][k]} actual=${tw[i][k]}`);
-      process.exit(1);
-    }
-  }
+  console.error(`FAIL [${sc.name}] ${firstDiff(JSON.parse(readFileSync(path, "utf8")), trace)}`);
+  failed = true;
 }
-console.error("FAIL — traces differ but no scalar diff found (structure?)");
-process.exit(1);
+
+process.exit(failed ? 1 : 0);

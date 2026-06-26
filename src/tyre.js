@@ -43,6 +43,13 @@ const TYRE_CONTROLS = [
   { key: "loadSens", label: "Load sens.", min: 0, max: 0.4, step: 0.01, fmt: (v) => v.toFixed(2) },
   { key: "ratedLoad", label: "Rated load", min: 1500, max: 7000, step: 100, fmt: (v) => `${Math.round(v)} N` },
   { key: "trail", label: "Pneumatic trail", min: 0, max: 0.08, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)} cm` },
+  { key: "camberStiff", label: "Camber stiff.", min: 0, max: 5, step: 0.1, fmt: (v) => (v === 0 ? "off" : v.toFixed(1)) },
+  { key: "camberGain", label: "Camber gain", min: 0, max: 1.2, step: 0.05, fmt: (v) => v.toFixed(2) },
+  { key: "staticCamber", label: "Static camber", min: -0.06, max: 0.06, step: 0.005, fmt: (v) => `${(v * 57.3).toFixed(1)}°` },
+  { key: "camberGripGain", label: "Camber grip", min: 0, max: 5, step: 0.1, fmt: (v) => v.toFixed(1) },
+  { key: "muLongScale", label: "Long grip ×", min: 0.7, max: 1.3, step: 0.01, fmt: (v) => v.toFixed(2) },
+  { key: "muLatScale", label: "Lat grip ×", min: 0.7, max: 1.3, step: 0.01, fmt: (v) => v.toFixed(2) },
+  { key: "peakSlipLoadGain", label: "Peak-slip load gain", min: 0, max: 0.6, step: 0.05, fmt: (v) => (v === 0 ? "off" : v.toFixed(2)) },
   { key: "radius", label: "Diameter", min: 0.26, max: 0.42, step: 0.005, fmt: (v) => `${Math.round(v * 200)} cm` },
 ];
 
@@ -55,6 +62,22 @@ export class Tyre {
     // the car's CG -- so the Vehicle seeds it per corner at build time, after
     // which it stays put (changing mass/CG no longer silently re-references grip).
     this.ratedLoad = 3500;
+    // Camber: a leaned wheel makes a sideways "camber thrust". camberStiff is the
+    // thrust per radian of camber (x load); 0 = OFF (default, byte-identical). Body
+    // roll tilts the wheel by camberGain*roll; staticCamber is a constant alignment
+    // lean (rad). Per-corner setup values, independent of the compound.
+    this.camberStiff = 0;
+    this.camberGain = 0.8;
+    this.staticCamber = 0;
+    this.camberGripGain = 2.0; // how much INTO-turn camber widens the lateral grip ceiling
+    // Friction-envelope shape. muLongScale / muLatScale turn the friction CIRCLE
+    // into an ellipse (e.g. 1.1 / 0.95 = more longitudinal than lateral grip).
+    // peakSlipLoadGain grows the slip-at-peak with load (real tyres need more slip
+    // to reach peak when heavily loaded). All defaults (1, 1, 0) reproduce the
+    // isotropic, load-independent circle exactly.
+    this.muLongScale = 1;
+    this.muLatScale = 1;
+    this.peakSlipLoadGain = 0;
   }
 
   // Apply a type preset -- sets the rubber character but LEAVES the radius alone
@@ -102,12 +125,15 @@ export class Tyre {
       cornering: this.cornering, longitudinal: this.longitudinal,
       relaxLat: this.relaxLat, relaxLong: this.relaxLong, damp: this.damp,
       loadSens: this.loadSens, trail: this.trail, ratedLoad: this.ratedLoad,
+      camberStiff: this.camberStiff, camberGain: this.camberGain, staticCamber: this.staticCamber,
+      camberGripGain: this.camberGripGain,
+      muLongScale: this.muLongScale, muLatScale: this.muLatScale, peakSlipLoadGain: this.peakSlipLoadGain,
     };
   }
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens", "trail", "ratedLoad"]) {
+    for (const k of ["radius", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens", "trail", "ratedLoad", "camberStiff", "camberGain", "staticCamber", "camberGripGain", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
   }

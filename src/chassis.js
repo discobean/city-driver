@@ -6,13 +6,18 @@
 // (CG position) plus dynamic weight transfer (the body pitching under accel/brake
 // and rolling under cornering). This module computes it.
 //
-//   RigidChassis  -- the load redistributes INSTANTLY (quasi-static). This is the
-//                    legacy algebra, byte-for-byte, and the default.
-//   SprungChassis -- the body has real ROLL (phi) and PITCH (theta) degrees of
-//                    freedom: 2nd-order spring/damper dynamics, so the transfer
-//                    LAGS (the body takes time to lean/dive) and overshoots a
-//                    touch, exactly like a car on its suspension. At steady state
-//                    it reduces to the rigid loads; only the transient differs.
+//   RigidChassis     -- the load redistributes INSTANTLY (quasi-static). The
+//                       legacy algebra, byte-for-byte.
+//   SprungChassis    -- the body has real ROLL (phi) and PITCH (theta) degrees of
+//                       freedom: 2nd-order spring/damper dynamics, so the transfer
+//                       LAGS (the body takes time to lean/dive) and overshoots a
+//                       touch, exactly like a car on its suspension. At steady state
+//                       it reduces to the rigid loads; only the transient differs.
+//                       THIS IS THE DEFAULT (see Vehicle constructor).
+//   SuspendedChassis -- a full 6-DOF body (heave z + roll + pitch) on four corner
+//                       springs to the ground. Transfer and wheel-lift EMERGE from
+//                       the spring forces (load floors at 0 = a lifted wheel); the
+//                       steady-state transfer is still exactly m*a*h/t.
 //
 // Contract the Vehicle relies on (see vehicle.js `_step`):
 //   computeLoads(ax, ay, h) -> [FL, FR, RL, RR] PRE-clamp vertical loads (N).
@@ -22,9 +27,13 @@
 //                            state is the hook a future tip-over model keys off.
 //   controls                 [] of {key,label,...} the tuning panel renders.
 //
-// SIGN CONVENTION (must match vehicle.js exactly): +ay is LEFTWARD and shifts
-// load to the RIGHT (-y) wheels, so LEFT wheels (FL,RL) gain load and RIGHT
-// wheels (FR,RR) lose it. +ax loads the REAR (front lightens).
+// SIGN CONVENTION: +ay is LEFTWARD acceleration (centripetal in a left turn), so
+// the body leans RIGHT (centrifugal at CG height) and load shifts to the RIGHT
+// (-y) wheels: RIGHT wheels (FR,RR) GAIN load, LEFT wheels (FL,RL) lose it. +ax
+// loads the REAR (front lightens). This matches the SuspendedChassis roll
+// dynamics; the prior code loaded the inner side (a sign bug, fixed below).
+
+import { boxInertia } from "./utils.js";
 
 const GRAVITY = 9.81;
 
@@ -48,10 +57,10 @@ function buildLoads(staticF, staticR, longShift, latShift, kappaF) {
   const longF = -0.5 * longShift; // front lightens under accel
   const longR = +0.5 * longShift; // rear squats
   return [
-    staticF * 0.5 + longF + latF, // FL (left)
-    staticF * 0.5 + longF - latF, // FR (right)
-    staticR * 0.5 + longR + latR, // RL
-    staticR * 0.5 + longR - latR, // RR
+    staticF * 0.5 + longF - latF, // FL (left)  -- +ay loads the RIGHT (outer in a left turn)
+    staticF * 0.5 + longF + latF, // FR (right)
+    staticR * 0.5 + longR - latR, // RL
+    staticR * 0.5 + longR + latR, // RR
   ];
 }
 
@@ -158,6 +167,8 @@ export class SuspendedChassis extends Chassis {
     this.cfg = cfg;
     this.layout = layout;
     this.pos = layout.wheels.map((w) => w.pos); // [px forward, py left] per corner
+    this._Fz = new Array(layout.wheelCount); // persistent output buffer (no per-substep alloc)
+    this._sig = null; // signature of the cached step-invariant constants
     this.reset();
   }
   reset() {
@@ -165,39 +176,60 @@ export class SuspendedChassis extends Chassis {
     this.phi = 0; this.p = 0;   // roll angle + rate; +phi raises the left side
     this.theta = 0; this.q = 0; // pitch angle + rate; +theta raises the nose
   }
-  computeLoads(ax, ay, h, roadZ) {
-    const c = this.cfg, N = this.layout.wheelCount, m = c.mass, hcg = c.cgHeight;
-    // Corner spring + damper from ride frequency & damping ratio.
+  // (Re)compute the spring/inertia/preload constants only when an input actually
+  // changes. computeLoads runs at ~480 Hz; these depend solely on cfg + layout, so
+  // a cheap signature guard keeps live panel tuning correct without redoing the
+  // algebra (and an Array alloc) every substep.
+  _ensureConstants() {
+    const c = this.cfg, N = this.layout.wheelCount, m = c.mass;
+    const L = this.layout.wheelBase, W = c.trackWidth, H = 2 * c.cgHeight;
+    const sig = `${m},${c.rideFreq},${c.rideZeta},${c.cgHeight},${W},${c.cgToRearAxle},${c.cgToFrontAxle},${L}`;
+    if (sig === this._sig) return;
+    this._sig = sig;
     const w = 2 * Math.PI * c.rideFreq;
-    const k = (m * w * w) / N;
-    const cd = (2 * c.rideZeta * m * w) / N;
+    this._k = (m * w * w) / N;               // corner spring rate
+    this._cd = (2 * c.rideZeta * m * w) / N;  // corner damper
     // Static corner loads (preloads) so at rest each spring carries its share and
     // the body sits level (sum = mg, moments balanced). 2-axle car: front/rear.
-    const sF = (m * GRAVITY * c.cgToRearAxle) / this.layout.wheelBase;
-    const sR = (m * GRAVITY * c.cgToFrontAxle) / this.layout.wheelBase;
-    // Roll/pitch inertia (box model, matches Vehicle.inertiaT).
-    const L = this.layout.wheelBase, W = c.trackWidth, H = 2 * hcg;
-    const Ixx = (m * (W * W + H * H)) / 12;
-    const Iyy = (m * (L * L + H * H)) / 12;
-
-    const Fz = new Array(N);
+    const sF = (m * GRAVITY * c.cgToRearAxle) / L;
+    const sR = (m * GRAVITY * c.cgToFrontAxle) / L;
+    this._preload = this.layout.wheels.map((wh) => (wh.axle === 0 ? sF : sR) * 0.5);
+    const box = boxInertia(m, L, W, H); // roll/pitch inertia, shared with Vehicle.inertiaT
+    this._Ixx = box.Ixx;
+    this._Iyy = box.Iyy;
+    this._mg = m * GRAVITY;
+  }
+  computeLoads(ax, ay, h, roadZ) {
+    this._ensureConstants();
+    const N = this.layout.wheelCount, m = this.cfg.mass, hcg = this.cfg.cgHeight;
+    const k = this._k, cd = this._cd, Fz = this._Fz;
     let sumF = 0, mRoll = 0, mPitch = 0;
     for (let i = 0; i < N; i++) {
       const px = this.pos[i][0], py = this.pos[i][1];
-      const preload = (this.layout.wheels[i].axle === 0 ? sF : sR) * 0.5;
+      const preload = this._preload[i];
       const zr = roadZ ? roadZ[i] : 0; // road height under this corner (0 = flat)
       const u = this.z + this.phi * py + this.theta * px - zr; // spring compression deviation
       const ud = this.vz + this.p * py + this.q * px;       // its rate
-      let f = preload - k * u - cd * ud;
-      if (f < 0) f = 0; // a tyre can push, never pull -> wheel-lift
+      // Contact force = spring + damper, but the DAMPER only acts while the spring
+      // is in contact (a lifted wheel has no patch to damp), the total is floored at
+      // 0 (wheel-lift: a tyre pushes, never pulls), and capped at a bump-stop-like
+      // limit so a hard re-contact can't inject a non-physical, grid-dependent load
+      // spike (the explicit spring would otherwise overshoot on the make/break edge).
+      const fSpring = preload - k * u;
+      let f = 0;
+      if (fSpring > 0) {
+        f = fSpring - cd * ud;
+        if (f < 0) f = 0;
+        else if (f > 4 * preload) f = 4 * preload;
+      }
       Fz[i] = f;
       sumF += f; mRoll += f * py; mPitch += f * px;
     }
     // Body deviation dynamics (the static load is balanced by the preloads, so
     // only the deviations + the inertial roll/pitch moments drive the body).
-    const zdd = (sumF - m * GRAVITY) / m;
-    const phidd = (mRoll + m * ay * hcg) / Ixx;    // +ay leans the body -> loads the right wheels
-    const thetadd = (mPitch + m * ax * hcg) / Iyy; // +ax pitches nose-up -> loads the rear
+    const zdd = (sumF - this._mg) / m;
+    const phidd = (mRoll + m * ay * hcg) / this._Ixx;    // +ay leans the body -> loads the right wheels
+    const thetadd = (mPitch + m * ax * hcg) / this._Iyy; // +ax pitches nose-up -> loads the rear
     // Semi-implicit (symplectic) update: rate, then position.
     this.vz += h * zdd; this.z += h * this.vz;
     this.p += h * phidd; this.phi += h * this.p;

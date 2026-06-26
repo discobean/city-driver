@@ -8,7 +8,7 @@
 // from open to fully locked (the "LSD"). Front wheels steer with Ackermann
 // geometry. SI units throughout: m, kg, N, Nm, rad, s.
 
-import { clamp, approach } from "./utils.js";
+import { clamp, approach, boxInertia } from "./utils.js";
 import { makeGearbox } from "./transmission.js";
 import { makeDriveline } from "./driveline.js";
 import { makePowerplant } from "./powerplant.js";
@@ -212,12 +212,12 @@ export class Vehicle {
     // a box model of the body (track, wheelbase, CG height) and feed the roll/pitch
     // DOFs. Iyy > Ixx because the wheelbase exceeds the track (a car pitches lazier
     // than it rolls). A vehicle spec may override Ixx/Iyy later.
-    const Izz = c.mass * c.inertiaScale;
     const L = this.wheelBase, W = c.trackWidth, H = 2 * c.cgHeight;
+    const box = boxInertia(c.mass, L, W, H); // shared box model (single source)
     this.inertiaT = {
-      Ixx: (c.mass * (W * W + H * H)) / 12, // roll
-      Iyy: (c.mass * (L * L + H * H)) / 12, // pitch
-      Izz,
+      Ixx: box.Ixx, // roll
+      Iyy: box.Iyy, // pitch
+      Izz: c.mass * c.inertiaScale, // yaw kept EXACTLY the legacy scalar (handling unchanged)
     };
   }
   // Yaw inertia (compat shim for readers of the old scalar).
@@ -294,8 +294,8 @@ export class Vehicle {
   _drivenRadius() {
     const d = this.driveline.driven;
     let sum = 0, n = 0;
-    for (let i = 0; i < 4; i++) if (d[i]) { sum += this.tyres[i].radius; n++; }
-    return n ? sum / n : this.tyres[RL].radius;
+    for (let i = 0; i < this.tyres.length; i++) if (d[i]) { sum += this.tyres[i].radius; n++; }
+    return n ? sum / n : this.tyres[0].radius; // fall back to a corner that always exists (1-axle safe)
   }
   // A per-axle "fitting" view: reads come from the left tyre, but WRITES go to
   // both sides (applyType / sliders / restore) so an axle stays a matched pair
@@ -579,12 +579,16 @@ export class Vehicle {
     let Fx = 0; // body-frame total force
     let Fy = 0;
     let Mz = 0; // yaw moment about CG
+    const rollAngle = this.rollAngle; // body roll this step -> drives camber thrust
     for (let i = 0; i < this.layout.wheelCount; i++) {
       const w = this.wheels[i];
       const tyre = this._wheelTyre(i); // front tyre for 0,1; rear for 2,3
       const [px, py] = this._wpos[i];
       const load = Math.max(0, loads[i]);
       w.load = load;
+      // Normal load that GRIP scales with. On flat it is the vertical load; on a
+      // slope the !flat block below reduces it to the road-normal component (load*cos).
+      let N = load;
 
       // Contact-point velocity (body frame)
       const vwx = vLong - this.yawRate * py;
@@ -602,15 +606,37 @@ export class Vehicle {
       // its front/rear split) shifts the handling balance.
       let mu = tyre.gripAt(load);
       if (!this.terrain.flat) {
-        // per-corner surface grip (wet/gravel/ice patches)
-        mu *= this.terrain.sample(this.x + cs * px - sn * py, this.y + sn * px + cs * py).mu;
+        const s = this.terrain.sample(this.x + cs * px - sn * py, this.y + sn * px + cs * py);
+        const n = s.normal;
+        // Resolve the corner's VERTICAL load into the local contact frame. The part
+        // along the road normal -- N = load*nz = load*cos(tilt) -- is what grip scales
+        // with (a slope presses the patch less, so it makes less grip); the in-plane
+        // remainder load*(nx,ny) = load*sin(tilt) is the downhill gravity pull. ONE
+        // cosine, applied here at the tyre -- the chassis stays a vertical-load
+        // distributor (loads sum to mg). This is what makes grip fall ~cos and the
+        // hold condition mu >= tan(tilt) EMERGE instead of the wrong mu >= sin(tilt).
+        N = load * n[2];
+        mu = tyre.gripAt(N) * s.mu; // grip at the NORMAL load, x per-corner surface mu
+        // Down-slope gravity, applied at THIS contact point with its CG moment, so a
+        // wheel on a tilted bump pushes AND yaws the car (not just the body). Driven
+        // by the FULL vertical load, NOT N -- load*nz*(nx,ny) would be the old R4
+        // sin*cos under-count. Summed on a uniform grade -> the whole-car mg*sin pull
+        // with ~zero net moment (the static loads balance moments).
+        const wsx = load * n[0], wsy = load * n[1]; // world-frame push (load*sin)
+        const bsx = cs * wsx + sn * wsy, bsy = -sn * wsx + cs * wsy; // body frame
+        Fx += bsx;
+        Fy += bsy;
+        Mz += px * bsy - py * bsx;
       }
       if (i >= RL && this.ebrakePedal > 0) mu *= 1 - this.ebrakePedal * (1 - tyre.lockGrip);
 
       // Peak slip points (where grip maxes out) come from the tyre's stiffness.
       // Hoisted above the deflection update so the anti-windup clamp can use them.
-      const saPeak = clamp(2.2 / tyre.cornering, 0.07, 0.6);
-      const srPeak = clamp(2.0 / tyre.longitudinal, 0.04, 0.35);
+      // Peak-slip grows with load (a heavily loaded tyre needs more slip to reach
+      // peak). peakSlipLoadGain 0 -> load-independent, unchanged.
+      const slipLoadFac = tyre.ratedLoad > 0 ? 1 + tyre.peakSlipLoadGain * (N / tyre.ratedLoad - 1) : 1;
+      const saPeak = clamp(2.2 / tyre.cornering, 0.07, 0.6) * slipLoadFac;
+      const srPeak = clamp(2.0 / tyre.longitudinal, 0.04, 0.35) * slipLoadFac;
 
       // ---- Transient (relaxation-length) tyre model ----
       // Track the contact-patch carcass deflection (ux,uy, metres) instead of an
@@ -645,36 +671,59 @@ export class Vehicle {
       w.slipAngle = slipAngle;
       w.slipRatio = kappa;
 
-      // Combined-slip force: rises to mu*load at normalized slip = 1, then falls
-      // toward the sliding plateau. Past the peak the tire LETS GO and slides.
+      // Normalized slip components + the combined slip magnitude rho.
       const sx = kappa / srPeak;
       const sy = Math.tan(slipAngle) / saPeak;
       const rho = Math.hypot(sx, sy);
+
+      // Camber, computed BEFORE the force so helpful camber can WIDEN lateral grip
+      // (raise the coefficient), not merely re-budget it. Static camber is mirrored
+      // L/R (side sign); body roll tilts every wheel the same world way (no side).
+      // Helpful camber points INTO the turn -- opposite the lateral slip sy (the
+      // force opposes the slip) -- and lifts the lateral grip coefficient; harmful
+      // (out-of-turn) camber does not. The thrust + boost are rolling effects that
+      // fade at a standstill. Off by default (camberStiff 0) -> muLatEff = muLatScale,
+      // thrust 0 -> exact no-op.
+      let muLatEff = tyre.muLatScale;
+      let fCam = 0;
+      if (tyre.camberStiff !== 0) {
+        const side = this.layout.wheels[i].side; // +1 left, -1 right
+        const camber = tyre.staticCamber * side - tyre.camberGain * rollAngle;
+        const rollGate = Math.tanh(Vabs / 1.5); // 0 at rest -> 1 once rolling
+        const helpful = camber * sy < 0 ? Math.abs(camber) * rollGate : 0; // into-turn
+        muLatEff = tyre.muLatScale * (1 + tyre.camberGripGain * helpful);
+        fCam = tyre.camberStiff * N * camber * rollGate; // camber thrust (normal-load), added below
+      }
+
+      // Combined-slip force: rises to mu*load at normalized slip = 1, then falls
+      // toward the sliding plateau. Past the peak the tire LETS GO and slides.
+      // Elliptical: scale long/lat components (1/1 = isotropic circle); helpful
+      // camber additionally lifts the lateral coefficient (muLatEff).
       let fLong = 0;
       let fLat = 0;
       if (rho > 1e-5) {
-        const Fmag = mu * load * Math.sin(TIRE_C * Math.atan(TIRE_B * rho));
-        fLong = (Fmag * sx) / rho;
-        fLat = (-Fmag * sy) / rho;
+        const Fmag = mu * N * Math.sin(TIRE_C * Math.atan(TIRE_B * rho));
+        fLong = ((Fmag * sx) / rho) * tyre.muLongScale;
+        fLat = ((-Fmag * sy) / rho) * muLatEff;
       }
+      fLat += fCam; // camber thrust
 
-      // Lateral carcass damping (hysteresis). The relaxation carcass is an
-      // UNDAMPED spring when the tyre isn't rolling, so a car that slides to a
-      // stop sideways oscillates on it perpetually. Oppose the lateral slip
-      // velocity, but only at low ROLLING speed (so cornering / drifts at speed
-      // are untouched), and keep the total within the friction circle.
-      // Longitudinal is left alone -- the brake + rolling drag damp it, and
-      // damping it would sap launch traction.
+      // Lateral carcass damping (hysteresis): the relaxation carcass is an UNDAMPED
+      // spring when the tyre isn't rolling, so a slide-to-stop oscillates on it.
+      // Oppose the lateral slip velocity, but only at low ROLLING speed (cornering /
+      // drifts at speed untouched). Longitudinal is left alone.
       const dampBlend = clamp(1 - Vabs / 2, 0, 1); // full when not rolling -> 0 by 2 m/s
-      if (dampBlend > 0) {
-        fLat -= tyre.damp * load * dampBlend * Vsy;
-        const fMag = Math.hypot(fLong, fLat);
-        const fMax = mu * load;
-        if (fMag > fMax) {
-          const s = fMax / fMag;
-          fLong *= s;
-          fLat *= s;
-        }
+      if (dampBlend > 0) fLat -= tyre.damp * N * dampBlend * Vsy;
+
+      // ONE friction-envelope clamp (elliptical), against the same axes the base
+      // force uses: long = muLongScale, lateral = muLatEff. Replaces the two earlier
+      // per-step circle clamps and their order-dependence; at defaults it is the
+      // isotropic circle.
+      const aLong = mu * tyre.muLongScale * N;
+      const aLat = mu * muLatEff * N;
+      if (aLong > 1e-9 && aLat > 1e-9) {
+        const q = (fLong / aLong) ** 2 + (fLat / aLat) ** 2;
+        if (q > 1) { const s = 1 / Math.sqrt(q); fLong *= s; fLat *= s; }
       }
 
       // Wheel angular dynamics. fLong now comes from the RELAXED longitudinal
@@ -736,17 +785,15 @@ export class Vehicle {
     // reference mass.
     Fx += -c.rollStatic * (c.mass / DEFAULTS.mass) * Math.tanh(vLong / 0.5);
 
-    // Slope gravity: gravity's component along the ground plane pulls the car
-    // downhill. Flat ground (normal straight up) contributes nothing. The tyres
-    // must resist it to hold the car (the relaxation carcass winds up to a static
-    // hold, up to its friction limit).
-    if (!this.terrain.flat) {
-      const n = this.terrain.sample(this.x, this.y).normal;
-      const wFx = c.mass * GRAVITY * n[2] * n[0]; // world-frame downhill force
-      const wFy = c.mass * GRAVITY * n[2] * n[1];
-      Fx += cs * wFx + sn * wFy; // rotate into the body frame
-      Fy += -sn * wFx + cs * wFy;
-    }
+    // (Per-corner slope gravity is applied per wheel in the force loop above, with
+    // each corner's moment about the CG, so an angled bump under one wheel pushes
+    // and yaws the car. Grip there now scales with the NORMAL load N = load*cos(tilt),
+    // so a slope cuts grip ~cos and the hold condition mu >= tan(tilt) emerges.
+    // Refinement left: the tyre FORCE directions are still in the body horizontal
+    // plane, not each wheel's tilted tangent plane -- a uniform ~1/cos absolute-scale
+    // effect (~1.5%/6.4% at 10/20 deg) that CANCELS in the grip/pull ratio, so it
+    // leaves mu >= tan(tilt) exact. When added, rotate the push AND the grip together
+    // (a half-rotation would wrongly collapse the threshold to mu >= sin(tilt)).)
 
     // ---- Integrate body ----
     const ax = Fx / c.mass;
