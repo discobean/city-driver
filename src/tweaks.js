@@ -11,6 +11,7 @@ import { DEFAULTS } from "./vehicle.js";
 import { AUDIO_DEFAULTS } from "./engineAudio.js";
 import { GEARBOXES } from "./transmission.js";
 import { DRIVELINES } from "./driveline.js";
+import { CHASSIS } from "./chassis.js";
 import { TYRE_TYPES } from "./tyre.js";
 
 const RAD2DEG = 180 / Math.PI;
@@ -61,7 +62,6 @@ const GROUPS = [
     items: [
       { key: "mass", label: "Mass", min: 700, max: 2500, step: 25, fmt: (v) => `${v} kg` },
       { key: "cgHeight", label: "CG height", min: 0.2, max: 0.9, step: 0.01, fmt: (v) => `${v.toFixed(2)} m` },
-      { key: "latXferDistF", label: "Roll bias (F)", min: 0.3, max: 0.7, step: 0.01, fmt: (v) => `${(v * 100).toFixed(0)}% F` },
     ],
   },
   {
@@ -106,6 +106,7 @@ export function createTweakPanel(vehicle, audio) {
   const moduleItems = uniqueByKey([
     ...GEARBOXES.flatMap((g) => g.make(cfg).controls),
     ...DRIVELINES.flatMap((d) => d.make().controls),
+    ...CHASSIS.flatMap((ch) => ch.make(cfg).controls),
   ]);
   const allItems = uniqueByKey([...physicsItems, ...moduleItems]);
 
@@ -117,6 +118,7 @@ export function createTweakPanel(vehicle, audio) {
       localStorage.setItem(MODES_KEY, JSON.stringify({
         gearbox: vehicle.gearboxName,
         drive: vehicle.driveLayout,
+        chassis: vehicle.chassisName,
         tyreFront: vehicle.tyreFront.serialize(),
         tyreRear: vehicle.tyreRear.serialize(),
       }));
@@ -130,6 +132,7 @@ export function createTweakPanel(vehicle, audio) {
   if (savedModes) {
     if (savedModes.gearbox) vehicle.setGearbox(savedModes.gearbox);
     if (savedModes.drive) vehicle.setLayout(savedModes.drive);
+    if (savedModes.chassis) vehicle.setChassis(savedModes.chassis);
     vehicle.tyreFront.restore(savedModes.tyreFront);
     vehicle.tyreRear.restore(savedModes.tyreRear);
   }
@@ -242,6 +245,10 @@ export function createTweakPanel(vehicle, audio) {
     "Driveline", DRIVELINES,
     () => vehicle.driveLayout, (n) => vehicle.setLayout(n), () => vehicle.driveline.controls
   );
+  const chassisSec = moduleSection(
+    "Chassis", CHASSIS,
+    () => vehicle.chassisName, (n) => vehicle.setChassis(n), () => vehicle.chassis.controls
+  );
   const frontTyreSec = moduleSection(
     "Front tyre", TYRE_TYPES,
     () => vehicle.tyreFront.type, (n) => vehicle.setTyre("front", n),
@@ -252,9 +259,10 @@ export function createTweakPanel(vehicle, audio) {
     () => vehicle.tyreRear.type, (n) => vehicle.setTyre("rear", n),
     () => vehicle.tyreRear.controls, () => vehicle.tyreRear
   );
-  body.append(gearboxSec.sec, drivelineSec.sec, frontTyreSec.sec, rearTyreSec.sec);
+  body.append(gearboxSec.sec, drivelineSec.sec, chassisSec.sec, frontTyreSec.sec, rearTyreSec.sec);
   gearboxSec.render();
   drivelineSec.render();
+  chassisSec.render();
   frontTyreSec.render();
   rearTyreSec.render();
 
@@ -276,6 +284,7 @@ export function createTweakPanel(vehicle, audio) {
     physicsRefreshers.forEach((r) => r());
     gearboxSec.render();
     drivelineSec.render();
+    chassisSec.render();
     frontTyreSec.render();
     rearTyreSec.render();
   }

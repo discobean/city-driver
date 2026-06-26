@@ -20,12 +20,17 @@ const BASE_INERTIA = 1.8; // kg.m^2 per wheel at BASE_RADIUS (incl. driveline re
 // harder you press it, and that concavity is what makes lateral load transfer
 // (and its front/rear split) actually move the handling balance. Slicks are the
 // most load-sensitive (peaky); off-road/all-terrain the least.
+// `trail` is the base PNEUMATIC TRAIL (m): how far behind the contact centre the
+// lateral force acts. It sets the self-aligning torque -- the wheel's tendency to
+// steer back toward its travel (straight-line stability + self-straightening). It
+// shrinks toward 0 as the tyre saturates, so the aligning torque (and steering
+// feel) peaks before peak grip then collapses -- the "going light" cue.
 export const TYRE_TYPES = [
-  { name: "sport",   label: "Sport",    grip: 1.3,  lockGrip: 0.6,  cornering: 11, longitudinal: 18, relaxLat: 0.55, relaxLong: 0.35, damp: 3.0, loadSens: 0.15 },
-  { name: "touring", label: "Touring",  grip: 1.1,  lockGrip: 0.65, cornering: 9,  longitudinal: 15, relaxLat: 0.65, relaxLong: 0.42, damp: 3.0, loadSens: 0.12 },
-  { name: "slick",   label: "Slick",    grip: 1.6,  lockGrip: 0.5,  cornering: 15, longitudinal: 23, relaxLat: 0.42, relaxLong: 0.28, damp: 3.0, loadSens: 0.22 },
-  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.75, cornering: 9,  longitudinal: 14, relaxLat: 0.6,  relaxLong: 0.4,  damp: 2.5, loadSens: 0.10 },
-  { name: "offroad", label: "Off-road", grip: 0.85, lockGrip: 0.7,  cornering: 7,  longitudinal: 11, relaxLat: 0.75, relaxLong: 0.5,  damp: 3.5, loadSens: 0.08 },
+  { name: "sport",   label: "Sport",    grip: 1.3,  lockGrip: 0.6,  cornering: 11, longitudinal: 18, relaxLat: 0.55, relaxLong: 0.35, damp: 3.0, loadSens: 0.15, trail: 0.032 },
+  { name: "touring", label: "Touring",  grip: 1.1,  lockGrip: 0.65, cornering: 9,  longitudinal: 15, relaxLat: 0.65, relaxLong: 0.42, damp: 3.0, loadSens: 0.12, trail: 0.030 },
+  { name: "slick",   label: "Slick",    grip: 1.6,  lockGrip: 0.5,  cornering: 15, longitudinal: 23, relaxLat: 0.42, relaxLong: 0.28, damp: 3.0, loadSens: 0.22, trail: 0.036 },
+  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.75, cornering: 9,  longitudinal: 14, relaxLat: 0.6,  relaxLong: 0.4,  damp: 2.5, loadSens: 0.10, trail: 0.030 },
+  { name: "offroad", label: "Off-road", grip: 0.85, lockGrip: 0.7,  cornering: 7,  longitudinal: 11, relaxLat: 0.75, relaxLong: 0.5,  damp: 3.5, loadSens: 0.08, trail: 0.026 },
 ];
 
 // The sliders a tyre presents to the tuning panel (they target the tyre instance,
@@ -36,6 +41,7 @@ const TYRE_CONTROLS = [
   { key: "longitudinal", label: "Long. stiff.", min: 6, max: 30, step: 0.5, fmt: (v) => v.toFixed(1) },
   { key: "lockGrip", label: "Handbrake grip", min: 0.2, max: 1.0, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "loadSens", label: "Load sens.", min: 0, max: 0.4, step: 0.01, fmt: (v) => v.toFixed(2) },
+  { key: "trail", label: "Pneumatic trail", min: 0, max: 0.08, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)} cm` },
   { key: "radius", label: "Diameter", min: 0.26, max: 0.42, step: 0.005, fmt: (v) => `${Math.round(v * 200)} cm` },
 ];
 
@@ -58,6 +64,7 @@ export class Tyre {
     this.relaxLong = t.relaxLong;
     this.damp = t.damp;
     this.loadSens = t.loadSens;
+    this.trail = t.trail;
   }
 
   // Rotating inertia grows with size (~ m r^2). Bigger tyre = lazier to spin up.
@@ -86,13 +93,14 @@ export class Tyre {
     return {
       type: this.type, radius: this.radius, grip: this.grip, lockGrip: this.lockGrip,
       cornering: this.cornering, longitudinal: this.longitudinal,
-      relaxLat: this.relaxLat, relaxLong: this.relaxLong, damp: this.damp, loadSens: this.loadSens,
+      relaxLat: this.relaxLat, relaxLong: this.relaxLong, damp: this.damp,
+      loadSens: this.loadSens, trail: this.trail,
     };
   }
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens"]) {
+    for (const k of ["radius", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens", "trail"]) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
   }

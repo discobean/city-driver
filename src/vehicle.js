@@ -13,6 +13,7 @@ import { makeGearbox } from "./transmission.js";
 import { RwdDriveline, makeDriveline } from "./driveline.js";
 import { makePowerplant } from "./powerplant.js";
 import { makeTyre } from "./tyre.js";
+import { makeChassis } from "./chassis.js";
 
 const GRAVITY = 9.81;
 
@@ -32,6 +33,17 @@ export const DEFAULTS = {
   cgHeight: 0.55, // CG height -> weight transfer (m)
   latXferDistF: 0.5, // front share of lateral (side-to-side) load transfer -- the roll-couple
   // distribution. 0.5 = even (legacy); >0.5 loads the front more -> understeer; <0.5 -> oversteer.
+  // (Used by the RigidChassis; SprungChassis uses rollStiffFrac below.)
+
+  // Chassis / suspension (vertical-load model -- see chassis.js). RigidChassis
+  // (default) transfers load instantly. SprungChassis gives the body real
+  // roll/pitch DOF so the transfer LAGS through a 2nd-order spring:
+  rollFreq: 1.8, // body-roll natural frequency (Hz) -- sets the lag, not the total
+  rollZeta: 0.45, // roll damping ratio (underdamped: a small lean overshoot then settle)
+  pitchFreq: 2.0, // dive/squat natural frequency (Hz)
+  pitchZeta: 0.55, // pitch damping ratio
+  rollStiffFrac: 0.5, // SprungChassis front share of the lateral couple (= latXferDistF's role)
+  rollGradient: 0.0524, // body lean, rad per g (~3 deg/g) -- telemetry + future tip-over hook
 
   // Tyres (grip, stiffness, relaxation, damping, diameter) are fitted PER AXLE
   // and live on the Tyre modules (tyre.js), not here.
@@ -132,6 +144,8 @@ export class Vehicle {
     this.powerplant = makePowerplant("engine", this.cfg); // petrol engine by default
     this.transmission = makeGearbox("amt", this.cfg); // automated-manual by default
     this.driveline = new RwdDriveline(); // RWD by default
+    this._chassisName = "sprung";
+    this.chassis = makeChassis("sprung", this.cfg); // sprung roll/pitch load model by default
     this.tyres = [FL, FR, RL, RR].map(() => makeTyre("sport")); // one tyre per corner (tyre.js)
     this.shiftEvent = null; // 'engaged' one-frame HUD/audio feedback (from the transmission)
 
@@ -155,6 +169,7 @@ export class Vehicle {
       radius: 0.32, // tyre radius (m); set per axle each step, used by the renderer
       ux: 0, // longitudinal contact-patch deflection (m); transient slip ratio = ux/sigmaX
       uy: 0, // lateral contact-patch deflection (m); transient slip = uy/sigmaY
+      mAlign: 0, // self-aligning torque this step (Nm), for telemetry / steering feel
     }));
     this._applyDriven();
 
@@ -162,6 +177,7 @@ export class Vehicle {
     this.slipFront = 0;
     this.slipRear = 0;
     this.rearSlipRatio = 0;
+    this.alignTorque = 0; // front-axle self-aligning torque (Nm), steering-feel telemetry
     this.accelMag = 0;
     this.tcActive = false; // traction control currently cutting torque
     this.absActive = false; // ABS currently modulating a brake
@@ -216,6 +232,16 @@ export class Vehicle {
     for (let i = 0; i < 4; i++) this.wheels[i].driven = d[i];
   }
   get driveLayout() { return this.driveline.label; }
+
+  // Swap the chassis (vertical-load model): "rigid" (default) / "sprung". The
+  // sprung chassis carries dynamic roll/pitch state; a fresh one starts settled.
+  setChassis(name) {
+    this._chassisName = name;
+    this.chassis = makeChassis(name, this.cfg);
+  }
+  get chassisName() { return this._chassisName; }
+  get rollAngle() { return this.chassis.rollAngle; }
+  get pitchAngle() { return this.chassis.pitchAngle; }
 
   // Tyres are one PER CORNER (this.tyres[FL,FR,RL,RR]) -- so per-corner state
   // (heat, wear, damage) can diverge L/R even though a matched pair is fitted
@@ -298,10 +324,12 @@ export class Vehicle {
     this.clutchSlipping = false;
     this._manualClutchTimer = 0;
     this._ax = this._ay = 0;
+    this.chassis.reset();
     for (const w of this.wheels) {
       w.omega = w.slipRatio = w.slipAngle = w.spin = 0;
       w.slipSpeed = w.fLong = w.fLat = 0;
       w.ux = w.uy = 0;
+      w.mAlign = 0;
     }
   }
 
@@ -342,6 +370,9 @@ export class Vehicle {
       Math.abs(this.wheels[RL].slipRatio),
       Math.abs(this.wheels[RR].slipRatio)
     );
+    // Front-axle self-aligning torque -- what a steering wheel would feed back
+    // (rises off-centre, then goes light as the fronts approach their grip limit).
+    this.alignTorque = this.wheels[FL].mAlign + this.wheels[FR].mAlign;
   }
 
   _step(h, controls) {
@@ -475,30 +506,15 @@ export class Vehicle {
       abs(3, rBrake) + eBrake,
     ];
 
-    // ---- Vertical loads with weight transfer ----
+    // ---- Vertical loads with weight transfer (owned by the chassis module) ----
+    // The chassis turns the prior-substep body accel (_ax, _ay) + CG geometry into
+    // the four PRE-clamp wheel loads. RigidChassis = the legacy quasi-static
+    // algebra (instant transfer); SprungChassis adds roll/pitch lag but reduces to
+    // the same steady state. The static per-corner load is recomputed here for the
+    // tyre's load-sensitivity reference.
+    const loads = this.chassis.computeLoads(this._ax, this._ay, h);
     const staticF = (c.mass * GRAVITY * c.cgToRearAxle) / this.wheelBase;
     const staticR = (c.mass * GRAVITY * c.cgToFrontAxle) / this.wheelBase;
-    const longXfer = (c.mass * this._ax * c.cgHeight) / this.wheelBase; // +accel loads rear
-    // Lateral (side-to-side) transfer. The TOTAL is fixed by physics: the roll
-    // moment m*ay*h must be reacted by a vertical couple across the track, so the
-    // inside->outside shift summed over both axles is always latTotal = m*ay*h/t
-    // -- springs/bars can't change that total, only how it SPLITS front vs rear.
-    // That split (the roll-couple distribution, latXferDistF = front share) is THE
-    // understeer/oversteer balance knob: bias it forward and the front axle goes
-    // light first (understeer); bias it back and the rear lets go (oversteer). The
-    // two shares always sum to latTotal, so total vertical load stays m*g and the
-    // roll moment still balances exactly. At 0.5 each axle gets m*ay*h/(2t) -- the
-    // old even split, byte-for-byte.
-    const latTotal = (c.mass * this._ay * c.cgHeight) / c.trackWidth; // m*ay*h/t
-    const latXferF = latTotal * c.latXferDistF; // front per-wheel inside->outside shift
-    const latXferR = latTotal * (1 - c.latXferDistF); // rear per-wheel shift
-    // +ay (leftward) shifts load to the right (-y) wheels.
-    const loads = [
-      staticF * 0.5 - longXfer * 0.5 + latXferF, // FL (left)
-      staticF * 0.5 - longXfer * 0.5 - latXferF, // FR (right)
-      staticR * 0.5 + longXfer * 0.5 + latXferR, // RL
-      staticR * 0.5 + longXfer * 0.5 - latXferR, // RR
-    ];
 
     // ---- Per-wheel tire forces ----
     let Fx = 0; // body-frame total force
@@ -617,12 +633,30 @@ export class Vehicle {
       w.fLong = fLong;
       w.fLat = fLat;
 
+      // Self-aligning torque: the lateral force acts a pneumatic-trail distance
+      // BEHIND the contact centre, making a moment that steers the wheel back
+      // toward its travel -- straight-line stability and self-straightening out of
+      // a slide. The trail collapses as the tyre saturates (|sy| -> 1 at the
+      // lateral grip peak), so the aligning torque peaks BEFORE peak grip then
+      // fades: the real "steering goes light" cue. It's a moment about the
+      // vertical axis (frame-invariant under steer), so it adds straight onto the
+      // yaw moment, on top of the lateral force's moment about the CG.
+      // The trail sits behind the patch along the ROLLING direction, so the
+      // aligning torque follows the sign of the rolling speed: it FADES to zero at
+      // a standstill (no roll, no trail) and FLIPS in reverse -- where it turns
+      // destabilising (the shopping-trolley / caster-flip effect). tanh blends
+      // smoothly through zero so there's no jump at the standstill.
+      const tp = tyre.trail * Math.max(0, 1 - Math.abs(sy)); // effective pneumatic trail (m)
+      const rollDir = Math.tanh(vFwd / 1.5); // +1 forward, 0 at rest, -1 reverse
+      const mAlign = -rollDir * tp * fLat;
+      w.mAlign = mAlign;
+
       // Rotate wheel force into the body frame
       const fbx = fLong * cd - fLat * sd;
       const fby = fLong * sd + fLat * cd;
       Fx += fbx;
       Fy += fby;
-      Mz += px * fby - py * fbx;
+      Mz += px * fby - py * fbx + mAlign;
     }
 
     // ---- Resistance (body frame) ----
