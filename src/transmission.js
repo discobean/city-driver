@@ -45,10 +45,14 @@ function gearbox(g) {
 // --- UI control descriptors: each gearbox "presents" what it can tune. They
 // reference vehicle-config keys; the tuning panel renders them generically. ---
 const FINAL_DRIVE = { key: "finalDrive", label: "Final drive", min: 2.5, max: 5.0, step: 0.05, fmt: (v) => `${v.toFixed(2)}:1` };
+// A "no clutch" checkbox: direct rigid drive (e.g. an EV). When on, the clutch
+// torque / bite / slip controls below are irrelevant, so they hide.
+const CLUTCHLESS_TOGGLE = { key: "clutchless", label: "Clutchless (direct)", toggle: true };
+const hideIfClutchless = (cfg) => !!cfg.clutchless;
 const CLUTCH_CONTROLS = [
-  { key: "clutchMaxTorque", label: "Clutch torque", min: 200, max: 1200, step: 25, fmt: (v) => `${v} Nm` },
-  { key: "clutchBite", label: "Bite point", min: 0.1, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
-  { key: "clutchSlip", label: "Clutch slip", min: 0, max: 1, step: 0.05, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`) },
+  { key: "clutchMaxTorque", label: "Clutch torque", min: 200, max: 1200, step: 25, fmt: (v) => `${v} Nm`, hide: hideIfClutchless },
+  { key: "clutchBite", label: "Bite point", min: 0.1, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%`, hide: hideIfClutchless },
+  { key: "clutchSlip", label: "Clutch slip", min: 0, max: 1, step: 0.05, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`), hide: hideIfClutchless },
 ];
 const AUTO_SHIFT_POINTS = [
   { key: "upshiftRpm", label: "Upshift", min: 3000, max: 8500, step: 100, fmt: (v) => `${v} rpm` },
@@ -74,6 +78,7 @@ class Transmission {
   get shifting() { return false; }
   get stallable() { return false; }
   get hasClutch() { return false; } // does the UI show/accept a clutch pedal?
+  get clutchless() { return false; } // does this box run with NO clutch (rigid direct drive)?
   engagement(base) { return this.neutral ? 0 : base; }
   pedals(controls) { return { throttle: controls.throttle, brake: controls.brake }; }
   takeEvent() {
@@ -129,7 +134,11 @@ export class ManualGearbox extends Transmission {
     this._prevDown = down;
 
     const MAXG = GEAR_RATIOS.length;
-    const clutchIn = s.clutchPedal > CLUTCH_FREE_SHIFT;
+    // No clutch means no shortcut: you can't unload a torque-locked box under power,
+    // and you can't slot a gear without matching revs. So clutchless => clutchIn false
+    // -> the gates below force you to LIFT off (to come out of gear) and REV-MATCH (to
+    // go in). A real clutchless / dog box: lift-shift, no banging gears under throttle.
+    const clutchIn = !this.clutchless && s.clutchPedal > CLUTCH_FREE_SHIFT;
 
     // A fresh press picks the single gear to go for, based on the gate we're in.
     // Engaged: up/down head to the adjacent gear. In neutral: up takes the gear
@@ -191,9 +200,10 @@ export class ManualGearbox extends Transmission {
   }
   get shifting() { return this._target != null; }
   get stallable() { return true; }
-  get hasClutch() { return true; } // the driver works it -- dump it and stall it
+  get clutchless() { return !!this.cfg.clutchless; } // the manual is the only box that offers it
+  get hasClutch() { return !this.clutchless; } // a clutch you work -- unless removed (direct drive)
   get name() { return "manual"; }
-  get controls() { return [FINAL_DRIVE, ...CLUTCH_CONTROLS]; }
+  get controls() { return [FINAL_DRIVE, CLUTCHLESS_TOGGLE, ...CLUTCH_CONTROLS]; }
   engagement(base) { return this._neutral ? 0 : base; }
 }
 
@@ -276,6 +286,7 @@ export class AutomatedManualGearbox extends Transmission {
   get shifting() { return false; }
   get stallable() { return false; }
   get hasClutch() { return false; } // auto-managed -- no driver clutch
+  get clutchless() { return false; } // an automated-manual IS an automated clutch -- never clutchless
   get name() { return "amt"; }
   // Same clutch as the manual box, plus the auto up/downshift points it owns.
   get controls() { return [FINAL_DRIVE, ...CLUTCH_CONTROLS, ...AUTO_SHIFT_POINTS]; }
@@ -289,16 +300,15 @@ export class AutomatedManualGearbox extends Transmission {
       e = Math.min(e, clamp(0.2 + s.speed * 0.13, 0.2, 1) * (1 - c.clutchSlip));
     }
     if (this._shiftTimer > 0) e *= clamp(1 - this._shiftTimer / 0.25, 0, 1); // dip during a shift
-    // Off throttle, the engine may only BRAKE the car, never drive it. If it's
-    // spinning faster than the driveshaft (slip > 0 -> it would push the car:
-    // idle creep, or a slipping-clutch limit cycle), open the clutch so the car
-    // coasts/brakes to a stop and the engine drops to idle instead of lugging --
-    // this is the AMT's own anti-stall. Engine braking (engine slower, slip < 0)
-    // is untouched. Skipped while cranking, so an in-gear start can still lurch.
-    // Applied LAST as a hard override. The full-manual box does NOT do this --
-    // that is what makes a clutch-dump-in-gear stall it. (Was vehicle.js's shared
-    // rule; now owned here, keyed on the enriched snapshot.)
-    if (s.throttle < 0.02 && s.slip > 0 && !s.cranking) e = 0;
+    // Off throttle, open the clutch ONLY when the car is near a stop -- when the
+    // engine-side wheel speed has dropped below idle (omegaTI < idle), so that a
+    // closed clutch would drag the engine below idle and it would either creep the
+    // car (idle governor) or lug/stall. Opening lets it coast to a stop and drop to
+    // idle. ABOVE idle (any real speed) the clutch stays closed for steady ENGINE
+    // BRAKING -- gating on omegaTI (not slip, which sits at ~0 when locked and made
+    // the clutch chatter off-throttle at speed). Skipped while cranking (in-gear
+    // start lurch). The full-manual box does NOT do this -- that's what stalls it.
+    if (s.throttle < 0.02 && s.omegaTI < s.idleOmega && !s.cranking) e = 0;
     return e;
   }
 
@@ -335,6 +345,7 @@ export class TransferCase extends Transmission {
   get shifting() { return this.inner.shifting; }
   get stallable() { return this.inner.stallable; }
   get hasClutch() { return this.inner.hasClutch; }
+  get clutchless() { return this.inner.clutchless; }
   get name() { return this.inner.name; }
   get controls() { return this.inner.controls; }
   engagement(base, s) { return this.inner.engagement(base, s); }

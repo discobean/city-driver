@@ -71,6 +71,7 @@ export const DEFAULTS = {
   clutchMaxTorque: 650, // Nm the clutch holds when fully engaged
   clutchBite: 0.5, // pedal-release fraction at which it fully grabs
   clutchSlip: 0.0, // grabbiness loss: 0 normal .. 1 fully slipping (never grips)
+  clutchless: false, // direct drive: rigid powerplant<->box coupling, no clutch at all
 
   // Gearbox (automatic) + final drive
   finalDrive: 3.7,
@@ -166,6 +167,7 @@ export class Vehicle {
 
     // Clutch / pedal state (the clutch link stays in the Vehicle)
     this.clutchPedal = 0; // 0 = released/engaged, 1 = fully depressed
+    this.clutchEngagement = 1; // actual clutch lock (set each step; the AMT manages it)
     this.ebrakePedal = 0; // handbrake, ramped 0..1 so it's progressive (analogue)
     this.clutchSlipping = false;
     this._manualClutchTimer = 0; // suppresses auto launch-slip while you work the clutch
@@ -469,7 +471,11 @@ export class Vehicle {
     const brakeAmt = this._brakeAmt;
 
     // ---- Clutch + handbrake (ramped so they're progressive on a keyboard) ----
-    this.clutchPedal = approach(this.clutchPedal, controls.clutch ? 1 : 0, 3 * h);
+    // The clutch pedal is a DRIVER input -- only a box with a driver-operated clutch
+    // (the full manual, clutch fitted) listens to it. The AMT works its own clutch;
+    // a clutchless box has none. So the C key does nothing unless transmission.hasClutch.
+    const clutchTarget = this.transmission.hasClutch && controls.clutch ? 1 : 0;
+    this.clutchPedal = approach(this.clutchPedal, clutchTarget, 3 * h);
     this.ebrakePedal = approach(this.ebrakePedal, controls.ebrake ? 1 : 0, 5 * h);
     // Working the clutch hands you full manual control for a moment (so a
     // rev-and-dump actually dumps), suppressing the automatic launch-slip.
@@ -502,25 +508,39 @@ export class Vehicle {
     const omegaTI = axleOmega * totalRatio; // engine-side speed of the wheels (signed)
     const slip = this.engineOmega - omegaTI; // >0: engine drives wheels; <0: engine braking
     const release = 1 - this.clutchPedal; // 0 depressed .. 1 fully released
-    let engagement = clamp(release / Math.max(c.clutchBite, 0.05), 0, 1) * (1 - c.clutchSlip);
-    // The transmission OWNS its clutch policy: auto-clutch from a stop, the dip
-    // during an auto-shift, the neutral disconnect, AND (for the AMT) the
-    // off-throttle force-open that keeps it from lugging to a stall. We hand it a
-    // read-only snapshot of engine status (revs / slip / cranking / running) so it
-    // can decide -- the engine never reaches across the seam. The full-manual box
-    // ignores all of this (dumb: neutral?0:base), which is what makes it stall.
-    engagement = this.transmission.engagement(engagement, {
-      speed: this.speed,
-      throttle: throttleAmt,
-      brake: brakeAmt,
-      manualClutchTimer: this._manualClutchTimer,
-      slip, // engineOmega - omegaTI (signed): >0 engine would drive the car
-      cranking: this.powerplant.cranking,
-      engineOmega: this.engineOmega,
-      idleOmega,
-      running: this.powerplant.running,
-    });
+    // CLUTCHLESS (direct drive -- e.g. an EV bolted straight to the box): the
+    // powerplant is RIGIDLY coupled to the transmission whenever it's in gear -- no
+    // pedal, no bite point, no slip, no torque cap. Neutral still disconnects (via
+    // the gearbox itself, not a clutch). Otherwise the normal clutch: pedal + bite +
+    // the transmission's own policy.
+    const inGear = !this.transmission.neutral && totalRatio !== 0;
+    const clutchless = this.transmission.clutchless; // the box decides (AMT never is, even if the flag is set)
+    let engagement;
+    if (clutchless) {
+      engagement = inGear ? 1 : 0;
+    } else {
+      engagement = clamp(release / Math.max(c.clutchBite, 0.05), 0, 1) * (1 - c.clutchSlip);
+      // The transmission OWNS its clutch policy: auto-clutch from a stop, the dip
+      // during an auto-shift, the neutral disconnect, AND (for the AMT) the
+      // off-throttle force-open that keeps it from lugging to a stall. We hand it a
+      // read-only snapshot of engine status (revs / slip / cranking / running) so it
+      // can decide -- the engine never reaches across the seam. The full-manual box
+      // ignores all of this (dumb: neutral?0:base), which is what makes it stall.
+      engagement = this.transmission.engagement(engagement, {
+        speed: this.speed,
+        throttle: throttleAmt,
+        brake: brakeAmt,
+        manualClutchTimer: this._manualClutchTimer,
+        slip, // engineOmega - omegaTI (signed): >0 engine would drive the car
+        omegaTI, // engine-side wheel speed; < idle means the car is near a stop
+        cranking: this.powerplant.cranking,
+        engineOmega: this.engineOmega,
+        idleOmega,
+        running: this.powerplant.running,
+      });
+    }
     const cap = c.clutchMaxTorque * engagement;
+    this.clutchEngagement = engagement; // 1 = fully locked .. 0 = open (for the HUD's auto-clutch readout)
 
     const running = this.powerplant.running && !this.powerplant.cranking;
     const flywheelInertia = this.powerplant.flywheelInertia;
@@ -537,8 +557,9 @@ export class Vehicle {
       const tClutch = clamp(CLUTCH_STIFF * slip, -effCap, effCap);
       axleDriveTorque = tClutch * totalRatio * c.driveEfficiency;
       this.clutchSlipping = false;
-    } else if (Math.abs(CLUTCH_STIFF * slip) <= cap && omegaTI >= idleOmega && running) {
-      // Clutch holds: engine and wheels turn together. The flywheel's reflected
+    } else if (clutchless ? (inGear && running) : (Math.abs(CLUTCH_STIFF * slip) <= cap && omegaTI >= idleOmega && running)) {
+      // Clutch holds (or is a rigid clutchless coupling): engine and wheels turn
+      // together. The flywheel's reflected
       // inertia resists axle acceleration -> a heavier flywheel picks up lazily
       // AND coasts longer off-throttle (less engine braking on the car).
       this.powerplant.lockTo(omegaTI);

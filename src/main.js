@@ -189,12 +189,16 @@ function createInputDisplay() {
   const el = (id) => wrap.querySelector("#" + id);
   const fThr = el("fill-thr"), fBrk = el("fill-brk"), fClu = el("fill-clu"), fHbk = el("fill-hbk"), fStr = el("fill-str");
   const vThr = el("val-thr"), vBrk = el("val-brk"), vClu = el("val-clu"), vHbk = el("val-hbk"), vStr = el("val-str");
+  const cluCol = fClu.closest(".in-col"); // hidden only for a clutchless box (no clutch at all)
 
   return {
     update(controls, vehicle) {
       const t = Math.round(controls.throttle * 100);
       const b = Math.round(controls.brake * 100);
-      const cl = Math.round(vehicle.clutchPedal * 100); // ramped pedal position
+      // CLU: a driver-clutch box shows the pedal you press; the AMT shows the clutch
+      // IT is working (1 - engagement), read-only; a clutchless box has none (hidden).
+      const tx = vehicle.transmission;
+      const cl = Math.round((tx.hasClutch ? vehicle.clutchPedal : 1 - vehicle.clutchEngagement) * 100);
       const hb = Math.round(vehicle.ebrakePedal * 100); // ramped handbrake (analogue)
       fThr.style.height = t + "%";
       vThr.textContent = t + "%";
@@ -202,6 +206,7 @@ function createInputDisplay() {
       vBrk.textContent = b + "%";
       fClu.style.height = cl + "%";
       vClu.textContent = cl + "%";
+      cluCol.style.display = tx.clutchless ? "none" : ""; // only a truly clutchless box hides it
       fHbk.style.height = hb + "%";
       vHbk.textContent = hb + "%";
 

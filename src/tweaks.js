@@ -214,6 +214,7 @@ export function createTweakPanel(vehicle, audio) {
   // ---- a single control row (edits target[key] live) ----
   function makeRow(item, target) {
     const obj = target || objFor(item);
+    if (item.toggle) return makeToggleRow(item, obj);
     const row = document.createElement("div");
     row.className = "tw-row";
     const head = document.createElement("div");
@@ -239,6 +240,35 @@ export function createTweakPanel(vehicle, audio) {
       save();
     });
     row.append(head, input);
+    return row;
+  }
+
+  // A boolean control: an on/off pill. On change it re-renders the pane, so a
+  // toggle can show/hide dependent controls (e.g. clutchless hides the clutch rows).
+  function makeToggleRow(item, obj) {
+    const row = document.createElement("div");
+    row.className = "tw-row";
+    const head = document.createElement("div");
+    head.className = "tw-row-head";
+    const label = document.createElement("span");
+    label.textContent = item.label;
+    const btn = document.createElement("button");
+    btn.style.cssText = "margin-left:auto;min-width:52px;padding:2px 10px;border-radius:10px;border:0.5px solid var(--accent,#e0a83a);background:transparent;color:inherit;cursor:pointer;font:inherit;";
+    const sync = () => {
+      const on = !!obj[item.key];
+      btn.textContent = on ? "On" : "Off";
+      btn.style.background = on ? "var(--accent,#e0a83a)" : "transparent";
+      btn.style.color = on ? "#000" : "inherit";
+    };
+    sync();
+    btn.addEventListener("click", () => {
+      obj[item.key] = !obj[item.key];
+      if (item.src !== "audio") vehicle.recompute();
+      save();
+      renderDetail(); // dependent controls (clutch rows / capability) may change
+    });
+    head.append(label, btn);
+    row.append(head);
     return row;
   }
 
@@ -378,7 +408,10 @@ export function createTweakPanel(vehicle, audio) {
       n.textContent = r.note;
       detailEl.append(n);
     }
-    for (const item of r.items) detailEl.append(makeRow(item, r.target));
+    for (const item of r.items) {
+      if (item.hide && item.hide(cfg)) continue; // e.g. clutch rows hidden when clutchless
+      detailEl.append(makeRow(item, r.target));
+    }
     if (r.tyreIndex !== undefined) detailEl.append(makeTyreCopyRow(r.tyreIndex));
     dynoDraw = null;
     if (r.dyno) {
