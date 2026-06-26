@@ -8,17 +8,24 @@
 // so a taller tyre is taller gearing -- higher top speed, lazier acceleration,
 // and the speedo reads accordingly -- plus more rotating inertia.
 
+import { clamp } from "./utils.js";
+
 const BASE_RADIUS = 0.32; // m -- the reference radius the inertia is quoted at
 const BASE_INERTIA = 1.8; // kg.m^2 per wheel at BASE_RADIUS (incl. driveline reflection)
 
 // Tyre types: a preset bundle of the rubber's character. `sport` matches the old
 // global defaults so the car feels identical until you change anything.
+// `loadSens` is the LOAD SENSITIVITY: the fraction of grip lost per unit of
+// relative overload (Fz/Fz_static - 1). Real rubber makes less grip-per-kg the
+// harder you press it, and that concavity is what makes lateral load transfer
+// (and its front/rear split) actually move the handling balance. Slicks are the
+// most load-sensitive (peaky); off-road/all-terrain the least.
 export const TYRE_TYPES = [
-  { name: "sport",   label: "Sport",    grip: 1.3,  lockGrip: 0.6,  cornering: 11, longitudinal: 18, relaxLat: 0.55, relaxLong: 0.35, damp: 3.0 },
-  { name: "touring", label: "Touring",  grip: 1.1,  lockGrip: 0.65, cornering: 9,  longitudinal: 15, relaxLat: 0.65, relaxLong: 0.42, damp: 3.0 },
-  { name: "slick",   label: "Slick",    grip: 1.6,  lockGrip: 0.5,  cornering: 15, longitudinal: 23, relaxLat: 0.42, relaxLong: 0.28, damp: 3.0 },
-  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.75, cornering: 9,  longitudinal: 14, relaxLat: 0.6,  relaxLong: 0.4,  damp: 2.5 },
-  { name: "offroad", label: "Off-road", grip: 0.85, lockGrip: 0.7,  cornering: 7,  longitudinal: 11, relaxLat: 0.75, relaxLong: 0.5,  damp: 3.5 },
+  { name: "sport",   label: "Sport",    grip: 1.3,  lockGrip: 0.6,  cornering: 11, longitudinal: 18, relaxLat: 0.55, relaxLong: 0.35, damp: 3.0, loadSens: 0.15 },
+  { name: "touring", label: "Touring",  grip: 1.1,  lockGrip: 0.65, cornering: 9,  longitudinal: 15, relaxLat: 0.65, relaxLong: 0.42, damp: 3.0, loadSens: 0.12 },
+  { name: "slick",   label: "Slick",    grip: 1.6,  lockGrip: 0.5,  cornering: 15, longitudinal: 23, relaxLat: 0.42, relaxLong: 0.28, damp: 3.0, loadSens: 0.22 },
+  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.75, cornering: 9,  longitudinal: 14, relaxLat: 0.6,  relaxLong: 0.4,  damp: 2.5, loadSens: 0.10 },
+  { name: "offroad", label: "Off-road", grip: 0.85, lockGrip: 0.7,  cornering: 7,  longitudinal: 11, relaxLat: 0.75, relaxLong: 0.5,  damp: 3.5, loadSens: 0.08 },
 ];
 
 // The sliders a tyre presents to the tuning panel (they target the tyre instance,
@@ -28,6 +35,7 @@ const TYRE_CONTROLS = [
   { key: "cornering", label: "Cornering stiff.", min: 4, max: 20, step: 0.5, fmt: (v) => v.toFixed(1) },
   { key: "longitudinal", label: "Long. stiff.", min: 6, max: 30, step: 0.5, fmt: (v) => v.toFixed(1) },
   { key: "lockGrip", label: "Handbrake grip", min: 0.2, max: 1.0, step: 0.05, fmt: (v) => v.toFixed(2) },
+  { key: "loadSens", label: "Load sens.", min: 0, max: 0.4, step: 0.01, fmt: (v) => v.toFixed(2) },
   { key: "radius", label: "Diameter", min: 0.26, max: 0.42, step: 0.005, fmt: (v) => `${Math.round(v * 200)} cm` },
 ];
 
@@ -49,12 +57,26 @@ export class Tyre {
     this.relaxLat = t.relaxLat;
     this.relaxLong = t.relaxLong;
     this.damp = t.damp;
+    this.loadSens = t.loadSens;
   }
 
   // Rotating inertia grows with size (~ m r^2). Bigger tyre = lazier to spin up.
   get inertia() {
     const k = this.radius / BASE_RADIUS;
     return BASE_INERTIA * k * k;
+  }
+
+  // Effective grip at a given vertical load. `grip` is the μ at the tyre's
+  // STATIC corner load (refLoad); load sensitivity bends μ down as the tyre is
+  // pressed harder than that and up as it goes light -- a linear falloff,
+  // floored/capped so μ stays sane at extreme load. This concavity is the
+  // mechanism behind weight-transfer handling: an overloaded outer tyre can't
+  // repay the grip its lightened inner partner lost, so an axle (or the car)
+  // that piles on transfer makes less total grip.
+  gripAt(load, refLoad) {
+    if (!(refLoad > 0)) return this.grip;
+    const rel = load / refLoad - 1; // 0 at static load
+    return this.grip * clamp(1 - this.loadSens * rel, 0.35, 1.6);
   }
 
   get controls() { return TYRE_CONTROLS; }
@@ -64,13 +86,13 @@ export class Tyre {
     return {
       type: this.type, radius: this.radius, grip: this.grip, lockGrip: this.lockGrip,
       cornering: this.cornering, longitudinal: this.longitudinal,
-      relaxLat: this.relaxLat, relaxLong: this.relaxLong, damp: this.damp,
+      relaxLat: this.relaxLat, relaxLong: this.relaxLong, damp: this.damp, loadSens: this.loadSens,
     };
   }
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp"]) {
+    for (const k of ["radius", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens"]) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
   }

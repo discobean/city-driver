@@ -522,8 +522,11 @@ export class Vehicle {
       const vFwd = vwx * cd + vwy * sd;
       const vLatW = -vwx * sd + vwy * cd;
 
-      // Grip coefficient (rear loses grip under handbrake -> easy drift)
-      let mu = tyre.grip;
+      // Grip coefficient, load-sensitive: the tyre makes less grip-per-kg the
+      // harder it's pressed past its STATIC corner load, so dynamic weight
+      // transfer (and its front/rear split) shifts the handling balance.
+      const refLoad = (i < RL ? staticF : staticR) * 0.5; // this corner's static load
+      let mu = tyre.gripAt(load, refLoad);
       if (i >= RL && this.ebrakePedal > 0) mu *= 1 - this.ebrakePedal * (1 - tyre.lockGrip);
 
       // Peak slip points (where grip maxes out) come from the tyre's stiffness.
