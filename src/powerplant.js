@@ -21,7 +21,10 @@
 
 import { clamp, approach, RPM } from "./utils.js";
 
-// Engine torque curve: rpm -> fraction of peak torque (interpolated).
+// Engine torque curve: a list of [rpm, fraction-of-peak] points, linearly
+// interpolated. The DEFAULT (legacy) shape; a spec-tuned engine swaps this for a
+// fitted curve (fitTorqueCurve), and a future EV swaps in its own flat+constant-
+// power generator -- all read through the same curveLookup.
 const TORQUE_CURVE = [
   [800, 0.5],
   [2000, 0.78],
@@ -32,8 +35,15 @@ const TORQUE_CURVE = [
   [7200, 0.78],
   [8000, 0.6],
 ];
-function curveLookup(rpm) {
-  const c = TORQUE_CURVE;
+// The spec that DESCRIBES the legacy curve above. While the cfg spec equals these,
+// the engine uses TORQUE_CURVE verbatim (byte-identical); change any and it refits.
+const DEFAULT_PEAK_TQ_RPM = 4600; // mid of the 4000-5200 plateau
+const DEFAULT_PEAK_PW_KW = 254; // ~peak of fraction*peakTorque*omega on the legacy curve
+const DEFAULT_PEAK_PW_RPM = 6200;
+
+// Linear interp of a [rpm, fraction] curve. Outside the range it clamps to the ends.
+function curveLookup(rpm, curve) {
+  const c = curve;
   if (rpm <= c[0][0]) return c[0][1];
   if (rpm >= c[c.length - 1][0]) return c[c.length - 1][1];
   for (let i = 0; i < c.length - 1; i++) {
@@ -44,6 +54,76 @@ function curveLookup(rpm) {
     }
   }
   return 1;
+}
+
+const RADPS = Math.PI / 30; // rpm -> rad/s
+
+// Shape-preserving (Fritsch-Carlson monotone cubic) Hermite through (xs,ys),
+// sampled every `step` so the stored LINEAR lookup reads smooth. Monotone within
+// each rise/fall run and zero-sloped at a turning point -> no overshoot, a smooth
+// torque peak. Returns dense [x, y] points.
+function sampleMonotone(xs, ys, step) {
+  const n = xs.length;
+  const d = []; // secant slopes
+  for (let i = 0; i < n - 1; i++) d[i] = (ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]);
+  const m = new Array(n); // tangents
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i];
+    const s = a * a + b * b;
+    if (s > 9) { const t = 3 / Math.sqrt(s); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+  }
+  const out = [];
+  for (let x = xs[0]; x <= xs[n - 1] - 1e-6; x += step) {
+    let i = 0;
+    while (i < n - 2 && x > xs[i + 1]) i++;
+    const h = xs[i + 1] - xs[i], t = (x - xs[i]) / h, t2 = t * t, t3 = t2 * t;
+    const y = (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h * m[i + 1];
+    out.push([x, y]);
+  }
+  out.push([xs[n - 1], ys[n - 1]]); // exact endpoint
+  return out;
+}
+
+// Fit a normalized torque curve (fraction of peakTorque) from the engine SPEC:
+// peak torque @ its rpm, peak power @ its rpm, idle, redline. The power point pins
+// the torque there to P/omega, so power genuinely peaks near peakPowerRpm and the
+// dyno reads the quoted numbers. Validated so the fit can't go non-monotone or >1.
+function fitTorqueCurve(c) {
+  const Tpk = c.peakTorque;
+  const rIdle = c.idleRpm;
+  const rT = clamp(c.peakTorqueRpm ?? DEFAULT_PEAK_TQ_RPM, rIdle + 300, 7000);
+  const rP = Math.max(rT + 300, c.peakPowerRpm ?? DEFAULT_PEAK_PW_RPM);
+  const rRed = Math.max(rP + 300, c.redlineRpm);
+  const pwKw = c.peakPowerKw ?? DEFAULT_PEAK_PW_KW;
+  const fP = clamp((pwKw * 1000) / (rP * RADPS) / Tpk, 0.05, 0.985); // power-peak torque, < peak
+  const fIdle = 0.45; // idle torque ~45% of peak
+  const fRed = clamp((0.88 * pwKw * 1000) / (rRed * RADPS) / Tpk, 0.05, fP - 0.02); // taper to redline
+  return sampleMonotone([rIdle, rT, rP, rRed], [fIdle, 1.0, fP, fRed], 160);
+}
+
+// Electric-motor curve: flat MAX torque (fraction 1) from 0 up to the base speed,
+// then CONSTANT POWER -- T = Pmax/omega, so fraction = rpm_base/rpm -- to the rev
+// limit. Defined by just max torque + max power; the base speed where the two meet
+// is derived (omega_base = Pmax/Tmax). Dense [rpm, fraction] points the same lookup
+// reads. (This is the EV's whole "curve": no idle, full torque from a standstill.)
+function motorCurve(c) {
+  const Tmax = c.peakTorque;
+  const Pmax = (c.peakPowerKw ?? DEFAULT_PEAK_PW_KW) * 1000; // W
+  const maxRpm = c.redlineRpm;
+  const rpmBase = clamp(Pmax / Tmax / RADPS, 100, maxRpm); // omega_base = Pmax/Tmax
+  const out = [[0, 1]];
+  if (rpmBase < maxRpm - 1) {
+    out.push([rpmBase, 1]);
+    for (let rpm = rpmBase + 150; rpm < maxRpm; rpm += 150) out.push([rpm, rpmBase / rpm]);
+    out.push([maxRpm, rpmBase / maxRpm]);
+  } else {
+    out.push([maxRpm, 1]); // base speed past the rev limit -> flat torque throughout
+  }
+  return out;
 }
 
 const FLYWHEEL_R2 = 0.02; // effective flywheel radius^2 (m^2): inertia = mass * this
@@ -63,6 +143,9 @@ const CATCH_FRAC = 0.55; // ~495 rpm at 900 idle
 // live in the vehicle config but are conceptually owned by the powerplant.
 const ENGINE_CONTROLS = [
   { key: "peakTorque", label: "Peak torque", min: 150, max: 900, step: 10, fmt: (v) => `${v} Nm` },
+  { key: "peakTorqueRpm", label: "Peak torque @", min: 2500, max: 6500, step: 100, fmt: (v) => `${v} rpm` },
+  { key: "peakPowerKw", label: "Peak power", min: 50, max: 600, step: 5, fmt: (v) => `${v} kW` },
+  { key: "peakPowerRpm", label: "Peak power @", min: 4000, max: 8500, step: 100, fmt: (v) => `${v} rpm` },
   { key: "redlineRpm", label: "Redline", min: 5000, max: 9000, step: 100, fmt: (v) => `${v} rpm` },
   { key: "revBounce", label: "Limiter bounce", min: 0, max: 800, step: 25, fmt: (v) => (v === 0 ? "hard" : `${v} rpm`) },
   { key: "flywheelMass", label: "Flywheel", min: 3, max: 28, step: 0.5, fmt: (v) => `${v.toFixed(1)} kg` },
@@ -92,6 +175,8 @@ class Powerplant {
   }
   setIgnition(on) { this._ignition = !!on; } // a motor has no stall, so this just gates power
   start() {}
+  // Active [rpm, fraction] torque shape for the dyno (null = nothing to plot).
+  dynoCurve() { return null; }
   get flywheelInertia() { return Math.max(0.04, this.cfg.flywheelMass * FLYWHEEL_R2); }
   get starterTorqueCap() { return Infinity; }
   get rpm() { return Math.max(0, this.engineOmega * RPM); }
@@ -101,6 +186,9 @@ class Powerplant {
   get stallable() { return false; }
   get cranking() { return false; }
   get running() { return true; }
+  // Capabilities the UI queries to show/hide controls (a motor has neither).
+  get hasStarter() { return false; }
+  get hasIgnition() { return false; }
   get name() { return ""; }
   get label() { return ""; }
   get controls() { return []; }
@@ -115,6 +203,24 @@ export class CombustionEngine extends Powerplant {
     this._limiterCut = false;
     this._running = true;
     this._ignition = true; // master enable (fuel + spark). Spawns ON, engine alive.
+    this.curve = TORQUE_CURVE; // [rpm, fraction] points (the active torque shape)
+    this._curveSig = null;
+    this._refreshCurve();
+  }
+
+  // Pick the active torque curve from the spec. While the shape spec equals the
+  // legacy defaults the curve IS TORQUE_CURVE (byte-identical); change any shape
+  // knob and it refits. Cheap signature guard so update() can call it every step.
+  _refreshCurve() {
+    const c = this.cfg;
+    const rT = c.peakTorqueRpm ?? DEFAULT_PEAK_TQ_RPM;
+    const pwKw = c.peakPowerKw ?? DEFAULT_PEAK_PW_KW;
+    const rP = c.peakPowerRpm ?? DEFAULT_PEAK_PW_RPM;
+    const sig = `${rT},${pwKw},${rP},${c.peakTorque},${c.idleRpm},${c.redlineRpm}`;
+    if (sig === this._curveSig) return;
+    this._curveSig = sig;
+    const stockShape = rT === DEFAULT_PEAK_TQ_RPM && pwKw === DEFAULT_PEAK_PW_KW && rP === DEFAULT_PEAK_PW_RPM;
+    this.curve = stockShape ? TORQUE_CURVE : fitTorqueCurve(c);
   }
   reset() {
     super.reset();
@@ -135,10 +241,13 @@ export class CombustionEngine extends Powerplant {
   start() {
     if (this._ignition && !this._running && this._starterTimer <= 0) this._starterTimer = CRANK_TIME;
   }
+  // The live torque shape, refreshed from the current spec, for the garage dyno.
+  dynoCurve() { this._refreshCurve(); return this.curve; }
 
   update(s, dt) {
     const c = this.cfg;
     const idle = this.idleOmega;
+    this._refreshCurve(); // pick up any spec change (no-op while the shape is stock)
     // Key OFF cuts fuel + spark: a running engine dies and the starter disengages.
     if (!this._ignition) { this._running = false; this._starterTimer = 0; }
     const rpm = Math.max(c.idleRpm, this.engineOmega * RPM);
@@ -161,7 +270,7 @@ export class CombustionEngine extends Powerplant {
       this._torque = 0;
     } else if (this._running) {
       const driveNm =
-        s.throttle > 0 ? s.throttle * c.peakTorque * curveLookup(rpm) * revLimit * (s.tcCut ?? 1) : 0;
+        s.throttle > 0 ? s.throttle * c.peakTorque * curveLookup(rpm, this.curve) * revLimit * (s.tcCut ?? 1) : 0;
       // Idle governor: limited authority to hold idle (so a clutch dump stalls).
       const idleGov = this.engineOmega < idle ? Math.min(IDLE_AUTHORITY, 80 * (idle - this.engineOmega)) : 0;
       this._torque = driveNm + idleGov - c.engineBraking * (rpm / 1000);
@@ -206,14 +315,64 @@ export class CombustionEngine extends Powerplant {
   get stallable() { return true; } // engine CAN stall (now self-contained; not a gate)
   get cranking() { return this._starterTimer > 0; }
   get running() { return this._running; }
+  get hasStarter() { return true; }
+  get hasIgnition() { return true; }
   get name() { return "engine"; }
   get label() { return "Petrol engine"; }
   get controls() { return ENGINE_CONTROLS; }
 }
 
-// Available powerplants for the UI (ElectricMotor drops in here later).
+// What an electric motor presents to the tuning panel: just max torque + max power
+// (+ a rev cap, regen, rotor inertia). The base speed isn't a knob -- it's derived.
+const MOTOR_CONTROLS = [
+  { key: "peakTorque", label: "Max torque", min: 100, max: 1200, step: 10, fmt: (v) => `${v} Nm` },
+  { key: "peakPowerKw", label: "Max power", min: 30, max: 600, step: 5, fmt: (v) => `${v} kW` },
+  { key: "redlineRpm", label: "Max rpm", min: 4000, max: 20000, step: 250, fmt: (v) => `${v} rpm` },
+  { key: "evRegen", label: "Regen brake", min: 0, max: 120, step: 5, fmt: (v) => (v === 0 ? "off" : `${v} Nm/krpm`) },
+  { key: "flywheelMass", label: "Rotor inertia", min: 1, max: 20, step: 0.5, fmt: (v) => `${v.toFixed(1)} kg` },
+];
+
+// Electric motor: full torque from 0 rpm, then constant power. No idle, no stall,
+// no starter, no ignition -- it makes max torque at a standstill, so it pulls away
+// in gear with the clutch out. A motor-shaped Powerplant: it overrides only the
+// torque it makes and its curve; everything else (no idle/crank/stall) is the base.
+export class ElectricMotor extends Powerplant {
+  constructor(cfg) {
+    super(cfg);
+    this.engineOmega = 0; // a motor rests at 0 -- no idle
+    this.curve = motorCurve(cfg);
+    this._curveSig = null;
+  }
+  reset() { super.reset(); this.engineOmega = 0; }
+  _refreshCurve() {
+    const c = this.cfg;
+    const sig = `${c.peakTorque},${c.peakPowerKw},${c.redlineRpm}`;
+    if (sig === this._curveSig) return;
+    this._curveSig = sig;
+    this.curve = motorCurve(c);
+  }
+  update(s, _dt) {
+    this._refreshCurve();
+    const c = this.cfg;
+    const rpm = Math.abs(this.engineOmega) * RPM;
+    if (s.throttle > 0) {
+      const lim = rpm >= c.redlineRpm ? 0 : 1; // hard rev cap (no fuel-cut bounce)
+      this._torque = s.throttle * c.peakTorque * curveLookup(rpm, this.curve) * lim * (s.tcCut ?? 1);
+    } else {
+      this._torque = -(c.evRegen ?? 0) * (rpm / 1000); // regenerative braking off-throttle
+    }
+  }
+  dynoCurve() { this._refreshCurve(); return this.curve; }
+  get idleOmega() { return 0; }
+  get name() { return "motor"; }
+  get label() { return "Electric motor"; }
+  get controls() { return MOTOR_CONTROLS; }
+}
+
+// Available powerplants for the UI.
 export const POWERPLANTS = [
   { name: "engine", label: "Petrol engine", make: (cfg) => new CombustionEngine(cfg) },
+  { name: "motor", label: "Electric motor", make: (cfg) => new ElectricMotor(cfg) },
 ];
 
 export function makePowerplant(name, cfg) {

@@ -73,6 +73,7 @@ class Transmission {
   get label() { return "N"; }
   get shifting() { return false; }
   get stallable() { return false; }
+  get hasClutch() { return false; } // does the UI show/accept a clutch pedal?
   engagement(base) { return this.neutral ? 0 : base; }
   pedals(controls) { return { throttle: controls.throttle, brake: controls.brake }; }
   takeEvent() {
@@ -190,6 +191,7 @@ export class ManualGearbox extends Transmission {
   }
   get shifting() { return this._target != null; }
   get stallable() { return true; }
+  get hasClutch() { return true; } // the driver works it -- dump it and stall it
   get name() { return "manual"; }
   get controls() { return [FINAL_DRIVE, ...CLUTCH_CONTROLS]; }
   engagement(base) { return this._neutral ? 0 : base; }
@@ -273,6 +275,7 @@ export class AutomatedManualGearbox extends Transmission {
   }
   get shifting() { return false; }
   get stallable() { return false; }
+  get hasClutch() { return false; } // auto-managed -- no driver clutch
   get name() { return "amt"; }
   // Same clutch as the manual box, plus the auto up/downshift points it owns.
   get controls() { return [FINAL_DRIVE, ...CLUTCH_CONTROLS, ...AUTO_SHIFT_POINTS]; }
@@ -331,6 +334,7 @@ export class TransferCase extends Transmission {
   get label() { return this.inner.label; }
   get shifting() { return this.inner.shifting; }
   get stallable() { return this.inner.stallable; }
+  get hasClutch() { return this.inner.hasClutch; }
   get name() { return this.inner.name; }
   get controls() { return this.inner.controls; }
   engagement(base, s) { return this.inner.engagement(base, s); }

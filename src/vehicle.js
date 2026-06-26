@@ -53,12 +53,18 @@ export const DEFAULTS = {
   // Tyres (grip, stiffness, relaxation, damping, diameter) are fitted PER AXLE
   // and live on the Tyre modules (tyre.js), not here.
 
-  // Engine
+  // Engine. The torque curve is fitted from the spec (peak torque @ rpm + peak
+  // power @ rpm); these defaults DESCRIBE the legacy curve, so the stock engine
+  // uses it verbatim (byte-identical) until you tune the shape.
   peakTorque: 420, // Nm
+  peakTorqueRpm: 4600, // rpm of peak torque (mid of the legacy 4000-5200 plateau)
+  peakPowerKw: 254, // kW at the power peak
+  peakPowerRpm: 6200, // rpm of peak power
   redlineRpm: 7400,
   revBounce: 250, // rpm the limiter lets the revs fall before re-firing (the "bounce"); 0 = sits on the limiter
   idleRpm: 900,
   engineBraking: 22, // Nm of engine braking per 1000 rpm, off-throttle
+  evRegen: 30, // EV only: regen braking torque per 1000 rpm off-throttle (ICE ignores this)
   flywheelMass: 11, // kg -- heavier = lazy, momentum-rich revs; lighter = snappy & stall-prone
 
   // Clutch (sits between engine and gearbox)
@@ -266,6 +272,16 @@ export class Vehicle {
   // start (starter or bump) until it's back on.
   setIgnition(on) { this.powerplant.setIgnition(on); }
   toggleIgnition() { this.powerplant.setIgnition(!this.powerplant.ignition); }
+
+  // Swap the powerplant: "engine" (petrol ICE) / "motor" (EV). The new unit inherits
+  // the current crank speed so a mid-drive swap doesn't jolt. The clutch/driveline
+  // and the gearbox are untouched -- an EV just makes torque differently.
+  setPowerplant(name) {
+    const prev = this.powerplant;
+    this.powerplant = makePowerplant(name, this.cfg);
+    this.powerplant.engineOmega = prev.engineOmega;
+  }
+  get powerplantName() { return this.powerplant.name; }
 
   // Swap the drive layout: "RWD" (default) / "FWD" / "AWD". The wheels keep
   // their motion -- only where the drive torque goes changes.

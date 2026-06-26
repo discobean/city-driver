@@ -313,11 +313,15 @@ function updateHud(dt = 1 / 60) {
   indTcEl.classList.toggle("armed", vehicle.cfg.tcAmount > 0);
   indAbsEl.classList.toggle("armed", vehicle.cfg.absAmount > 0);
 
-  // Engine stall / ignition state. The engine can stall in ANY gearbox now, so the
-  // STALL light tracks the engine itself: lit whenever it's dead with the key still
-  // on (needs a restart / bump). Key OFF is its own state, shown on the ignition button.
+  // Engine stall / ignition state -- capability-driven. The UI asks the powerplant
+  // what it has: an EV motor has no starter and no ignition (and never stalls), so
+  // those controls hide entirely. A petrol engine shows both; the STALL light tracks
+  // the engine itself (dead with the key on -> needs a restart / bump).
+  const pp = vehicle.powerplant;
+  startBtn.style.display = pp.hasStarter ? "" : "none";
+  ignBtn.style.display = pp.hasIgnition ? "" : "none";
   const ignOn = vehicle.ignitionOn;
-  const stalled = ignOn && !vehicle.engineRunning;
+  const stalled = pp.hasIgnition && ignOn && !vehicle.engineRunning;
   indStallEl.classList.toggle("on", stalled);
   ignBtn.classList.toggle("on", ignOn); // lit = key in RUN
   startBtn.classList.toggle("alert", stalled); // pulse the start button when dead but keyed on

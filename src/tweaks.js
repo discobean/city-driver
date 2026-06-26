@@ -10,6 +10,7 @@
 import { DEFAULTS } from "./vehicle.js";
 import { AUDIO_DEFAULTS } from "./engineAudio.js";
 import { GEARBOXES } from "./transmission.js";
+import { POWERPLANTS } from "./powerplant.js";
 import { DRIVELINES } from "./driveline.js";
 import { CHASSIS } from "./chassis.js";
 import { TERRAINS } from "./terrain.js";
@@ -20,8 +21,11 @@ const RAD2DEG = 180 / Math.PI;
 // Non-spatial subsystems, reached from the chip row. (Spatial parts -- tyres,
 // diffs, chassis -- are clicked on the schematic instead.)
 const SYSTEMS = [
-  { id: "engine", label: "Engine", items: [
+  { id: "engine", label: "Engine", dyno: true, items: [
     { key: "peakTorque", label: "Peak torque", min: 150, max: 900, step: 10, fmt: (v) => `${v} Nm` },
+    { key: "peakTorqueRpm", label: "Peak torque @", min: 2500, max: 6500, step: 100, fmt: (v) => `${v} rpm` },
+    { key: "peakPowerKw", label: "Peak power", min: 50, max: 600, step: 5, fmt: (v) => `${v} kW` },
+    { key: "peakPowerRpm", label: "Peak power @", min: 4000, max: 8500, step: 100, fmt: (v) => `${v} rpm` },
     { key: "redlineRpm", label: "Redline", min: 5000, max: 9000, step: 100, fmt: (v) => `${v} rpm` },
     { key: "revBounce", label: "Limiter bounce", min: 0, max: 800, step: 25, fmt: (v) => (v === 0 ? "soft" : `${v} rpm`) },
     { key: "flywheelMass", label: "Flywheel", min: 3, max: 28, step: 0.5, fmt: (v) => `${v.toFixed(1)} kg` },
@@ -130,6 +134,7 @@ export function createTweakPanel(vehicle, audio) {
   const systems = SYSTEMS.filter((s) => audio || !s.audio);
   // Every cfg/audio scalar any control edits, so save/reset/copy cover them all.
   const moduleControls = uniqueByKey([
+    ...POWERPLANTS.flatMap((p) => p.make(cfg).controls),
     ...GEARBOXES.flatMap((g) => g.make(cfg).controls),
     ...DRIVELINES.flatMap((d) => d.make(vehicle.layout).controls),
     ...CHASSIS.flatMap((ch) => ch.make(cfg, vehicle.layout).controls),
@@ -143,6 +148,7 @@ export function createTweakPanel(vehicle, audio) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(subset));
       localStorage.setItem(MODES_KEY, JSON.stringify({
+        powerplant: vehicle.powerplantName,
         gearbox: vehicle.gearboxName,
         drive: vehicle.driveLayout,
         chassis: vehicle.chassisName,
@@ -158,6 +164,7 @@ export function createTweakPanel(vehicle, audio) {
   // Restore saved modules + tuning before building the UI.
   const savedModes = loadJSON(MODES_KEY);
   if (savedModes) {
+    if (savedModes.powerplant) vehicle.setPowerplant(savedModes.powerplant);
     if (savedModes.gearbox) vehicle.setGearbox(savedModes.gearbox);
     if (savedModes.drive) vehicle.setLayout(savedModes.drive);
     if (savedModes.chassis) vehicle.setChassis(savedModes.chassis);
@@ -199,6 +206,11 @@ export function createTweakPanel(vehicle, audio) {
   const chipsEl = panel.querySelector(".tw-chips");
   const detailEl = panel.querySelector(".tw-detail");
 
+  // The live dyno redraws whenever any control in the open pane changes (the row's
+  // own input handler runs first at the target, so cfg is already updated here).
+  let dynoDraw = null;
+  detailEl.addEventListener("input", () => { if (dynoDraw) dynoDraw(); });
+
   // ---- a single control row (edits target[key] live) ----
   function makeRow(item, target) {
     const obj = target || objFor(item);
@@ -228,6 +240,61 @@ export function createTweakPanel(vehicle, audio) {
     });
     row.append(head, input);
     return row;
+  }
+
+  // ---- live dyno: torque (Nm) + power (kW) vs rpm, read off the engine's curve ----
+  function makeDyno() {
+    const wrap = document.createElement("div");
+    wrap.className = "tw-dyno";
+    wrap.style.cssText = "margin-top:10px;border:0.5px solid rgba(255,255,255,0.12);border-radius:6px;padding:6px 4px 2px;";
+    const canvas = document.createElement("canvas");
+    canvas.style.cssText = "display:block;width:100%;height:120px;";
+    wrap.append(canvas);
+    const RADPS = Math.PI / 30;
+    const draw = () => {
+      const curve = vehicle.powerplant.dynoCurve && vehicle.powerplant.dynoCurve();
+      if (!curve) { wrap.style.display = "none"; return; }
+      wrap.style.display = "";
+      const W = canvas.clientWidth || 220, H = 120, dpr = window.devicePixelRatio || 1;
+      canvas.width = W * dpr; canvas.height = H * dpr;
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      const lo = vehicle.powerplant.idleOmega / RADPS, redline = cfg.redlineRpm, pkT = cfg.peakTorque;
+      const interp = (rpm) => {
+        const c = curve;
+        if (rpm <= c[0][0]) return c[0][1];
+        if (rpm >= c[c.length - 1][0]) return c[c.length - 1][1];
+        for (let i = 0; i < c.length - 1; i++) if (rpm <= c[i + 1][0]) { const [r0, t0] = c[i], [r1, t1] = c[i + 1]; return t0 + ((t1 - t0) * (rpm - r0)) / (r1 - r0); }
+        return 1;
+      };
+      const N = 64, Ts = [], Ps = [];
+      let maxT = 0, maxP = 0, rTp = lo, rPp = lo;
+      for (let k = 0; k <= N; k++) {
+        const rpm = lo + (redline - lo) * k / N, T = pkT * interp(rpm), P = T * rpm * RADPS / 1000;
+        Ts.push(T); Ps.push(P);
+        if (T > maxT) { maxT = T; rTp = rpm; }
+        if (P > maxP) { maxP = P; rPp = rpm; }
+      }
+      const padL = 4, padR = 4, padT = 14, padB = 4, gw = W - padL - padR, gh = H - padT - padB;
+      const x = (k) => padL + gw * k / N;
+      const yOf = (v, m) => padT + gh * (1 - v / (m * 1.1));
+      ctx.strokeStyle = "rgba(255,255,255,0.08)"; ctx.lineWidth = 1;
+      for (let g = 0; g <= 2; g++) { const yy = padT + gh * g / 2; ctx.beginPath(); ctx.moveTo(padL, yy); ctx.lineTo(W - padR, yy); ctx.stroke(); }
+      const line = (arr, m, color, dash) => {
+        ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.setLineDash(dash || []); ctx.beginPath();
+        arr.forEach((v, k) => { const xx = x(k), yy = yOf(v, m); k ? ctx.lineTo(xx, yy) : ctx.moveTo(xx, yy); });
+        ctx.stroke(); ctx.setLineDash([]);
+      };
+      line(Ts, maxT, "#EF9F27");              // torque, amber
+      line(Ps, maxP, "#1baf7a", [5, 3]);      // power, teal dashed
+      ctx.font = "10px system-ui,sans-serif"; ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = "#EF9F27"; ctx.textAlign = "left";
+      ctx.fillText(`${Math.round(maxT)} Nm @ ${Math.round(rTp)}`, padL + 1, 10);
+      ctx.fillStyle = "#1baf7a"; ctx.textAlign = "right";
+      ctx.fillText(`${Math.round(maxP)} kW @ ${Math.round(rPp)}`, W - padR - 1, 10);
+    };
+    return { el: wrap, draw };
   }
 
   function makeDropdown(registry, current, apply) {
@@ -279,8 +346,19 @@ export function createTweakPanel(vehicle, audio) {
     if (sel.kind === "terrain") {
       return { title: "Terrain", module: { registry: TERRAINS, current: () => vehicle.terrainName, apply: (n) => vehicle.setTerrain(n) }, items: [], note: "World surface — slope adds downhill gravity; ice is a low-grip patch at the origin." };
     }
+    if (sel.id === "engine") {
+      // The engine pane is powerplant-driven: a Petrol/Electric dropdown, and each
+      // powerplant presents its OWN controls (ICE spec vs motor max-torque/power).
+      return {
+        title: "Engine",
+        module: { registry: POWERPLANTS, current: () => vehicle.powerplantName, apply: (n) => vehicle.setPowerplant(n) },
+        items: vehicle.powerplant.controls,
+        target: cfg,
+        dyno: true,
+      };
+    }
     const s = systems.find((x) => x.id === sel.id);
-    return { title: s.label, items: s.items };
+    return { title: s.label, items: s.items, dyno: s.dyno };
   }
 
   function renderDetail() {
@@ -302,6 +380,14 @@ export function createTweakPanel(vehicle, audio) {
     }
     for (const item of r.items) detailEl.append(makeRow(item, r.target));
     if (r.tyreIndex !== undefined) detailEl.append(makeTyreCopyRow(r.tyreIndex));
+    dynoDraw = null;
+    if (r.dyno) {
+      const dyno = makeDyno();
+      detailEl.append(dyno.el);
+      dynoDraw = dyno.draw;
+      dyno.draw();
+      requestAnimationFrame(dyno.draw); // redraw once the canvas has its laid-out width
+    }
     updateSelectionHighlight();
   }
 
