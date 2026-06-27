@@ -163,6 +163,13 @@ const SUSPENDED_CONTROLS = [
   { key: "rideZeta", label: "Ride damping", min: 0.1, max: 1.0, step: 0.05, fmt: (v) => v.toFixed(2) },
 ];
 
+// Bump-stop (the rising-rate rubber that stops the suspension bottoming). It touches once compression
+// passes BUMP_GAP_FRAC of the static spring deflection (so it is inert through normal travel, ~70% in),
+// then adds a quadratic load reaching BUMP_RATE*preload per full static-deflection of penetration. These
+// are normalised to the spring, so they scale with any vehicle without per-car tuning.
+const BUMP_GAP_FRAC = 0.7;
+const BUMP_RATE = 8;
+
 // SUSPENDED: a real 6-DOF body on four corner springs to the ground. Heave (z),
 // roll (phi) and pitch (theta) are INTEGRATED degrees of freedom, driven by the
 // per-corner spring/damper forces plus the inertial roll/pitch moments. Three
@@ -225,17 +232,21 @@ export class SuspendedChassis extends Chassis {
       const zr = roadZ ? roadZ[i] : 0; // road height under this corner (0 = flat)
       const u = this.z + this.phi * py + this.theta * px - zr; // spring compression deviation
       const ud = this.vz + this.p * py + this.q * px;       // its rate
-      // Contact force = spring + damper, but the DAMPER only acts while the spring
-      // is in contact (a lifted wheel has no patch to damp), the total is floored at
-      // 0 (wheel-lift: a tyre pushes, never pulls), and capped at a bump-stop-like
-      // limit so a hard re-contact can't inject a non-physical, grid-dependent load
-      // spike (the explicit spring would otherwise overshoot on the make/break edge).
-      const fSpring = preload - k * u;
+      // Contact force = main spring + progressive BUMP-STOP + damper. The damper only acts while in
+      // contact (a lifted wheel has no patch to damp) and the total is floored at 0 (a tyre pushes,
+      // never pulls). The bump-stop is the real rising-rate rubber that stops the suspension bottoming:
+      // inert through normal travel, it stiffens quadratically once compression passes the gap, so a hard
+      // landing meets a steep but SMOOTH load that rises with travel -- no discontinuous clamp, no
+      // grid-dependent spike. (It replaced an arbitrary "4*preload" cap that sat ~34 cm deep and only
+      // ever masked a number; the real stop lives at a physical ~70% of the static deflection.)
+      const staticDefl = preload / k;                            // ride-height spring deflection (m)
+      const pen = Math.max(0, -u - BUMP_GAP_FRAC * staticDefl);  // penetration into the bump-stop (m, 0 until it touches)
+      const fBump = (BUMP_RATE * preload * pen * pen) / (staticDefl * staticDefl); // quadratic rising rate
+      const fSpring = preload - k * u + fBump;
       let f = 0;
       if (fSpring > 0) {
         f = fSpring - cd * ud;
         if (f < 0) f = 0;
-        else if (f > 4 * preload) f = 4 * preload;
       }
       Fz[i] = f;
       sumF += f; mRoll += f * py; mPitch += f * px;

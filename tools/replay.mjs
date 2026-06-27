@@ -76,6 +76,12 @@ function slushReverseScript(f) {
 const SCENARIOS = [
   { name: "default",   file: "golden.json",           setup: () => {} },
   { name: "compliant", file: "golden-compliant.json", setup: (v) => v.setChassis("compliant") },
+  // Hard landing: slam the 6-DOF body down so the suspension drives ~4.5 cm into the progressive
+  // BUMP-STOP, then drives the normal script. Guards that the bump-stop stays smooth + stable + bounded
+  // (no discontinuous re-contact spike) -- the regime the normal scenarios never reach. (2.2 m/s keeps
+  // the total load inside the vertical-equilibrium invariant; deeper slams are stable but legitimately
+  // exceed it -- a hard landing IS several g.)
+  { name: "landing",   file: "golden-landing.json",    setup: (v) => { v.setChassis("compliant"); v.chassis.vz = -2.2; } },
   { name: "slope",     file: "golden-slope.json",     setup: (v) => v.setTerrain("slope") },
   { name: "ice",       file: "golden-ice.json",       setup: (v) => v.setTerrain("ice") },
   { name: "fwd",       file: "golden-fwd.json",        setup: (v) => v.setLayout("FWD") },
