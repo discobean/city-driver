@@ -170,9 +170,13 @@ class Powerplant {
   update(_s, _dt) {}
   torque() { return this._torque; }
   lockTo(omega) { this.engineOmega = omega; }
+  // Free-rev the flywheel on its own net torque (explicit step, floored at 0).
   revFree(net, dt) {
     this.engineOmega = Math.max(0, this.engineOmega + (dt * net) / this.flywheelInertia);
   }
+  // Free-rev while FLUID-coupled (torque converter). A fluid coupling can slow the engine but never
+  // STALL it; the idle controller holds idle. Base motor has no idle/stall, so it is just revFree.
+  revFreeFluid(net, dt) { this.revFree(net, dt); }
   setIgnition(on) { this._ignition = !!on; } // a motor has no stall, so this just gates power
   start() {}
   // Active [rpm, fraction] torque shape for the dyno (null = nothing to plot).
@@ -300,6 +304,16 @@ export class CombustionEngine extends Powerplant {
   // bump start with no special case. No matter what box drives it.
   revFree(net, dt) {
     this.engineOmega = Math.max(0, this.engineOmega + (dt * net) / this.flywheelInertia);
+    this._checkRunState();
+  }
+
+  // FLUID-coupled rev (torque converter). Same flywheel step, but a converter is fluid: it can slow the
+  // engine yet never STALL it -- the idle speed controller adds fuel (idle-up) to hold idle against the
+  // pump load. So a RUNNING engine is floored at idle here; this is exactly why an automatic doesn't
+  // stall. It cannot resurrect a DEAD engine (running stays false -> you still need the key/starter).
+  revFreeFluid(net, dt) {
+    this.engineOmega = Math.max(0, this.engineOmega + (dt * net) / this.flywheelInertia);
+    if (this._running && this._ignition && this.engineOmega < this.idleOmega) this.engineOmega = this.idleOmega;
     this._checkRunState();
   }
 

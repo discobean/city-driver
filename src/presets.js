@@ -125,7 +125,10 @@ export const PRESETS = [
       gearRatios: [5.35, 3.24, 2.25, 1.64, 1.21, 1.00, 0.86, 0.72, 0.60], reverseRatio: 4.80, // real 9-speed 9G-TRONIC
       engineBraking: 34, clutchMaxTorque: 1300, upshiftRpm: 6000, downshiftRpm: 2700,
       airResist: 0.943, rollResist: 2.0, rollStatic: 191, // CdA 1.54 (a brick), Crr 0.015 (off-road tyres)
-    }, { powerplant: "engine", gearbox: "amt", drive: "AWD" }) },
+      // 9G-TRONIC torque-converter automatic -> slush box (the AMG variant uses a wet start clutch;
+      // modelled here as a smooth auto with a moderate V8 stall speed).
+      stallSpeedRpm: 2400, stallTorqueRatio: 1.9,
+    }, { powerplant: "engine", gearbox: "slushbox", drive: "AWD" }) },
 
   // 12 m city bus: huge mass + wheelbase, very tall CG, low-revving diesel, RWD.
   { name: "volvo_bus", label: "Volvo City Bus (12 m)", apply: (v) => set(v, {
@@ -145,7 +148,10 @@ export const PRESETS = [
       // runs powerful air brakes -- strong enough to actually stop it and hold it on the handbrake.
       brakeTorque: 30000, ebrakeTorque: 18000,
       airResist: 2.940, rollResist: 3.0, rollStatic: 102, // CdA 4.8 (12 m slab), Crr 0.008 (truck tyres)
-    }, { powerplant: "engine", gearbox: "amt", drive: "RWD" }) },
+      // Real ZF EcoLife is a TORQUE-CONVERTER automatic -> the slush box. The fluid coupling is what
+      // makes the heavy bus smooth on the coast-down (no rigid clutch lock to ring). Low diesel stall.
+      stallSpeedRpm: 1600, stallTorqueRatio: 2.2,
+    }, { powerplant: "engine", gearbox: "slushbox", drive: "RWD" }) },
 
   // Keep whatever you have -- so you can start from the current setup and tweak.
   { name: "custom", label: "Custom", apply: () => {} },
@@ -233,10 +239,19 @@ export function lintPreset(v) {
   if (v.transmission.hasClutch || v.gearboxName === "amt") {
     if (!(c.clutchMaxTorque >= c.peakTorque)) problems.push(`clutchMaxTorque ${c.clutchMaxTorque} < peakTorque ${c.peakTorque} -- the clutch will slip perpetually`);
   }
-  // An AMT must upshift before the redline, and downshift below the upshift.
-  if (v.gearboxName === "amt") {
-    if (!(c.upshiftRpm < c.redlineRpm)) problems.push(`upshiftRpm ${c.upshiftRpm} >= redline ${c.redlineRpm} -- the AMT never upshifts`);
+  // An auto box (AMT or slush) must upshift before the redline, and downshift below the upshift.
+  if (v.gearboxName === "amt" || v.gearboxName === "slushbox") {
+    if (!(c.upshiftRpm < c.redlineRpm)) problems.push(`upshiftRpm ${c.upshiftRpm} >= redline ${c.redlineRpm} -- never upshifts`);
     if (!(c.downshiftRpm < c.upshiftRpm)) problems.push(`downshiftRpm ${c.downshiftRpm} >= upshiftRpm ${c.upshiftRpm}`);
+  }
+  // Slush box: the torque converter needs a sane stall speed (between idle and redline -- it is where
+  // the engine settles against a held turbine at WOT, so it sets launch punch) and >=1:1 stall mult.
+  if (v.gearboxName === "slushbox") {
+    if (!(c.stallSpeedRpm > c.idleRpm && c.stallSpeedRpm < c.redlineRpm))
+      problems.push(`stallSpeedRpm ${c.stallSpeedRpm} must sit between idle ${c.idleRpm} and redline ${c.redlineRpm}`);
+    if (!(c.stallTorqueRatio >= 1)) problems.push(`stallTorqueRatio ${c.stallTorqueRatio} < 1 -- a converter multiplies (>=1:1) at stall`);
+    if (!(c.couplingSR > 0 && c.couplingSR <= 1)) problems.push(`couplingSR ${c.couplingSR} must be in (0, 1]`);
+    if (!(c.overrunBraking >= 0 && c.overrunBraking <= 1)) problems.push(`overrunBraking ${c.overrunBraking} must be in [0, 1] (lift-off engine braking)`);
   }
   return problems;
 }

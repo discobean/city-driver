@@ -87,6 +87,11 @@ class Transmission {
   get stallable() { return false; }
   get hasClutch() { return false; } // does the UI show/accept a clutch pedal?
   get clutchless() { return false; } // does this box run with NO clutch (rigid direct drive)?
+  // How the engine connects to the gearbox -- the Vehicle's torque-link switches on this:
+  //   "clutch"    friction clutch, lock/slip (manual, AMT)
+  //   "rigid"     bolted solid, locked in gear (EV single-speed reduction)
+  //   "converter" fluid torque converter (slush-box automatic)
+  get coupling() { return "clutch"; }
   engagement(base) { return this.neutral ? 0 : base; }
   pedals(controls) { return { throttle: controls.throttle, brake: controls.brake }; }
   takeEvent() {
@@ -264,11 +269,12 @@ export class AutomatedManualGearbox extends Transmission {
       else if (this._mode === "reverse" && Wedge && controls.brake < 0.02) this._mode = "forward";
     }
 
-    // Auto up/downshift (forward gears only) from actual road speed.
+    // Auto up/downshift (forward gears only), on road speed (wheel-implied engine rpm). Both the AMT
+    // (rigid clutch) and the slush box (lock-up carries it through the coupling point) shift on this --
+    // ONE reference for up and down, so the box never hunts.
     this._shiftTimer -= dt;
     if (this._mode === "forward" && this._shiftTimer <= 0) {
-      const ratio = gearbox(this._gearIndex + 1, this.cfg) * this.cfg.finalDrive;
-      const groundRpm = (Math.abs(s.vLong) / s.wheelRadius) * Math.abs(ratio) * RPM;
+      const groundRpm = this._groundRpm(s);
       if (groundRpm > this.cfg.upshiftRpm && s.vLong > 0.5 && this._gearIndex < ratiosOf(this.cfg).length - 1) {
         this._gearIndex++;
         this._shiftTimer = 0.4;
@@ -277,6 +283,12 @@ export class AutomatedManualGearbox extends Transmission {
         this._shiftTimer = 0.4;
       }
     }
+  }
+
+  _groundRpm(s) {
+    // Mode-aware via the ratio getter (single source of truth) -- so if this is ever called outside the
+    // forward-gated shift block it uses the REVERSE ratio in reverse, not a stale forward one.
+    return (Math.abs(s.vLong) / s.wheelRadius) * Math.abs(this.ratio) * RPM;
   }
 
   get ratio() {
@@ -325,6 +337,114 @@ export class AutomatedManualGearbox extends Transmission {
     if (this._mode === "reverse") return { throttle: controls.brake, brake: controls.throttle };
     return { throttle: controls.throttle, brake: controls.brake };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Slush box: a real TORQUE-CONVERTER automatic. It reuses the AMT's forward/reverse
+// selection + auto up/downshift (the planetary gears are just "which ratio"), but the
+// engine couples to the gearbox through a FLUID converter instead of a friction clutch.
+// The converter (a) multiplies torque at high slip (~2:1 launch), (b) lets the engine
+// idle while stopped (creep, never stalls), (c) freewheels on a coast, and (d) has a
+// LOCK-UP clutch that ties it RIGIDLY (engine == turbine) at cruise to recover the fluid-slip
+// loss. Crucially the lock-up only CLOSES once the converter is already at the coupling point
+// (speed ratio ~ 1), so the rigid tie is seamless, and it is a steady on/off -- never the
+// per-substep lock/slip TOGGLE that made the heavy bus blow up on the AMT. While OPEN the fluid
+// coupling reflects no flywheel inertia at all. The Vehicle's "converter" torque-link arm reads
+// converterTorques() (open) or takes the rigid-lock path (locked) each substep.
+const SLUSH_LOCK_SR = 0.92; // speed ratio at/above which the lock-up clutch may close (engine ~ turbine -> shuts seamlessly)
+const SLUSH_CONTROLS = [
+  { key: "stallSpeedRpm", label: "Stall speed", min: 1000, max: 3500, step: 50, fmt: (v) => `${v} rpm` },
+  { key: "stallTorqueRatio", label: "Stall mult", min: 1.5, max: 2.5, step: 0.05, fmt: (v) => `${v.toFixed(2)}:1` },
+  { key: "lockupSpeed", label: "Lock-up speed", min: 5, max: 30, step: 1, fmt: (v) => `${Math.round(v * 3.6)} km/h` },
+  { key: "overrunBraking", label: "Lift-off braking", min: 0, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
+];
+
+export class SlushBox extends AutomatedManualGearbox {
+  constructor(cfg) {
+    super(cfg);
+    this._lock = 0; // lock-up clutch fraction 0..1 (ramped)
+  }
+  reset() { super.reset(); this._lock = 0; }
+  adopt(prev, speed) { super.adopt(prev, speed); this._lock = 0; }
+
+  update(controls, s, dt) {
+    super.update(controls, s, dt); // forward/reverse selection + auto up/downshift (reused from the AMT)
+    const c = this.cfg;
+    // Lock-up clutch: close ONLY once the turbine has all but caught the engine (SR ~ 1) in a cruise
+    // gear under power -- then a rigid engine<->turbine tie costs no speed jump and is unconditionally
+    // stable (the flywheel just rides with the wheels, integrated implicitly). It is NOT what carries
+    // the drive through the coupling (the converter + engine-rpm upshift do that); it only recovers the
+    // cruise slip loss. Released whenever NOT driving (lift-off / brake / handbrake) so the open
+    // converter handles the coast (overrun engine braking, reduced) -- and out of 1st / reverse / low
+    // speed / mid-shift.
+    const Ne = s.engineOmega, Nt = s.axleOmega * this.ratio;
+    const SR = Ne > 1 ? Nt / Ne : 0;
+    const driving = controls.throttle > 0.05 && controls.brake < 0.02 && !controls.ebrake;
+    const wantLock = driving && this._mode === "forward" && this._gearIndex >= ((c.lockupMinGear ?? 2) - 1)
+      && Math.abs(s.vLong) > (c.lockupSpeed ?? 5) && SR > SLUSH_LOCK_SR && this._shiftTimer <= 0;
+    // Debounce: the gate must hold continuously ~0.3 s before the clutch is treated as locked, so a
+    // momentary SR brush past 0.92 never snaps it shut (and a kickdown/lift releases it at once).
+    const rate = dt / 0.3;
+    this._lock = wantLock ? Math.min(1, this._lock + rate) : Math.max(0, this._lock - rate);
+  }
+
+  // Slush box shifts on ROAD SPEED (inherited groundRpm) for BOTH up and down -- one reference, so no
+  // hunting. The lock-up clutch (which closes at WOT once SR>0.92) carries the drive through the
+  // coupling point, so the engine-vs-wheel converter slip no longer needs a separate engine-rpm upshift.
+
+  // The converter's fluid torques this substep -- a difference-of-squares coupling that works in BOTH
+  // directions, with C sized off the dialled stall speed (C = peakTorque/Ne_stall^2, so the engine
+  // settles near that rpm at WOT against a held turbine):
+  //  - DRIVE / BACKWARD ROLL (turbine at or below pump speed, Nt<=Ne): T_pump = C*(Ne^2 - Nt*|Nt|),
+  //    multiplied by TR (the stall ratio at stall, fading to 1:1 at the coupling point, capped at the
+  //    stall ratio). The slip is SIGN-AWARE (Nt*|Nt|, not Nt^2): a turbine spinning BACKWARD (Nt<0 --
+  //    rolling back in D, e.g. on a hill) is a DEEPER slip than stall, so it gets MORE forward torque,
+  //    not less -- exactly what resists the rollback. (The stator stays locked through this whole range.)
+  //  - OVERRUN (turbine faster, lift-off, Nt>Ne): the fluid drives the pump UP and brakes the turbine,
+  //    with NO multiplication (stator freewheels, TR=1) and a looser coupling (overrunBraking < 1). The
+  //    engine spins up toward the wheels and its own drag retards the car -- so an automatic DOES
+  //    engine-brake on a lift-off, but LESS than a rigid manual (the fluid slip bleeds it off).
+  converterTorques(engineOmega, omegaTI, throttle = 0) {
+    const c = this.cfg;
+    const Ne = engineOmega;
+    if (Ne <= 1) return { pump: 0, turbine: 0 };
+    const C = c.peakTorque / Math.pow(c.stallSpeedRpm / RPM, 2);
+    const Nt = omegaTI; // signed engine-side turbine speed: <0 == turbine spinning backward (rolling back in D)
+    if (Nt > Ne) {
+      // Overrun = ENGINE BRAKING, an OFF-throttle thing: fade it out as you get back on the gas (none at
+      // WOT -- the engine is driving / just slipping). The retarding torque the converter delivers is the
+      // engine's OWN drag (pumping/friction) transmitted through the fluid; it can never exceed that drag
+      // at the speed the engine spins up to -- a fluid coupling can't extract more than the engine absorbs.
+      // That physical ceiling (engineBraking is Nm per 1000 crank rpm) is the honest limit, and it also
+      // keeps the big-slip transient (a hard lift-off into a downshift) from spiking.
+      const over = (c.overrunBraking ?? 0.6) * Math.max(0, 1 - throttle);
+      const engineDrag = c.engineBraking * ((Nt * RPM) / 1000); // engine's retarding torque at the wheel-implied rpm
+      const mag = Math.min(C * over * (Nt * Nt - Ne * Ne), engineDrag);
+      return { pump: -mag, turbine: -mag * this._torqueScale() };
+    }
+    const pump = C * (Ne * Ne - Nt * Math.abs(Nt)); // sign-aware slip: Nt<0 (backward) -> > stall, not less
+    const SR = Nt / Ne; // <0 backward, 0 stall, 1 coupling
+    const TR = 1 + (c.stallTorqueRatio - 1) * clamp(1 - SR / c.couplingSR, 0, 1); // multiplication maxes out at stall
+    return { pump, turbine: TR * pump * this._torqueScale() };
+  }
+  // No clutch dip -- the converter absorbs the shift; just ease the turbine torque during a band swap.
+  _torqueScale() { return this._shiftTimer > 0 ? clamp(1 - this._shiftTimer / 0.3, 0.5, 1) : 1; }
+  // Lock-up state read by the Vehicle's converter arm: locked == treat engine+turbine as ONE rigid
+  // body (the proven, stable rigid-clutch path); open == fluid converter. Never locked mid-shift.
+  get locked() { return this._shiftTimer <= 0 && this._lock >= 0.999; }
+  get lockup() { return this._shiftTimer > 0 ? 0 : this._lock; } // HUD: lock-up fraction (0 = open converter)
+
+  get coupling() { return "converter"; }
+  get name() { return "slushbox"; }
+  // HUD gear text. Unlike the automated-manual (which fully declutches at rest -> "N"), a converter
+  // never disengages: at a standstill it sits in gear and CREEPS, so show "D" (Drive), not "N". The
+  // gear number appears once it is actually rolling. (The display NAME is the registry entry below.)
+  get label() {
+    if (this._mode === "reverse") return "R";
+    if (this._speed < 0.4 && this._vLong < 0.4) return "D";
+    return String(this._gearIndex + 1);
+  }
+  get controls() { return [FINAL_DRIVE, ...AUTO_SHIFT_POINTS, ...SLUSH_CONTROLS]; }
 }
 
 // ---------------------------------------------------------------------------
@@ -396,6 +516,7 @@ export class SingleSpeedReduction extends Transmission {
   get stallable() { return false; }
   get hasClutch() { return false; } // direct drive: no driver clutch pedal
   get clutchless() { return true; } // rigid motor<->reduction coupling (no clutch at all)
+  get coupling() { return "rigid"; }
   get name() { return "reduction"; }
   get controls() { return [REDUCTION]; }
 
@@ -433,6 +554,7 @@ export class TransferCase extends Transmission {
   get stallable() { return this.inner.stallable; }
   get hasClutch() { return this.inner.hasClutch; }
   get clutchless() { return this.inner.clutchless; }
+  get coupling() { return this.inner.coupling; }
   get name() { return this.inner.name; }
   get controls() { return this.inner.controls; }
   engagement(base, s) { return this.inner.engagement(base, s); }
@@ -443,6 +565,7 @@ export class TransferCase extends Transmission {
 // Available gearboxes for the UI (the `name` matches each class's `get name()`).
 export const GEARBOXES = [
   { name: "amt", label: "Automated-manual", make: (cfg) => new AutomatedManualGearbox(cfg) },
+  { name: "slushbox", label: "Automatic (slush box)", make: (cfg) => new SlushBox(cfg) },
   { name: "manual", label: "Full manual", make: (cfg) => new ManualGearbox(cfg) },
   { name: "reduction", label: "Single-speed reduction", make: (cfg) => new SingleSpeedReduction(cfg) },
 ];

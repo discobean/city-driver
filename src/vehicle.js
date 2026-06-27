@@ -90,6 +90,13 @@ export const DEFAULTS = {
   upshiftRpm: 6500,
   downshiftRpm: 2700,
   reductionRatio: 9.0, // single-speed (EV) box: the one fixed motor->wheel reduction
+  // Torque-converter automatic (slush box) -- the fluid coupling's character:
+  stallSpeedRpm: 2200, // engine revs to ~here at WOT against a held turbine (launch / creep strength)
+  stallTorqueRatio: 2.0, // torque multiplication at stall (SR=0), tapering to 1:1 at the coupling point
+  couplingSR: 0.86, // speed ratio where the stator freewheels and TR reaches 1:1
+  lockupSpeed: 5, // m/s above which the lock-up clutch may engage (with a high gear + matched speeds)
+  lockupMinGear: 2, // never lock up below this gear (1st stays fluid)
+  overrunBraking: 0.6, // lift-off engine braking through the converter (0 = free-wheel coast, 1 = ~rigid). Fluid slip makes it < a manual
 
   // Differential / LSD (per driven axle; RWD uses the rear, FWD the front, AWD both)
   frontDiffLock: 0.3, // 0 = open, 1 = fully locked
@@ -582,10 +589,13 @@ export class Vehicle {
     // the gearbox itself, not a clutch). Otherwise the normal clutch: pedal + bite +
     // the transmission's own policy.
     const inGear = !this.transmission.neutral && totalRatio !== 0;
-    const clutchless = this.transmission.clutchless; // the box decides (AMT never is, even if the flag is set)
+    const coupling = this.transmission.coupling; // "clutch" | "rigid" | "converter"
+    const clutchless = coupling === "rigid"; // the EV reduction (its clutchless getter agrees)
     let engagement;
     if (clutchless) {
       engagement = inGear ? 1 : 0;
+    } else if (coupling === "converter") {
+      engagement = inGear ? this.transmission.lockup : 0; // HUD readout: lock-up fraction (0 = open converter)
     } else {
       engagement = clamp(release / Math.max(c.clutchBite, 0.05), 0, 1) * (1 - c.clutchSlip);
       // The transmission OWNS its clutch policy: auto-clutch from a stop, the dip
@@ -624,6 +634,25 @@ export class Vehicle {
       const effCap = Math.min(cap, this.powerplant.starterTorqueCap);
       const tClutch = clamp(CLUTCH_STIFF * slip, -effCap, effCap);
       axleDriveTorque = tClutch * totalRatio * c.driveEfficiency;
+      this.clutchSlipping = false;
+    } else if (coupling === "converter") {
+      // Torque-converter (slush box). OPEN: the engine free-revs on its own flywheel, fluid-coupled
+      // to the gearbox, so NOTHING reflects rigidly onto the wheels (lockedReflectedInertia stays 0)
+      // -- that is what removes the stiffness blow-up the rigid clutch lock caused on the heavy bus.
+      // The converter multiplies torque at high slip and freewheels on a coast. LOCKED (cruise, the
+      // converter already AT the coupling point so engine ~ turbine): the lock-up clutch closes and we
+      // take the SAME rigid path as a held manual clutch -- lockTo + reflected inertia carried
+      // implicitly into the wheel loop -- which is unconditionally stable and recovers the slip loss.
+      const tx = this.transmission;
+      if (tx.locked) {
+        this.powerplant.lockTo(omegaTI);
+        axleDriveTorque = engineTorque * totalRatio * c.driveEfficiency;
+        lockedReflectedInertia = (flywheelInertia * totalRatio * totalRatio) / Math.max(1, nDriven);
+      } else {
+        const { pump, turbine } = tx.converterTorques(this.engineOmega, omegaTI, throttleAmt);
+        this.powerplant.revFreeFluid(engineTorque - pump, h); // fluid coupling: loads but never STALLS the engine
+        axleDriveTorque = turbine * totalRatio * c.driveEfficiency;
+      }
       this.clutchSlipping = false;
     } else if (clutchless ? (inGear && running) : (Math.abs(CLUTCH_STIFF * slip) <= cap && omegaTI >= idleOmega && running)) {
       // Clutch holds (or is a rigid clutchless coupling): engine and wheels turn

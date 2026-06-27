@@ -44,7 +44,35 @@ function controlsAt(f) {
   return C({ throttle: 0.4, steer: 0.5, ebrake: true });   // handbrake flick / drift
 }
 
-// Each scenario applies a setup to a fresh Vehicle, then runs the same script.
+// Slush-box script. The generic script's 1.67 s of WOT never reaches cruise, so it would never
+// close the lock-up clutch or even upshift a slush box. This one: launch (converter torque
+// multiplication) -> climb the gears (engine-rpm upshift) -> settle to a steady cruise (the
+// converter catches up, SR->1, the lock-up clutch RIGIDLY engages) -> lift off (free-wheeling
+// coast, lock-up releases) -> re-accelerate into a bend. It bakes every converter/lock-up path.
+function slushScript(f) {
+  if (f < 180) return C({ throttle: 1 });           // launch + upshift (converter multiply -> engine-rpm shift)
+  if (f < 470) return C({ throttle: 0.25 });        // cruise -> converter catches the engine, LOCK-UP closes rigidly
+  if (f < 520) return C({});                         // lift off -> free-wheeling coast, lock-up releases
+  return C({ throttle: 0.7, steer: 0.3 });           // re-accelerate into a bend
+}
+
+// Heavy converter vehicle (the bus) sitting IN GEAR AT IDLE, then pulling away. Guards the converter
+// idle-stall regression: a fluid coupling loads the engine at a standstill but must NEVER stall it (the
+// idle controller holds idle and the car creeps). The shared script never fully stops, so this is the
+// only trace that bakes a sustained idle -- a stalled engine would coast, not creep, and diverge here.
+function slushIdleScript(f) {
+  if (f < 320) return C({});            // sit at idle in D: must not stall; should creep forward
+  return C({ throttle: 1 });           // then floor it and pull away cleanly
+}
+
+// Heavy converter vehicle held in REVERSE at full throttle. Brake-from-a-standstill selects reverse,
+// then the (swapped) brake pedal IS the reverse throttle. Guards the reverse runaway: a short reverse
+// gear must NOT pump itself past redline -- the converter slips, capping the engine and the speed.
+function slushReverseScript(f) {
+  return C({ brake: 1 });
+}
+
+// Each scenario applies a setup to a fresh Vehicle, then runs its script (the generic one by default).
 const SCENARIOS = [
   { name: "default",   file: "golden.json",           setup: () => {} },
   { name: "compliant", file: "golden-compliant.json", setup: (v) => v.setChassis("compliant") },
@@ -59,6 +87,11 @@ const SCENARIOS = [
   // clutchless single-ratio path (motor torque from a standstill, regen off-throttle)
   // -- nothing else exercises the reduction gearbox.
   { name: "ev",        file: "golden-ev.json",         setup: (v) => { v.setPowerplant("motor"); v.setGearbox("reduction"); } },
+  // Slush box: the default car on the torque-converter automatic. Bakes the converter path
+  // (fluid coupling, torque multiplication at launch, creep, lock-up, free-wheeling coast).
+  // Shift points dropped so the (long-geared reference) car climbs into a cruise gear within the
+  // 5 s window -- otherwise it would redline 1st the whole script and never exercise the lock-up.
+  { name: "slush",     file: "golden-slush.json",      setup: (v) => { v.setGearbox("slushbox"); v.cfg.upshiftRpm = 3500; v.cfg.downshiftRpm = 1500; }, script: slushScript },
   // Vehicle PRESETS: each locks one real car's full dimension + inertia + drivetrain
   // package. The auto/EV boxes (model3/r8/veyron/g63/bus) drive the script; the manual
   // boxes (golf/fiat) start in neutral, so their trace mainly locks the dimension ->
@@ -70,14 +103,16 @@ const SCENARIOS = [
   { name: "p_fiat",   file: "golden-p-fiat.json",     setup: (v) => applyPreset("fiat126", v) },
   { name: "p_g63",    file: "golden-p-g63.json",      setup: (v) => applyPreset("g63", v) },
   { name: "p_bus",    file: "golden-p-bus.json",      setup: (v) => applyPreset("volvo_bus", v) },
+  { name: "slush_idle", file: "golden-slush-idle.json", setup: (v) => applyPreset("volvo_bus", v), script: slushIdleScript },
+  { name: "slush_reverse", file: "golden-slush-reverse.json", setup: (v) => applyPreset("volvo_bus", v), script: slushReverseScript },
 ];
 
-function runTrace(setup) {
+function runTrace(setup, script = controlsAt) {
   const v = new Vehicle(0, 0, 0);
   setup(v);
   const trace = [];
   for (let f = 0; f < FRAMES; f++) {
-    v.update(PHYSICS_DT, controlsAt(f));
+    v.update(PHYSICS_DT, script(f));
     // body state + every wheel's [load, omega, slipAngle, slipRatio]
     const wheels = v.wheels.map((w) => [w.load, w.omega, w.slipAngle, w.slipRatio]);
     trace.push([v.x, v.y, v.heading, v.yawRate, wheels]);
@@ -138,7 +173,7 @@ const onlyInvariants = process.argv.includes("--check");
 let failed = false;
 
 for (const sc of SCENARIOS) {
-  const { trace, mass } = runTrace(sc.setup);
+  const { trace, mass } = runTrace(sc.setup, sc.script);
 
   // 1) Invariants ALWAYS (the cheap blow-up guard, even on never-baselined paths).
   const inv = checkInvariants(trace, mass);

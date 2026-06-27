@@ -48,21 +48,35 @@ Choose `powerplant: "engine"` (ICE) or `"motor"` (EV).
       Sanity: `peakTorque − engineBraking·(redlineRpm/1000)` must stay comfortably positive.
 
 ### 6. Transmission
-Choose `gearbox: "amt" | "manual" | "reduction"`.
-- [ ] `gearRatios` (amt/manual) — the forward-gear ratios as an array, with the car's **real gear count**
-      (a Fiat is a 4-speed `[3.25, 2.07, 1.30, 0.87]`; a G63 a 9-speed). Must be **strictly descending**
-      (1st is numerically largest). Engine→wheel ratio in gear g = `gearRatios[g]·finalDrive`.
-- [ ] `reverseRatio` (amt/manual) — reverse gear ratio.
-- [ ] `finalDrive` (amt/manual) — tune it so the car reaches its real (drag-limited) top speed without
-      being **gear-limited**: top speed ≈ `redlineRpm` in top gear, `v = ω_wheel · r` with
+Choose `gearbox: "amt" | "manual" | "reduction" | "slushbox"`. The **slush box** is the real
+torque-converter automatic (use it for autos that should creep, freewheel-coast, and never lug the
+engine — buses, big autos); the **amt** is an automated *manual* (a robot working a friction clutch).
+- [ ] `gearRatios` (amt/manual/slushbox) — the forward-gear ratios as an array, with the car's **real
+      gear count** (a Fiat is a 4-speed `[3.25, 2.07, 1.30, 0.87]`; a G63 a 9-speed). Must be **strictly
+      descending** (1st is numerically largest). Engine→wheel ratio in gear g = `gearRatios[g]·finalDrive`.
+- [ ] `reverseRatio` (amt/manual/slushbox) — reverse gear ratio.
+- [ ] `finalDrive` (amt/manual/slushbox) — tune it so the car reaches its real (drag-limited) top speed
+      without being **gear-limited**: top speed ≈ `redlineRpm` in top gear, `v = ω_wheel · r` with
       `ω_wheel = ω_engine / (topGear·finalDrive)`. If the car tops out well below redline-in-top, it's
       drag-limited (fine); if it hits redline in top below its real top speed, lengthen the gearing.
 - [ ] `reductionRatio` (reduction/EV only) — the single fixed motor→wheel ratio.
 - [ ] `clutchMaxTorque` (manual + amt) — sized to the engine, ~1.5–2× `peakTorque`. The default 650 Nm
-      on a 39 Nm engine grabs so hard it stalls the engine on launch. (Clutchless/reduction ignores it.)
-- [ ] `upshiftRpm`, `downshiftRpm` (amt) — where the auto box shifts. If left at the default 6500/2700,
-      an engine that redlines below 6500 (a bus, a diesel) **never upshifts.** Set even on manual presets
-      so they still behave if the user switches them to AMT.
+      on a 39 Nm engine grabs so hard it stalls the engine on launch. (Clutchless/reduction **and the
+      slush box** ignore it — a converter has no friction clutch.)
+- [ ] `upshiftRpm`, `downshiftRpm` (amt + slushbox) — where the auto box shifts. If left at the default
+      6500/2700, an engine that redlines below 6500 (a bus, a diesel) **never upshifts.** Set even on
+      manual presets so they still behave if the user switches them to AMT. (Both boxes shift on road
+      speed; the slush box's lock-up clutch carries it through the converter's coupling point.)
+- [ ] **Slush-box converter** (slushbox only): `stallSpeedRpm` — where the engine settles at WOT against
+      a held turbine (launch punch; a low-revving diesel ~1600, a petrol V8 ~2200–2600; **must sit between
+      idle and redline**). `stallTorqueRatio` — torque multiplication at stall, ~1.8–2.2:1 (**≥ 1**).
+      `couplingSR` (~0.86) — speed ratio where multiplication fades to 1:1. `lockupMinGear` (~2),
+      `lockupSpeed` (m/s) — the lock-up clutch only closes above these, in a cruise gear, once the
+      converter has reached the coupling point (so it ties rigidly with no speed jump). `overrunBraking`
+      (0–1, ~0.6) — lift-off engine braking through the converter (0 = free-wheel coast; the fluid slip
+      keeps it below a manual's). Leaving these at the defaults is usually fine; set `stallSpeedRpm`/
+      `stallTorqueRatio` to match the engine's character. NB a converter **cannot stall the engine** — it
+      idles in gear and creeps (the engine is floored at idle on the fluid-coupled path).
 
 ### 7. Drive layout
 - [ ] `drive: "RWD" | "FWD" | "AWD"`. Must match the real car AND the weight split (a FWD car is

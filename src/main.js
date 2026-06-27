@@ -207,7 +207,7 @@ function createInputDisplay() {
       vBrk.textContent = b + "%";
       fClu.style.height = cl + "%";
       vClu.textContent = cl + "%";
-      cluCol.style.display = tx.clutchless ? "none" : ""; // only a truly clutchless box hides it
+      cluCol.style.display = tx.coupling === "clutch" ? "" : "none"; // shown only for a friction-clutch box (manual/AMT); a converter or rigid EV reduction has none
       fHbk.style.height = hb + "%";
       vHbk.textContent = hb + "%";
 
