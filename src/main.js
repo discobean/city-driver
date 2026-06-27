@@ -17,6 +17,7 @@ const gearEl = document.getElementById("gear");
 const groundEl = document.getElementById("ground");
 const indTcEl = document.getElementById("ind-tc");
 const indAbsEl = document.getElementById("ind-abs");
+const indEscEl = document.getElementById("ind-esc");
 const indStallEl = document.getElementById("ind-stall");
 const telemetryEl = document.getElementById("telemetry");
 const helpEl = document.getElementById("help");
@@ -315,8 +316,10 @@ function updateHud(dt = 1 / 60) {
   if (vehicle.shifting) gearEl.classList.remove("shifted");
   indTcEl.classList.toggle("on", vehicle.tcActive);
   indAbsEl.classList.toggle("on", vehicle.absActive);
+  indEscEl.classList.toggle("on", vehicle.escActive);
   indTcEl.classList.toggle("armed", vehicle.cfg.tcAmount > 0);
   indAbsEl.classList.toggle("armed", vehicle.cfg.absAmount > 0);
+  indEscEl.classList.toggle("armed", vehicle.cfg.escAmount > 0);
 
   // Engine stall / ignition state -- capability-driven. The UI asks the powerplant
   // what it has: an EV motor has no starter and no ignition (and never stalls), so

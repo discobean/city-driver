@@ -22,6 +22,7 @@
 
 import { Vehicle } from "../src/vehicle.js";
 import { PHYSICS_DT } from "../src/config.js";
+import { applyPreset, lintPreset, PRESETS } from "../src/presets.js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -51,6 +52,24 @@ const SCENARIOS = [
   { name: "ice",       file: "golden-ice.json",       setup: (v) => v.setTerrain("ice") },
   { name: "fwd",       file: "golden-fwd.json",        setup: (v) => v.setLayout("FWD") },
   { name: "awd",       file: "golden-awd.json",        setup: (v) => v.setLayout("AWD") },
+  // Aids ON: the cornering + handbrake phases provoke ESC (and TC/ABS), so the
+  // electronics path -- nothing else exercises it -- is itself golden-gated.
+  { name: "esc",       file: "golden-esc.json",        setup: (v) => { v.cfg.tcAmount = 0.6; v.cfg.absAmount = 0.6; v.cfg.escAmount = 0.6; } },
+  // EV driveline: electric motor + single-speed reduction box. Bakes the rigid
+  // clutchless single-ratio path (motor torque from a standstill, regen off-throttle)
+  // -- nothing else exercises the reduction gearbox.
+  { name: "ev",        file: "golden-ev.json",         setup: (v) => { v.setPowerplant("motor"); v.setGearbox("reduction"); } },
+  // Vehicle PRESETS: each locks one real car's full dimension + inertia + drivetrain
+  // package. The auto/EV boxes (model3/r8/veyron/g63/bus) drive the script; the manual
+  // boxes (golf/fiat) start in neutral, so their trace mainly locks the dimension ->
+  // static-load mapping (mass, wheelbase, balance, per-axle track). All deterministic.
+  { name: "p_model3", file: "golden-p-model3.json",   setup: (v) => applyPreset("model3", v) },
+  { name: "p_r8",     file: "golden-p-r8.json",       setup: (v) => applyPreset("r8", v) },
+  { name: "p_veyron", file: "golden-p-veyron.json",   setup: (v) => applyPreset("veyron", v) },
+  { name: "p_golf",   file: "golden-p-golf.json",     setup: (v) => applyPreset("golf_gti", v) },
+  { name: "p_fiat",   file: "golden-p-fiat.json",     setup: (v) => applyPreset("fiat126", v) },
+  { name: "p_g63",    file: "golden-p-g63.json",      setup: (v) => applyPreset("g63", v) },
+  { name: "p_bus",    file: "golden-p-bus.json",      setup: (v) => applyPreset("volvo_bus", v) },
 ];
 
 function runTrace(setup) {
@@ -142,6 +161,22 @@ for (const sc of SCENARIOS) {
   }
   console.error(`FAIL [${sc.name}] ${firstDiff(JSON.parse(readFileSync(path, "utf8")), trace)}`);
   failed = true;
+}
+
+// Preset physical-sanity lint (always, alongside the invariants): a preset that forgot a
+// scale-coupled value (engineBraking / clutch / shift points / drag) and would misbehave fails
+// HERE, before it can be shipped. See src/presets.js lintPreset + docs/adding-a-vehicle.md.
+for (const p of PRESETS) {
+  if (p.name === "custom") continue; // no-op preset
+  const v = new Vehicle(0, 0, 0);
+  applyPreset(p.name, v);
+  const issues = lintPreset(v);
+  if (issues.length) {
+    for (const m of issues) console.error(`FAIL [preset:${p.name}] ${m}`);
+    failed = true;
+  } else {
+    console.log(`OK   [preset:${p.name}] sane`);
+  }
 }
 
 process.exit(failed ? 1 : 0);

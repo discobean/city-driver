@@ -1,0 +1,227 @@
+// HOW TO ADD A CAR: see docs/adding-a-vehicle.md. A preset MUST set every parameter
+// coupled to the engine or the vehicle's scale (engineBraking, clutchMaxTorque, AMT
+// shift points, drag CdA/Crr, dynamicIndex, ...) -- leaving one at its reference-car
+// default causes physically wrong or broken behaviour (e.g. negative torque -> won't
+// drive). lintPreset() below is the automated guard; `node tools/replay.mjs --check`
+// runs it over every preset.
+//
+import { DEFAULTS } from "./vehicle.js";
+//
+// Vehicle presets: one-tap "sane defaults" for real cars, on the same module/
+// registry pattern as everything else. Each entry's apply(vehicle) sets the cfg
+// scalars (dimensions, mass, yaw inertia, engine/motor spec, ratios) AND swaps the
+// powerplant / gearbox / drive layout, then relayout()s so the geometry + inertia +
+// loads all follow. "Custom" is a no-op (keeps whatever you currently have) and is
+// listed LAST. Figures are real-world (kerb mass, wheelbase, front/rear track,
+// length); CG height and the front/rear weight split are best-estimate.
+//
+// Geometry key meanings (see vehicle.js DEFAULTS):
+//   cgToFrontAxle / cgToRearAxle  CG -> axle distances; sum = wheelbase. The FRONT
+//                                 static load share = cgToRearAxle / wheelbase.
+//   cgToFront / cgToRear          CG -> bumper distances (visual); sum = body length.
+//   frontTrack / rearTrack        per-axle L/R wheel spacing.
+//   dynamicIndex                  yaw inertia: Izz = mass * cgToFrontAxle * cgToRearAxle * DI.
+//
+// A preset sets a COMPLETE set of the keys it cares about, so switching between
+// presets never leaves a stale value from the previous one.
+
+// Apply a flat override object + the module selections, then rebuild geometry.
+// CLEAN SLATE: reset to DEFAULTS first, THEN apply the preset's overrides -- so a key
+// this preset doesn't set lands on the default, never on a leftover from the previously
+// loaded preset (load a 9-speed then an EV and the EV must not keep the 9-speed's ratios).
+// The driver-aid settings are the user's preference, so they carry across a preset load.
+function set(v, over, { powerplant, gearbox, drive }) {
+  const aids = { tcAmount: v.cfg.tcAmount, absAmount: v.cfg.absAmount, escAmount: v.cfg.escAmount, escUndersteer: v.cfg.escUndersteer };
+  Object.assign(v.cfg, DEFAULTS, over, aids);
+  v.cfg.gearRatios = [...v.cfg.gearRatios]; // fresh array -- never alias DEFAULTS' (when `over` omits it)
+  v.setPowerplant(powerplant);
+  v.setGearbox(gearbox);
+  v.setLayout(drive);
+  v.relayout(); // recompile layout + inertia + static loads from the new dimensions
+}
+
+export const PRESETS = [
+  // Electric performance sedan: dual-motor AWD, single-speed reduction, low CG
+  // (battery floor) and low yaw inertia (mass centred). ~3.1 s 0-100.
+  { name: "model3", label: "Tesla Model 3 Performance", apply: (v) => set(v, {
+      mass: 1850, dynamicIndex: 0.80,
+      cgToFrontAxle: 1.466, cgToRearAxle: 1.409, cgToFront: 2.306, cgToRear: 2.389,
+      halfWidth: 0.925, frontTrack: 1.58, rearTrack: 1.58, cgHeight: 0.47,
+      peakTorque: 660, peakPowerKw: 377, redlineRpm: 18000, evRegen: 60, flywheelMass: 8,
+      reductionRatio: 9.0,
+      airResist: 0.312, rollResist: 1.5, rollStatic: 153, // aero CdA 0.51 (very slippery), Crr 0.012
+      // EV: clutchless single-speed, so engineBraking / clutchMaxTorque / shift points are
+      // all unused (the motor regen-brakes via evRegen above).
+    }, { powerplant: "motor", gearbox: "reduction", drive: "AWD" }) },
+
+  // Mid-engine V10 supercar: rear-biased AND mass-centred (V10 behind the cabin), so
+  // the LOWEST yaw inertia of the set; wide tracks (front slightly wider), high-revving, quattro.
+  { name: "r8", label: "Audi R8 V10 quattro", apply: (v) => set(v, {
+      mass: 1660, dynamicIndex: 0.70,
+      cgToFrontAxle: 1.511, cgToRearAxle: 1.140, cgToFront: 2.30, cgToRear: 2.13,
+      halfWidth: 0.97, frontTrack: 1.638, rearTrack: 1.595, cgHeight: 0.49,
+      peakTorque: 560, peakTorqueRpm: 6500, peakPowerKw: 419, peakPowerRpm: 8000, redlineRpm: 8700,
+      idleRpm: 900, flywheelMass: 9, finalDrive: 3.59,
+      gearRatios: [3.133, 2.588, 1.880, 1.140, 0.898, 0.884, 0.653], reverseRatio: 2.75, // real 7-speed S tronic
+      engineBraking: 26, clutchMaxTorque: 850, upshiftRpm: 8400, downshiftRpm: 3900,
+      airResist: 0.441, rollResist: 1.5, rollStatic: 166, // CdA 0.72, Crr 0.013
+    }, { powerplant: "engine", gearbox: "amt", drive: "AWD" }) },
+
+  // Quad-turbo W16 hypercar: huge low-end torque, AWD, very wide.
+  { name: "veyron", label: "Bugatti Veyron 16.4", apply: (v) => set(v, {
+      mass: 1888, dynamicIndex: 0.85,
+      cgToFrontAxle: 1.490, cgToRearAxle: 1.220, cgToFront: 2.29, cgToRear: 2.17,
+      halfWidth: 0.999, frontTrack: 1.715, rearTrack: 1.618, cgHeight: 0.50,
+      peakTorque: 1250, peakTorqueRpm: 3000, peakPowerKw: 736, peakPowerRpm: 6000, redlineRpm: 6500,
+      idleRpm: 900, flywheelMass: 14, finalDrive: 2.43,
+      // Real 7-speed DSG ratios. The Veyron is AWD with a 0.71 transfer ratio and ~0.36 m tyres; this
+      // sim uses one final drive and a fixed 0.32 m wheel, so finalDrive is tuned to 2.43 (vs the real
+      // 3.64) to land its true ~407 km/h top end instead of being gear-capped. (Per-vehicle wheel
+      // radius would let us use the real 3.64 -- a future refinement.)
+      gearRatios: [3.176, 2.263, 1.667, 1.290, 1.057, 0.878, 0.795], reverseRatio: 3.579,
+      engineBraking: 40, clutchMaxTorque: 1900, upshiftRpm: 6200, downshiftRpm: 2900,
+      airResist: 0.459, rollResist: 1.5, rollStatic: 179, // CdA 0.75, Crr 0.014
+    }, { powerplant: "engine", gearbox: "amt", drive: "AWD" }) },
+
+  // Hot hatch: front-heavy FWD, torquey turbo four, manual.
+  { name: "golf_gti", label: "VW Golf GTI", apply: (v) => set(v, {
+      mass: 1376, dynamicIndex: 0.82,
+      cgToFrontAxle: 1.026, cgToRearAxle: 1.605, cgToFront: 1.896, cgToRear: 2.375,
+      halfWidth: 0.90, frontTrack: 1.539, rearTrack: 1.516, cgHeight: 0.55,
+      peakTorque: 350, peakTorqueRpm: 1900, peakPowerKw: 169, peakPowerRpm: 5300, redlineRpm: 6500,
+      idleRpm: 850, flywheelMass: 10, finalDrive: 3.235,
+      // Real 6-speed manual. The Mk7 GTI uses TWO final drives (3.235 for gears 1-4, 2.619 for 5-6);
+      // we fold that into a single final by scaling 5th/6th by 2.619/3.235 (so 5th 1.103->0.893,
+      // 6th 0.912->0.738), which gives the same engine->wheel ratio per gear and stays descending.
+      gearRatios: [3.769, 2.087, 1.469, 1.087, 0.893, 0.738], reverseRatio: 4.549,
+      engineBraking: 22, clutchMaxTorque: 520, upshiftRpm: 5700, downshiftRpm: 2700,
+      airResist: 0.404, rollResist: 1.5, rollStatic: 166, // CdA 0.66, Crr 0.013
+    }, { powerplant: "engine", gearbox: "manual", drive: "FWD" }) },
+
+  // Rear-engine city car: tiny, light, narrow, rear-biased, RWD manual.
+  { name: "fiat126", label: "Fiat 126p", apply: (v) => set(v, {
+      mass: 600, dynamicIndex: 0.80,
+      cgToFrontAxle: 1.104, cgToRearAxle: 0.736, cgToFront: 1.604, cgToRear: 1.446,
+      halfWidth: 0.689, frontTrack: 1.146, rearTrack: 1.198, cgHeight: 0.50,
+      peakTorque: 39, peakTorqueRpm: 3000, peakPowerKw: 17, peakPowerRpm: 4500, redlineRpm: 5500,
+      idleRpm: 850, flywheelMass: 6, finalDrive: 4.875,
+      gearRatios: [3.250, 2.066, 1.300, 0.871], reverseRatio: 4.024, // real 4-speed (8/39 = 4.875 final)
+      // Tiny engine -> tiny coupled values: a 22 Nm/krpm engine-braking debit (the default,
+      // sized for a 254 kW car) would exceed this engine's whole output. The clutch is sized
+      // to ~2x the engine, not the 650 Nm default.
+      engineBraking: 5, clutchMaxTorque: 75, upshiftRpm: 4900, downshiftRpm: 2300,
+      airResist: 0.386, rollResist: 1.0, rollStatic: 153, // CdA 0.63 (tiny frontal area), Crr 0.012.
+      // The DEFAULT drag (airResist 0.5, rollResist 9) is sized for a 1300 kg car and would cap this
+      // 17 kW car at ~80 km/h; with its real CdA it reaches its true ~105 km/h.
+    }, { powerplant: "engine", gearbox: "manual", drive: "RWD" }) },
+
+  // Body-on-frame off-roader: heavy, TALL CG (tip-prone), big V8, AWD.
+  { name: "g63", label: "Mercedes-AMG G63", apply: (v) => set(v, {
+      mass: 2560, dynamicIndex: 0.95,
+      cgToFrontAxle: 1.358, cgToRearAxle: 1.532, cgToFront: 2.208, cgToRear: 2.612,
+      halfWidth: 0.992, frontTrack: 1.654, rearTrack: 1.654, cgHeight: 0.80,
+      peakTorque: 850, peakTorqueRpm: 2500, peakPowerKw: 430, peakPowerRpm: 6000, redlineRpm: 6500,
+      idleRpm: 700, flywheelMass: 16, finalDrive: 3.45,
+      gearRatios: [5.35, 3.24, 2.25, 1.64, 1.21, 1.00, 0.86, 0.72, 0.60], reverseRatio: 4.80, // real 9-speed 9G-TRONIC
+      engineBraking: 34, clutchMaxTorque: 1300, upshiftRpm: 6000, downshiftRpm: 2700,
+      airResist: 0.943, rollResist: 2.0, rollStatic: 191, // CdA 1.54 (a brick), Crr 0.015 (off-road tyres)
+    }, { powerplant: "engine", gearbox: "amt", drive: "AWD" }) },
+
+  // 12 m city bus: huge mass + wheelbase, very tall CG, low-revving diesel, RWD.
+  { name: "volvo_bus", label: "Volvo City Bus (12 m)", apply: (v) => set(v, {
+      mass: 13500, dynamicIndex: 1.0,
+      cgToFrontAxle: 3.934, cgToRearAxle: 2.026, cgToFront: 6.634, cgToRear: 5.366,
+      halfWidth: 1.275, frontTrack: 2.10, rearTrack: 1.85, cgHeight: 1.10,
+      peakTorque: 1200, peakTorqueRpm: 1200, peakPowerKw: 235, peakPowerRpm: 2200, redlineRpm: 2500,
+      idleRpm: 600, engineBraking: 60, flywheelMass: 28, finalDrive: 6.2,
+      // Real ZF EcoLife 6-speed (city-bus auto); the axle ratio (~6.2) lives in the bus, not the box.
+      gearRatios: [3.36, 1.91, 1.42, 1.00, 0.72, 0.62], reverseRatio: 4.24, // box-side reverse (the ZF
+      // datasheet's 9.84 includes the converter+axle; the forward gears are box-side, so reverse is too)
+      clutchMaxTorque: 1900, upshiftRpm: 2300, downshiftRpm: 1200,
+      airResist: 2.940, rollResist: 3.0, rollStatic: 102, // CdA 4.8 (12 m slab), Crr 0.008 (truck tyres)
+    }, { powerplant: "engine", gearbox: "amt", drive: "RWD" }) },
+
+  // Keep whatever you have -- so you can start from the current setup and tweak.
+  { name: "custom", label: "Custom", apply: () => {} },
+];
+
+export function applyPreset(name, vehicle) {
+  const p = PRESETS.find((x) => x.name === name);
+  if (p) p.apply(vehicle);
+}
+
+const RPM = 60 / (2 * Math.PI);
+
+// Physical-sanity gate for a single preset, applied to a fresh vehicle. Catches the
+// failure modes that "forgot to set a coupled param" produces (see docs/adding-a-vehicle.md):
+// negative net torque (engineBraking too big for the engine), a clutch that can't hold the
+// engine, an AMT that never upshifts, or zero/absurd drag. Returns a list of problem strings
+// (empty = healthy). No I/O; the engine probe saves+restores the crank speed, so it does not
+// perturb the vehicle (safe to call on a throwaway or a live one).
+export function lintPreset(v) {
+  const c = v.cfg, problems = [];
+  const isEV = v.powerplantName === "motor";
+
+  if (!(c.dynamicIndex >= 0.5 && c.dynamicIndex <= 1.3)) problems.push(`dynamicIndex ${c.dynamicIndex} out of [0.5, 1.3]`);
+  if (!(c.airResist > 0 && c.airResist < 6)) problems.push(`airResist ${c.airResist} implausible (set it from CdA: 0.6125*CdA)`);
+  if (!(c.rollStatic > 0)) problems.push(`rollStatic ${c.rollStatic} <= 0 (set it from Crr: Crr*12753)`);
+  if (!(c.rollResist >= 0 && c.rollResist < 12)) problems.push(`rollResist ${c.rollResist} implausible (small linear term, ~1-3; the default 9 caps a small car's top speed)`);
+  if (isEV) {
+    // EV: clutchless single-speed -> no engine braking / clutch / shift points, but it DOES need a reduction.
+    if (!(c.reductionRatio > 0)) problems.push(`reductionRatio ${c.reductionRatio} <= 0 -- the EV needs a fixed reduction`);
+    // Regen braking must OPPOSE the rotation in BOTH directions. If it has a fixed sign, a
+    // backward-rolling EV (spun around while still in D) gets pushed faster backward -> runaway.
+    if (c.evRegen > 0) {
+      const saved = v.powerplant.engineOmega;
+      v.powerplant.engineOmega = -100; // rolling backward
+      v.powerplant.update({ throttle: 0, tcCut: 1 }, 1 / 480);
+      const backRegen = v.powerplant.torque();
+      v.powerplant.engineOmega = saved;
+      if (!(backRegen > 0)) problems.push(`regen torque is ${backRegen.toFixed(0)} Nm when rolling backward -- it must be POSITIVE (oppose the rotation), else the EV runs away in reverse`);
+    }
+    return problems;
+  }
+
+  // The engine must make solidly positive net torque at WOT near its torque peak (catches a
+  // zeroed / broken torque curve, or peakTorque ~0). Engine braking is gated off at WOT, so this
+  // no longer reflects engineBraking -- that is checked separately below.
+  if (!(c.peakTorqueRpm < c.redlineRpm)) problems.push(`peakTorqueRpm ${c.peakTorqueRpm} >= redline ${c.redlineRpm}`);
+  // Probe BELOW the redline so the rev limiter (which latches at rpm >= redline and would zero the
+  // torque) can't give a phantom "broken curve" reading for a healthy engine.
+  const probeRpm = Math.min(c.peakTorqueRpm, c.redlineRpm - c.revBounce - 1);
+  const savedOmega = v.powerplant.engineOmega;
+  v.powerplant.engineOmega = probeRpm / RPM;
+  v.powerplant.update({ throttle: 1, tcCut: 1 }, 1 / 480);
+  const wotTq = v.powerplant.torque();
+  v.powerplant.engineOmega = savedOmega; // restore -> non-mutating
+  if (!(wotTq > 0.5 * c.peakTorque)) {
+    problems.push(`net WOT torque ${wotTq.toFixed(0)} Nm at ${probeRpm} rpm is far below peakTorque ${c.peakTorque} -- broken torque curve`);
+  }
+  // engineBraking must be sized to the engine: the OFF-throttle overrun drag at redline must not
+  // exceed peakTorque (else the engine brakes harder than it drives). This is the proportionality
+  // guard for the Fiat class of bug -- a big-engine engineBraking default on a tiny engine.
+  const overrunAtRedline = c.engineBraking * (c.redlineRpm / 1000);
+  if (!(overrunAtRedline <= c.peakTorque)) {
+    problems.push(`engineBraking ${c.engineBraking} too high: overrun drag at redline (${overrunAtRedline.toFixed(0)} Nm) exceeds peakTorque ${c.peakTorque}`);
+  }
+  // Geared boxes (manual + amt) need a sane forward-ratio set: non-empty, all positive, and
+  // strictly descending (1st is the tallest-pulling = numerically largest). Reverse > 0.
+  const gr = c.gearRatios;
+  if (!Array.isArray(gr) || gr.length < 1) problems.push(`gearRatios must be a non-empty array`);
+  else {
+    if (gr.some((r) => !(r > 0))) problems.push(`gearRatios must all be > 0`);
+    if (gr.some((r, i) => i > 0 && !(r < gr[i - 1]))) problems.push(`gearRatios must be strictly descending (1st highest): [${gr.join(", ")}]`);
+  }
+  if (!(c.reverseRatio > 0)) problems.push(`reverseRatio ${c.reverseRatio} must be > 0`);
+
+  // The clutch must hold the engine's torque (manual + amt). Reduction is clutchless.
+  if (v.transmission.hasClutch || v.gearboxName === "amt") {
+    if (!(c.clutchMaxTorque >= c.peakTorque)) problems.push(`clutchMaxTorque ${c.clutchMaxTorque} < peakTorque ${c.peakTorque} -- the clutch will slip perpetually`);
+  }
+  // An AMT must upshift before the redline, and downshift below the upshift.
+  if (v.gearboxName === "amt") {
+    if (!(c.upshiftRpm < c.redlineRpm)) problems.push(`upshiftRpm ${c.upshiftRpm} >= redline ${c.redlineRpm} -- the AMT never upshifts`);
+    if (!(c.downshiftRpm < c.upshiftRpm)) problems.push(`downshiftRpm ${c.downshiftRpm} >= upshiftRpm ${c.upshiftRpm}`);
+  }
+  return problems;
+}

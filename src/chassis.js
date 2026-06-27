@@ -43,17 +43,29 @@ function transferScalars(c, ax, ay, L) {
   const staticF = (c.mass * GRAVITY * c.cgToRearAxle) / L; // front axle carries the rear lever arm
   const staticR = (c.mass * GRAVITY * c.cgToFrontAxle) / L;
   const longXfer = (c.mass * ax * c.cgHeight) / L; // m*ax*h/L, +accel loads rear
-  const latTotal = (c.mass * ay * c.cgHeight) / c.trackWidth; // m*ay*h/t, the FIXED lateral total
-  return { staticF, staticR, longXfer, latTotal };
+  // Lateral: the roll couple m*ay*h is reacted across each axle's OWN track. We
+  // carry it as ONE scalar referenced to the MEAN track (so the sprung chassis lags
+  // a single quantity, and at equal tracks this is exactly the legacy m*ay*h/t),
+  // then rescale to each axle at assembly by scaleF/scaleR = mean/(axle track). At
+  // equal tracks both scales are exactly 1.0 -> byte-identical with the old single
+  // total; when the tracks differ, each axle's transfer becomes (its couple
+  // share)/(its own track), which is the real per-axle physics.
+  const meanTrack = (c.frontTrack + c.rearTrack) / 2;
+  const latTotal = (c.mass * ay * c.cgHeight) / meanTrack; // m*ay*h / mean track
+  const scaleF = meanTrack / c.frontTrack;
+  const scaleR = meanTrack / c.rearTrack;
+  return { staticF, staticR, longXfer, latTotal, meanTrack, scaleF, scaleR };
 }
 
 // Assemble the 4 loads from the static base + a longitudinal couple (split
 // 0.5/0.5 over the wheelbase) + a lateral couple (split kappaF / 1-kappaF
-// front/rear). The lateral shift is ONE scalar split once, so it can never
-// inflate the fixed total; the +/- pairs cancel so sum == m*g for any input.
-function buildLoads(staticF, staticR, longShift, latShift, kappaF) {
-  const latF = latShift * kappaF;
-  const latR = latShift * (1 - kappaF);
+// front/rear, then each axle's share rescaled across its own track by scaleF/scaleR).
+// The lateral shift is ONE scalar split once, so it can never inflate the fixed
+// total; the +/- pairs cancel so each axle's pair sums to its static+long share and
+// the grand total stays m*g for any input.
+function buildLoads(staticF, staticR, longShift, latShift, kappaF, scaleF, scaleR) {
+  const latF = latShift * kappaF * scaleF;       // front couple share, across the FRONT track
+  const latR = latShift * (1 - kappaF) * scaleR; // rear couple share, across the REAR track
   const longF = -0.5 * longShift; // front lightens under accel
   const longR = +0.5 * longShift; // rear squats
   return [
@@ -81,8 +93,8 @@ export class RigidChassis extends Chassis {
   computeLoads(ax, ay) {
     const c = this.cfg;
     const L = c.cgToFrontAxle + c.cgToRearAxle;
-    const { staticF, staticR, longXfer, latTotal } = transferScalars(c, ax, ay, L);
-    return buildLoads(staticF, staticR, longXfer, latTotal, c.latXferDistF);
+    const { staticF, staticR, longXfer, latTotal, scaleF, scaleR } = transferScalars(c, ax, ay, L);
+    return buildLoads(staticF, staticR, longXfer, latTotal, c.latXferDistF, scaleF, scaleR);
   }
   get name() { return "rigid"; }
   get label() { return "Rigid (quasi-static)"; }
@@ -117,7 +129,7 @@ export class SprungChassis extends Chassis {
   computeLoads(ax, ay, h) {
     const c = this.cfg;
     const L = c.cgToFrontAxle + c.cgToRearAxle;
-    const { staticF, staticR, longXfer, latTotal } = transferScalars(c, ax, ay, L);
+    const { staticF, staticR, longXfer, latTotal, meanTrack, scaleF, scaleR } = transferScalars(c, ax, ay, L);
 
     // Semi-implicit update with implicit damping (denominator always > 1 ->
     // unconditionally stable): gdot = (gdot + h*w^2*(target-g)) / (1 + h*2*zeta*w).
@@ -134,10 +146,10 @@ export class SprungChassis extends Chassis {
     // the roll gradient. At steady state gLat = m*ay*h_cg/t, so this is exactly
     // rollGradient * (ay/g); during the transient it lags with the load.
     const k = c.rollGradient / (c.mass * c.cgHeight * GRAVITY);
-    this._phi = k * this.gLat * c.trackWidth;
+    this._phi = k * this.gLat * meanTrack;
     this._theta = k * this.gLong * L;
 
-    return buildLoads(staticF, staticR, this.gLong, this.gLat, c.rollStiffFrac);
+    return buildLoads(staticF, staticR, this.gLong, this.gLat, c.rollStiffFrac, scaleF, scaleR);
   }
   get rollAngle() { return this._phi; }
   get pitchAngle() { return this._theta; }
@@ -182,7 +194,10 @@ export class SuspendedChassis extends Chassis {
   // algebra (and an Array alloc) every substep.
   _ensureConstants() {
     const c = this.cfg, N = this.layout.wheelCount, m = c.mass;
-    const L = this.layout.wheelBase, W = c.trackWidth, H = 2 * c.cgHeight;
+    // Per-corner roll moments come from the real wheel positions (this.pos, which
+    // carry each axle's own track); only the body inertia box needs a single width,
+    // so it uses the MEAN track. The sig keys on W so it recomputes when mean changes.
+    const L = this.layout.wheelBase, W = (c.frontTrack + c.rearTrack) / 2, H = 2 * c.cgHeight;
     const sig = `${m},${c.rideFreq},${c.rideZeta},${c.cgHeight},${W},${c.cgToRearAxle},${c.cgToFrontAxle},${L}`;
     if (sig === this._sig) return;
     this._sig = sig;

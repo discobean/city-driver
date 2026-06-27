@@ -142,11 +142,11 @@ const CATCH_FRAC = 0.55; // ~495 rpm at 900 idle
 // UI control descriptors (the tuning panel renders them generically). The keys
 // live in the vehicle config but are conceptually owned by the powerplant.
 const ENGINE_CONTROLS = [
-  { key: "peakTorque", label: "Peak torque", min: 150, max: 900, step: 10, fmt: (v) => `${v} Nm` },
-  { key: "peakTorqueRpm", label: "Peak torque @", min: 2500, max: 6500, step: 100, fmt: (v) => `${v} rpm` },
-  { key: "peakPowerKw", label: "Peak power", min: 50, max: 600, step: 5, fmt: (v) => `${v} kW` },
-  { key: "peakPowerRpm", label: "Peak power @", min: 4000, max: 8500, step: 100, fmt: (v) => `${v} rpm` },
-  { key: "redlineRpm", label: "Redline", min: 5000, max: 9000, step: 100, fmt: (v) => `${v} rpm` },
+  { key: "peakTorque", label: "Peak torque", min: 150, max: 1300, step: 10, fmt: (v) => `${v} Nm` },
+  { key: "peakTorqueRpm", label: "Peak torque @", min: 1000, max: 6500, step: 100, fmt: (v) => `${v} rpm` },
+  { key: "peakPowerKw", label: "Peak power", min: 50, max: 800, step: 5, fmt: (v) => `${v} kW` },
+  { key: "peakPowerRpm", label: "Peak power @", min: 2000, max: 8500, step: 100, fmt: (v) => `${v} rpm` },
+  { key: "redlineRpm", label: "Redline", min: 2000, max: 9000, step: 100, fmt: (v) => `${v} rpm` },
   { key: "revBounce", label: "Limiter bounce", min: 0, max: 800, step: 25, fmt: (v) => (v === 0 ? "hard" : `${v} rpm`) },
   { key: "flywheelMass", label: "Flywheel", min: 3, max: 28, step: 0.5, fmt: (v) => `${v.toFixed(1)} kg` },
   { key: "idleRpm", label: "Idle", min: 600, max: 1400, step: 25, fmt: (v) => `${v} rpm` },
@@ -273,7 +273,13 @@ export class CombustionEngine extends Powerplant {
         s.throttle > 0 ? s.throttle * c.peakTorque * curveLookup(rpm, this.curve) * revLimit * (s.tcCut ?? 1) : 0;
       // Idle governor: limited authority to hold idle (so a clutch dump stalls).
       const idleGov = this.engineOmega < idle ? Math.min(IDLE_AUTHORITY, 80 * (idle - this.engineOmega)) : 0;
-      this._torque = driveNm + idleGov - c.engineBraking * (rpm / 1000);
+      // Engine braking is an OFF-THROTTLE phenomenon -- pumping work against a (partly)
+      // closed throttle, near-zero at WOT when the butterfly is open. So gate the drag
+      // by (1 - throttle): full when coasting, none at WOT. The published peakTorque is
+      // already the NET dyno figure, so nothing extra is subtracted at full throttle --
+      // subtracting a fixed term there (the old bug) under-powers small engines into
+      // NEGATIVE net torque (e.g. a 39 Nm engine vs a 22 Nm/krpm default debit).
+      this._torque = driveNm + idleGov - c.engineBraking * (1 - s.throttle) * (rpm / 1000);
     } else {
       // Stalled: no combustion, just pumping losses.
       this._torque = -c.engineBraking * (rpm / 1000) * 0.4;
@@ -359,7 +365,11 @@ export class ElectricMotor extends Powerplant {
       const lim = rpm >= c.redlineRpm ? 0 : 1; // hard rev cap (no fuel-cut bounce)
       this._torque = s.throttle * c.peakTorque * curveLookup(rpm, this.curve) * lim * (s.tcCut ?? 1);
     } else {
-      this._torque = -(c.evRegen ?? 0) * (rpm / 1000); // regenerative braking off-throttle
+      // Regenerative braking off-throttle -- it must OPPOSE the rotation, so the sign
+      // follows the SIGNED crank speed, not |rpm|. (With |rpm| a backward-rolling EV --
+      // e.g. spun around while still in D -- got a braking torque in its own direction
+      // of travel, which fed back and ran the speed away to absurd values.)
+      this._torque = -(c.evRegen ?? 0) * ((this.engineOmega * RPM) / 1000);
     }
   }
   dynoCurve() { this._refreshCurve(); return this.curve; }

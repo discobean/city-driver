@@ -6,20 +6,20 @@
 // chassis / driveline / tyre. PURE DATA: no physics here.
 //
 // The car's geometry still lives in the global config (cgToFrontAxle /
-// cgToRearAxle / trackWidth), so the existing tuning sliders keep mutating the
-// same numbers; the spec just reads them. Wheel order is axles front->rear, then
-// left(+y) then right(-y) -- so the 2-axle car compiles to EXACTLY
-// 0=FL, 1=FR, 2=RL, 3=RR, reproducing the old hard-coded positions bit-for-bit.
+// cgToRearAxle, and a per-axle frontTrack / rearTrack), so the existing tuning
+// sliders keep mutating the same numbers; the spec just reads them. Wheel order is
+// axles front->rear, then left(+y) then right(-y) -- so the 2-axle car compiles to
+// EXACTLY 0=FL, 1=FR, 2=RL, 3=RR, reproducing the old hard-coded positions.
 
-// The default car as a 2-axle spec, built from the live config.
+// The default car as a 2-axle spec, built from the live config. Track is PER-AXLE
+// (front and rear can differ), carried on each axle.
 export function carSpec(cfg) {
   return {
     id: "car",
     label: "Car",
-    trackWidth: cfg.trackWidth,
     axles: [
-      { name: "front", x: cfg.cgToFrontAxle, steer: true, ebrake: false, tyre: "sport", radius: 0.32 },
-      { name: "rear", x: -cfg.cgToRearAxle, steer: false, ebrake: true, tyre: "sport", radius: 0.32 },
+      { name: "front", x: cfg.cgToFrontAxle, track: cfg.frontTrack, steer: true, ebrake: false, tyre: "sport", radius: 0.32 },
+      { name: "rear", x: -cfg.cgToRearAxle, track: cfg.rearTrack, steer: false, ebrake: true, tyre: "sport", radius: 0.32 },
     ],
   };
 }
@@ -39,14 +39,14 @@ export function compileLayout(spec) {
         axle: a,
         axleName: ax.name,
         side, // +1 left, -1 right
-        pos: [ax.x, side * (spec.trackWidth / 2)], // body frame: [forward, left]
+        pos: [ax.x, side * (ax.track / 2)], // body frame: [forward, left]; this axle's own track
         steer: ax.steer,
         ebrake: ax.ebrake,
         radius: ax.radius,
         tyre: ax.tyre,
       });
     }
-    axles.push({ name: ax.name, x: ax.x, wheelIndices, steer: ax.steer, ebrake: ax.ebrake, driven: false });
+    axles.push({ name: ax.name, x: ax.x, track: ax.track, wheelIndices, steer: ax.steer, ebrake: ax.ebrake, driven: false });
   }
   const front = axles[0];
   const rear = axles[axles.length - 1];

@@ -12,6 +12,7 @@ import { clamp, approach, boxInertia } from "./utils.js";
 import { makeGearbox } from "./transmission.js";
 import { makeDriveline } from "./driveline.js";
 import { makePowerplant } from "./powerplant.js";
+import { makeAids } from "./aids.js";
 import { makeTyre } from "./tyre.js";
 import { makeChassis } from "./chassis.js";
 import { compileLayout, makeSpec } from "./layout.js";
@@ -25,13 +26,15 @@ const GRAVITY = 9.81;
 export const DEFAULTS = {
   // Body / geometry
   mass: 1300, // kg
-  inertiaScale: 1.6, // yaw inertia = mass * this
+  dynamicIndex: 0.85, // yaw inertia Izz = mass * cgToFrontAxle * cgToRearAxle * this
+                      // (the "dynamic index" Izz/(m*a*b); ~1 = mass at the axles, cars ~0.8-1.0)
   cgToFrontAxle: 1.32, // CG -> front axle (m)
   cgToRearAxle: 1.42, // CG -> rear axle (m)
   cgToFront: 2.2, // CG -> front bumper (visual)
   cgToRear: 2.2, // CG -> rear bumper (visual)
   halfWidth: 0.9, // half body width (visual)
-  trackWidth: 1.62, // distance between L/R wheels (m)
+  frontTrack: 1.62, // front axle L/R wheel spacing (m)
+  rearTrack: 1.62, // rear axle L/R wheel spacing (m)
   cgHeight: 0.55, // CG height -> weight transfer (m)
   latXferDistF: 0.5, // front share of lateral (side-to-side) load transfer -- the roll-couple
   // distribution. 0.5 = even (legacy); >0.5 loads the front more -> understeer; <0.5 -> oversteer.
@@ -56,9 +59,14 @@ export const DEFAULTS = {
   // Engine. The torque curve is fitted from the spec (peak torque @ rpm + peak
   // power @ rpm); these defaults DESCRIBE the legacy curve, so the stock engine
   // uses it verbatim (byte-identical) until you tune the shape.
-  peakTorque: 420, // Nm
-  peakTorqueRpm: 4600, // rpm of peak torque (mid of the legacy 4000-5200 plateau)
-  peakPowerKw: 254, // kW at the power peak
+  // peakTorque / peakPowerKw are the NET crank figures at WOT. They were recalibrated
+  // (420->332, 254->170) when engine braking became throttle-gated: the old always-on
+  // braking secretly ate ~88 Nm / ~84 kW off the headline numbers, so the car only ever
+  // delivered ~332 Nm / ~167 kW. The new values are what it actually makes -- honest, and
+  // they keep the default car's WOT acceleration unchanged.
+  peakTorque: 332, // Nm (net at WOT)
+  peakTorqueRpm: 4600, // rpm of peak torque
+  peakPowerKw: 170, // kW at the power peak (net at WOT)
   peakPowerRpm: 6200, // rpm of peak power
   redlineRpm: 7400,
   revBounce: 250, // rpm the limiter lets the revs fall before re-firing (the "bounce"); 0 = sits on the limiter
@@ -73,11 +81,15 @@ export const DEFAULTS = {
   clutchSlip: 0.0, // grabbiness loss: 0 normal .. 1 fully slipping (never grips)
   clutchless: false, // direct drive: rigid powerplant<->box coupling, no clutch at all
 
-  // Gearbox (automatic) + final drive
+  // Gearbox: per-vehicle forward ratios (any length) + reverse + final drive. The
+  // manual/AMT boxes read these live, so a preset can fit a 4-speed or a 9-speed.
+  gearRatios: [3.6, 2.1, 1.48, 1.15, 0.95, 0.82], // legacy 6-speed (the reference car)
+  reverseRatio: 3.4,
   finalDrive: 3.7,
   driveEfficiency: 0.9,
   upshiftRpm: 6500,
   downshiftRpm: 2700,
+  reductionRatio: 9.0, // single-speed (EV) box: the one fixed motor->wheel reduction
 
   // Differential / LSD (per driven axle; RWD uses the rear, FWD the front, AWD both)
   frontDiffLock: 0.3, // 0 = open, 1 = fully locked
@@ -95,9 +107,12 @@ export const DEFAULTS = {
   ebrakeTorque: 1700, // Nm rear handbrake
   brakeBias: 0.62, // fraction of service braking to the front
 
-  // Driver aids (0 = off, 1 = most aggressive)
+  // Driver aids (0 = off, 1 = most aggressive). All default OFF so the sim is
+  // byte-identical with no electronics (see aids.js).
   tcAmount: 0, // traction control: cuts engine torque to limit wheelspin
   absAmount: 0, // ABS: eases brake pressure to limit lockup
+  escAmount: 0, // stability control: brakes one wheel + cuts torque to stop a spin
+  escUndersteer: 0.0015, // ESC reference-yaw understeer gradient (positive = understeer)
 
   // Resistance (realistic aero so the engine can pull the taller gears)
   rollResist: 9.0, // speed-proportional drag (N per m/s) -- dominates mid-range
@@ -121,14 +136,17 @@ const SUBSTEPS = 4; // internal integration sub-steps for stability
 const TIRE_B = 1.83;
 const TIRE_C = 1.46;
 
-const CONFIG = { ...DEFAULTS };
-
 // Wheel layout indices.
 const FL = 0, FR = 1, RL = 2, RR = 3;
 
 export class Vehicle {
   constructor(x, y, heading = 0) {
-    this.cfg = CONFIG;
+    // Each vehicle gets its OWN config copy. (A shared singleton would let one
+    // vehicle's tuning -- or a preset's apply() -- leak into the next: harmless with
+    // the one live vehicle, but it cross-contaminated the replay scenarios.) The spread
+    // is SHALLOW, so the one array-valued default (gearRatios) is deep-copied too -- else
+    // every vehicle (and the pristine DEFAULTS master) would alias the same array.
+    this.cfg = { ...DEFAULTS, gearRatios: [...DEFAULTS.gearRatios] };
 
     // World state
     this.x = x;
@@ -155,12 +173,17 @@ export class Vehicle {
     // torque-link and the wheels in between.
     this.powerplant = makePowerplant("engine", this.cfg); // petrol engine by default
     this.transmission = makeGearbox("amt", this.cfg); // automated-manual by default
+    // Driver aids (aids.js): a fixed pipeline [TC, ABS, ESC] that reads sensors and
+    // commands the engine/brake actuators, which stay unaware of it. All no-op at 0%.
+    this.aids = makeAids(this.cfg);
     // Data-driven wheel/axle layout (layout.js) -- built before the driveline so it
     // can bind diffs to axles by role. The 2-axle car compiles to 0=FL,1=FR,2=RL,3=RR.
+    // The driveline + chassis (which snapshot the layout) and the inertia / rated-load
+    // derivations are (re)built by relayout() at the end of the constructor, so a later
+    // dimension or preset change rebuilds them the exact same way.
     this.layout = compileLayout(makeSpec("car", this.cfg));
-    this.driveline = makeDriveline("RWD", this.layout); // RWD by default
-    this._chassisName = "sprung";
-    this.chassis = makeChassis("sprung", this.cfg, this.layout); // sprung roll/pitch load model by default
+    this._drivelineName = "RWD"; // current drive layout (re-made by relayout)
+    this._chassisName = "sprung"; // current vertical-load model (re-made by relayout)
     this.terrain = makeTerrain("flat"); // flat ground by default (a no-op the sim short-circuits)
     this.tyres = this.layout.wheels.map((w) => makeTyre(w.tyre, w.radius)); // one tyre per corner (tyre.js)
     this.shiftEvent = null; // 'engaged' one-frame HUD/audio feedback (from the transmission)
@@ -189,7 +212,6 @@ export class Vehicle {
       uy: 0, // lateral contact-patch deflection (m); transient slip = uy/sigmaY
       mAlign: 0, // self-aligning torque this step (Nm), for telemetry / steering feel
     }));
-    this._applyDriven();
 
     // Telemetry
     this.slipFront = 0;
@@ -199,33 +221,58 @@ export class Vehicle {
     this.accelMag = 0;
     this.tcActive = false; // traction control currently cutting torque
     this.absActive = false; // ABS currently modulating a brake
+    this.escActive = false; // stability control currently braking a wheel
 
     // Body-frame accel from previous step (for weight transfer)
     this._ax = 0;
     this._ay = 0;
 
+    // Build the driveline + chassis, bind the driven wheels, compute the inertia
+    // tensor, and seed each tyre's rated load -- all from the compiled layout.
+    this.relayout();
+  }
+
+  // Rebuild everything geometry-derived after a dimension or preset change:
+  // recompile the layout, then re-make the two modules that SNAPSHOT it (the
+  // driveline binds its diffs to axle wheel-indices; the chassis caches wheel
+  // positions + inertia constants at construction -- a stale layout would leave
+  // them pointing at the old geometry), re-bind which wheels are driven, recompute
+  // the inertia tensor, and re-seed each tyre's rated load to its new static corner
+  // load. compileLayout is PURE, so calling this on an UNCHANGED cfg reproduces the
+  // current geometry bit-for-bit -- the goldens (which never change geometry) stay
+  // byte-identical. The dynamic wheel state (omega / slip) and the per-corner tyre
+  // choices are deliberately NOT rebuilt, so a live dimension edit keeps the car's
+  // motion and your tyre selection.
+  relayout() {
+    this.layout = compileLayout(makeSpec("car", this.cfg));
+    this.driveline = makeDriveline(this._drivelineName, this.layout);
+    this.chassis = makeChassis(this._chassisName, this.cfg, this.layout);
+    this._applyDriven();
     this.recompute();
-    this._seedRatedLoads(); // each tyre's rated load = its static corner load
+    this._seedRatedLoads();
   }
 
   recompute() {
     const c = this.cfg;
-    // Geometry comes from the compiled layout (wheel positions, wheelbase), so it
-    // is correct for any axle count. (Geometry isn't slider-tunable, so the layout
-    // built in the constructor stays valid; mass/inertiaScale are read live.)
+    // Geometry comes from the compiled layout (wheel positions, wheelbase), updated
+    // live by relayout() when a dimension changes. mass / dynamicIndex are read live.
     this.wheelBase = this.layout.wheelBase;
     this._wpos = this.layout.wheels.map((w) => w.pos); // [px forward, py left]
-    // Inertia tensor (diagonal, principal axes). Izz (yaw) is kept EXACTLY the
-    // legacy scalar so handling is unchanged; Ixx (roll) and Iyy (pitch) come from
-    // a box model of the body (track, wheelbase, CG height) and feed the roll/pitch
-    // DOFs. Iyy > Ixx because the wheelbase exceeds the track (a car pitches lazier
-    // than it rolls). A vehicle spec may override Ixx/Iyy later.
-    const L = this.wheelBase, W = c.trackWidth, H = 2 * c.cgHeight;
-    const box = boxInertia(c.mass, L, W, H); // shared box model (single source)
+    // Inertia tensor (diagonal, principal axes). Ixx (roll) and Iyy (pitch) come from
+    // a box model of the body (mean track, wheelbase, CG height); Iyy > Ixx because the
+    // wheelbase exceeds the track (a car pitches lazier than it rolls).
+    const L = this.wheelBase, W = (c.frontTrack + c.rearTrack) / 2, H = 2 * c.cgHeight;
+    const box = boxInertia(c.mass, L, W, H); // shared box model (single source); W = mean track
     this.inertiaT = {
       Ixx: box.Ixx, // roll
       Iyy: box.Iyy, // pitch
-      Izz: c.mass * c.inertiaScale, // yaw kept EXACTLY the legacy scalar (handling unchanged)
+      // Yaw inertia from the DYNAMIC INDEX: Izz = m * a * b * DI, where a = cgToFrontAxle,
+      // b = cgToRearAxle and DI = Izz/(m*a*b) is the standard vehicle-dynamics ratio
+      // (~1 means mass clustered at the axles; real cars ~0.8-1.0). This scales with the
+      // wheelbase AND the CG split -- a long bus has a huge Izz, a tiny Fiat a small one
+      // -- where the old fixed m*1.6 (a car-sized gyradius^2 baked in) was absurd across
+      // that range. At the default (a*b=1.8744, DI=0.85) Izz=2071, ~the old 2080.
+      Izz: c.mass * c.cgToFrontAxle * c.cgToRearAxle * c.dynamicIndex,
     };
   }
   // Yaw inertia (compat shim for readers of the old scalar).
@@ -288,6 +335,7 @@ export class Vehicle {
   // Swap the drive layout: "RWD" (default) / "FWD" / "AWD". The wheels keep
   // their motion -- only where the drive torque goes changes.
   setLayout(name) {
+    this._drivelineName = name;
     this.driveline = makeDriveline(name, this.layout);
     this._applyDriven();
   }
@@ -389,6 +437,7 @@ export class Vehicle {
     this.steer = this.steerAngle = this.steerAngleL = this.steerAngleR = 0;
     this.transmission.reset();
     this.powerplant.reset();
+    for (const a of this.aids) a.reset();
     this.shiftEvent = null;
     this._throttleAmt = this._brakeAmt = 0;
     this.clutchPedal = 0;
@@ -432,6 +481,7 @@ export class Vehicle {
     this._resolveIntent(controls);
     this.tcActive = false;
     this.absActive = false;
+    this.escActive = false;
     const h = dt / SUBSTEPS;
     for (let i = 0; i < SUBSTEPS; i++) this._step(h, controls);
 
@@ -487,20 +537,38 @@ export class Vehicle {
     const axleOmega = this.driveline.axleOmega(this.wheels);
     const idleOmega = this.powerplant.idleOmega;
 
-    // ---- Powerplant: produce this step's crank torque ----
-    // Traction control reads driven-wheel slip (the Vehicle's domain) and hands
-    // the powerplant a torque-cut multiplier.
-    let tcCut = 1;
-    if (c.tcAmount > 0 && throttleAmt > 0) {
-      let spin = 0; // worst wheelspin among the DRIVEN wheels
-      for (const w of this.wheels) if (w.driven && w.slipRatio > spin) spin = w.slipRatio;
-      const targetSlip = 0.3 - 0.24 * c.tcAmount; // 0.30 (gentle) .. 0.06 (aggressive)
-      if (spin > targetSlip) {
-        const cut = Math.min(1, (spin - targetSlip) * 5);
-        tcCut = 1 - cut;
-        if (cut > 0.02) this.tcActive = true;
-      }
+    // ---- Driver aids: read sensors -> command the actuators (aids.js). The brakes
+    // and engine consume the command bus blind. The whole pipeline is GATED so that
+    // with every aid off (the default) not one new float is computed and the actuators
+    // see the exact legacy inputs -> byte-identical. TC runs HERE (before the engine
+    // consumes tcCut); ESC + ABS run at the brake assembly below (loud comment there).
+    const anyAid = c.tcAmount > 0 || c.absAmount > 0 || c.escAmount > 0;
+    let aidCmd = null;
+    if (anyAid) {
+      const aidSense = {
+        wheels: this.wheels, wpos: this._wpos, yawRate: this.yawRate,
+        vLong, vLat, speed: this.speed, steerAngle: this.steerAngle,
+        beta: Math.atan2(vLat, vLong), throttle: throttleAmt, brake: brakeAmt,
+        ebrake: this.ebrakePedal, cfg: c, Izz: this.inertiaT.Izz,
+        wheelBase: this.wheelBase, // lives on the layout, not cfg
+      };
+      aidCmd = { tcCut: 1, brakeScale: [1, 1, 1, 1], brakeAdd: [0, 0, 0, 0] };
+      // The WHOLE pipeline runs HERE, before the engine consumes tcCut -- so both
+      // TC's and ESC's torque cut land THIS step (the per-substep aidCmd is rebuilt
+      // each step, so an aid that wrote tcCut after the engine ran would be lost).
+      // ESC + ABS only STAGE their per-wheel brake commands; the brake assembly below
+      // reads them. The wheel slips / yaw they read are this-substep-stable (written
+      // in the force loop further down), so running early reads the same data.
+      this.aids[0].update(aidSense, aidCmd, h); // traction control -> tcCut
+      this.aids[2].update(aidSense, aidCmd, h); // stability control -> brakeAdd + tcCut
+      this.aids[1].update(aidSense, aidCmd, h); // ABS -> brakeScale (service brake)
+      if (this.aids[0].active) this.tcActive = true;
+      if (this.aids[2].active) this.escActive = true;
+      if (this.aids[1].active) this.absActive = true;
     }
+
+    // ---- Powerplant: produce this step's crank torque (TC may have cut it) ----
+    const tcCut = anyAid ? aidCmd.tcCut : 1;
     this.powerplant.update({ throttle: throttleAmt, tcCut }, h);
     const engineTorque = this.powerplant.torque();
 
@@ -587,28 +655,24 @@ export class Vehicle {
     const driveTorque = this.driveline.distribute(axleDriveTorque, this.wheels, c);
 
     // ---- Brakes (per wheel) ----
+    // The driver's SERVICE brake (per front/rear) and the HANDBRAKE (rears only),
+    // assembled into the per-wheel torque the force loop reads -- which has no idea
+    // whether a Nm came from the pedal, the handbrake, ABS easing or ESC adding.
     const fBrake = brakeAmt * c.brakeTorque * c.brakeBias * 0.5; // per front wheel
     const rBrake = brakeAmt * c.brakeTorque * (1 - c.brakeBias) * 0.5;
     const eBrake = this.ebrakePedal * c.ebrakeTorque * 0.5; // per rear wheel (handbrake, ramped)
-    // ABS: ease off a wheel's *service* brake if it's locking (the handbrake is
-    // intentionally exempt, so it can still lock the rears).
-    const abs = (i, base) => {
-      if (c.absAmount <= 0 || base <= 0) return base;
-      const targetLock = -(0.28 - 0.2 * c.absAmount); // -0.28 (gentle) .. -0.08 (aggressive)
-      const slip = this.wheels[i].slipRatio;
-      if (slip < targetLock) {
-        const cut = Math.min(1, (targetLock - slip) * 5);
-        if (cut > 0.02) this.absActive = true;
-        return base * (1 - cut);
-      }
-      return base;
-    };
-    const brakeTorque = [
-      abs(0, fBrake),
-      abs(1, fBrake),
-      abs(2, rBrake) + eBrake,
-      abs(3, rBrake) + eBrake,
-    ];
+    const base = [fBrake, fBrake, rBrake, rBrake]; // SERVICE brake (ABS scaled this)
+    const ebr = [0, 0, eBrake, eBrake]; // HANDBRAKE (its own term -- no aid touched it)
+    // Assemble: ABS eased the service brake (brakeScale), ESC added to a wheel
+    // (brakeAdd), the handbrake is exempt. The force loop reads these blind.
+    const brakeTorque = anyAid
+      ? [
+          base[0] * aidCmd.brakeScale[0] + aidCmd.brakeAdd[0] + ebr[0],
+          base[1] * aidCmd.brakeScale[1] + aidCmd.brakeAdd[1] + ebr[1],
+          base[2] * aidCmd.brakeScale[2] + aidCmd.brakeAdd[2] + ebr[2],
+          base[3] * aidCmd.brakeScale[3] + aidCmd.brakeAdd[3] + ebr[3],
+        ]
+      : [fBrake, fBrake, rBrake + eBrake, rBrake + eBrake];
 
     // ---- Vertical loads with weight transfer (owned by the chassis module) ----
     // The chassis turns the prior-substep body accel (_ax, _ay) + CG geometry into
@@ -876,7 +940,7 @@ export class Vehicle {
       this.steerAngleL = this.steerAngleR = ref;
     } else {
       const L = this.wheelBase;
-      const t = this.cfg.trackWidth;
+      const t = this.cfg.frontTrack; // Ackermann geometry is set by the STEERED (front) axle's track
       const R = L / Math.tan(Math.abs(ref)); // turn radius at CG
       const inner = Math.atan(L / (R - t / 2));
       const outer = Math.atan(L / (R + t / 2));

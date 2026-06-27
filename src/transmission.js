@@ -29,28 +29,36 @@
 
 import { clamp, RPM } from "./utils.js";
 
-export const GEAR_RATIOS = [3.6, 2.1, 1.48, 1.15, 0.95, 0.82];
-export const REVERSE_RATIO = 3.4;
+// Gear ratios are PER-VEHICLE now (cfg.gearRatios is the forward-ratio array, any
+// length; cfg.reverseRatio is reverse), so a Fiat can run a 4-speed and a G63 a
+// 9-speed. The DEFAULTS hold the legacy 6-speed set. The reference fallback below is
+// only used if a cfg somehow lacks the array.
+export const DEFAULT_GEAR_RATIOS = [3.6, 2.1, 1.48, 1.15, 0.95, 0.82];
+export const DEFAULT_REVERSE_RATIO = 3.4;
 
 const CLUTCH_FREE_SHIFT = 0.6; // clutch pedal past this -> synchros handle the shift (free)
 const REVMATCH_WINDOW = 500; // rpm tolerance for a clean clutchless (float) engagement
 
-// Signed gearbox ratio for a sequential position: -1 = R, 0 = N, 1..6.
-function gearbox(g) {
-  if (g === -1) return -REVERSE_RATIO;
+// Forward ratios + count for this vehicle (from cfg; falls back to the legacy set).
+function ratiosOf(cfg) { return cfg.gearRatios || DEFAULT_GEAR_RATIOS; }
+
+// Signed gearbox ratio for a sequential position: -1 = R, 0 = N, 1..topGear.
+function gearbox(g, cfg) {
+  if (g === -1) return -(cfg.reverseRatio ?? DEFAULT_REVERSE_RATIO);
   if (g <= 0) return 0;
-  return GEAR_RATIOS[g - 1];
+  const ratios = ratiosOf(cfg);
+  return ratios[g - 1] ?? ratios[ratios.length - 1]; // clamp to top gear if over-range
 }
 
 // --- UI control descriptors: each gearbox "presents" what it can tune. They
 // reference vehicle-config keys; the tuning panel renders them generically. ---
-const FINAL_DRIVE = { key: "finalDrive", label: "Final drive", min: 2.5, max: 5.0, step: 0.05, fmt: (v) => `${v.toFixed(2)}:1` };
+const FINAL_DRIVE = { key: "finalDrive", label: "Final drive", min: 2.0, max: 6.5, step: 0.05, fmt: (v) => `${v.toFixed(2)}:1` };
 // A "no clutch" checkbox: direct rigid drive (e.g. an EV). When on, the clutch
 // torque / bite / slip controls below are irrelevant, so they hide.
 const CLUTCHLESS_TOGGLE = { key: "clutchless", label: "Clutchless (direct)", toggle: true };
 const hideIfClutchless = (cfg) => !!cfg.clutchless;
 const CLUTCH_CONTROLS = [
-  { key: "clutchMaxTorque", label: "Clutch torque", min: 200, max: 1200, step: 25, fmt: (v) => `${v} Nm`, hide: hideIfClutchless },
+  { key: "clutchMaxTorque", label: "Clutch torque", min: 200, max: 2000, step: 25, fmt: (v) => `${v} Nm`, hide: hideIfClutchless },
   { key: "clutchBite", label: "Bite point", min: 0.1, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%`, hide: hideIfClutchless },
   { key: "clutchSlip", label: "Clutch slip", min: 0, max: 1, step: 0.05, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`), hide: hideIfClutchless },
 ];
@@ -133,7 +141,7 @@ export class ManualGearbox extends Transmission {
     this._prevUp = up;
     this._prevDown = down;
 
-    const MAXG = GEAR_RATIOS.length;
+    const MAXG = ratiosOf(this.cfg).length;
     // No clutch means no shortcut: you can't unload a torque-locked box under power,
     // and you can't slot a gear without matching revs. So clutchless => clutchIn false
     // -> the gates below force you to LIFT off (to come out of gear) and REV-MATCH (to
@@ -185,12 +193,12 @@ export class ManualGearbox extends Transmission {
 
   // Are the engine and the target gear close enough to slot the dogs in?
   _revMatched(g, s) {
-    const ratio = gearbox(g) * this.cfg.finalDrive;
+    const ratio = gearbox(g, this.cfg) * this.cfg.finalDrive;
     const syncRpm = Math.abs(s.axleOmega * ratio) * RPM;
     return Math.abs(s.rpm - syncRpm) <= REVMATCH_WINDOW;
   }
 
-  get ratio() { return gearbox(this._seqGear) * this.cfg.finalDrive; }
+  get ratio() { return gearbox(this._seqGear, this.cfg) * this.cfg.finalDrive; }
   get neutral() { return this._neutral; }
   get reverse() { return !this._neutral && this._seqGear === -1; }
   get gearIndex() { return this._seqGear >= 1 ? this._seqGear - 1 : 0; }
@@ -214,7 +222,7 @@ export class ManualGearbox extends Transmission {
 export class AutomatedManualGearbox extends Transmission {
   constructor(cfg) {
     super(cfg);
-    this._gearIndex = 0; // 0-based into GEAR_RATIOS
+    this._gearIndex = 0; // 0-based into the gear ratios
     this._mode = "forward"; // 'forward' | 'reverse'
     this._shiftTimer = 0;
     this._prevW = false;
@@ -259,9 +267,9 @@ export class AutomatedManualGearbox extends Transmission {
     // Auto up/downshift (forward gears only) from actual road speed.
     this._shiftTimer -= dt;
     if (this._mode === "forward" && this._shiftTimer <= 0) {
-      const ratio = gearbox(this._gearIndex + 1) * this.cfg.finalDrive;
+      const ratio = gearbox(this._gearIndex + 1, this.cfg) * this.cfg.finalDrive;
       const groundRpm = (Math.abs(s.vLong) / s.wheelRadius) * Math.abs(ratio) * RPM;
-      if (groundRpm > this.cfg.upshiftRpm && s.vLong > 0.5 && this._gearIndex < GEAR_RATIOS.length - 1) {
+      if (groundRpm > this.cfg.upshiftRpm && s.vLong > 0.5 && this._gearIndex < ratiosOf(this.cfg).length - 1) {
         this._gearIndex++;
         this._shiftTimer = 0.4;
       } else if (groundRpm < this.cfg.downshiftRpm && this._gearIndex > 0) {
@@ -273,7 +281,7 @@ export class AutomatedManualGearbox extends Transmission {
 
   get ratio() {
     const g = this._mode === "reverse" ? -1 : this._gearIndex + 1;
-    return gearbox(g) * this.cfg.finalDrive;
+    return gearbox(g, this.cfg) * this.cfg.finalDrive;
   }
   get neutral() { return false; } // automated mode is always in gear
   get reverse() { return this._mode === "reverse"; }
@@ -320,6 +328,85 @@ export class AutomatedManualGearbox extends Transmission {
 }
 
 // ---------------------------------------------------------------------------
+// Single-speed reduction: the EV gearbox. An electric motor makes full torque
+// from a standstill across its whole rev range, so there is nothing to shift --
+// the car runs one fixed reduction gear from the motor to the wheels (real EVs,
+// e.g. Tesla / Leaf, use a single ~9:1 fixed reduction; the proper name is a
+// "single-speed reduction gearbox"). The motor bolts straight to it, so the drive
+// is rigid (clutchless), it can't stall, and there is no rev-matching or launch
+// slip. Reverse just runs the motor the other way -- selected from a standstill
+// off the brake pedal exactly like the automated-manual, with the pedals swapping
+// so the brake drives backward.
+//
+// The whole box is ONE tunable: the reduction ratio. (No gearbox*finalDrive split
+// -- the reduction IS the total motor->wheel ratio, which is the only thing to set.)
+const REDUCTION = { key: "reductionRatio", label: "Reduction", min: 4, max: 15, step: 0.1, fmt: (v) => `${v.toFixed(1)}:1` };
+export class SingleSpeedReduction extends Transmission {
+  constructor(cfg) {
+    super(cfg);
+    this._mode = "forward"; // 'forward' | 'reverse'
+    this._prevW = false;
+    this._prevS = false;
+    this._speed = 0; // last snapshot, for the label
+    this._vLong = 0;
+  }
+
+  reset() {
+    this._mode = "forward";
+    this._prevW = this._prevS = false;
+    this.event = null;
+  }
+
+  adopt(prev, speed) {
+    this._mode = prev.reverse ? "reverse" : "forward";
+    this._speed = this._vLong = speed; // so the label is right before the first update
+  }
+
+  update(controls, s) {
+    this._speed = s.speed;
+    this._vLong = s.vLong;
+    // Drive direction: from a stop, a fresh brake press reverses and a fresh
+    // throttle press goes forward again (don't flip on a brake-stand burnout).
+    // Same rule as the automated-manual -- there is just no gear to shift here.
+    const W = controls.throttle > 0;
+    const S = controls.brake > 0;
+    const Wedge = W && !this._prevW;
+    const Sedge = S && !this._prevS;
+    this._prevW = W;
+    this._prevS = S;
+    if (s.speed < 0.8 && Math.abs(s.vLong) < 0.8) {
+      if (this._mode === "forward" && Sedge && controls.throttle < 0.02) this._mode = "reverse";
+      else if (this._mode === "reverse" && Wedge && controls.brake < 0.02) this._mode = "forward";
+    }
+  }
+
+  get ratio() {
+    const r = this.cfg.reductionRatio;
+    return this._mode === "reverse" ? -r : r;
+  }
+  get neutral() { return false; } // always coupled to the one reduction gear
+  get reverse() { return this._mode === "reverse"; }
+  get gearIndex() { return 0; } // only ever one forward gear
+  get label() {
+    if (this._mode === "reverse") return "R";
+    if (this._speed < 0.4 && this._vLong < 0.4) return "N"; // shown stopped (like the AMT)
+    return "D"; // a single-speed has no gear number -- it's just "drive"
+  }
+  get shifting() { return false; }
+  get stallable() { return false; }
+  get hasClutch() { return false; } // direct drive: no driver clutch pedal
+  get clutchless() { return true; } // rigid motor<->reduction coupling (no clutch at all)
+  get name() { return "reduction"; }
+  get controls() { return [REDUCTION]; }
+
+  pedals(controls) {
+    // In reverse the pedals swap: brake drives backward, throttle slows it.
+    if (this._mode === "reverse") return { throttle: controls.brake, brake: controls.throttle };
+    return { throttle: controls.throttle, brake: controls.brake };
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Transfer case: wraps any transmission and multiplies its ratio by a selected
 // range (high/low). A drop-in extra reduction -- e.g. crawler low range. (An
 // AWD torque split would also live here, but needs the driveline to drive the
@@ -357,6 +444,7 @@ export class TransferCase extends Transmission {
 export const GEARBOXES = [
   { name: "amt", label: "Automated-manual", make: (cfg) => new AutomatedManualGearbox(cfg) },
   { name: "manual", label: "Full manual", make: (cfg) => new ManualGearbox(cfg) },
+  { name: "reduction", label: "Single-speed reduction", make: (cfg) => new SingleSpeedReduction(cfg) },
 ];
 
 export function makeGearbox(name, cfg) {

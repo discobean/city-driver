@@ -525,6 +525,28 @@ body {
   background: rgba(255, 255, 255, 0.16);
 }
 
+/* Vehicle preset dropdown at the very top of the garage. */
+.tw-preset {
+  margin-bottom: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.tw-presetrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tw-presetlabel {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  opacity: 0.55;
+  flex: 0 0 auto;
+}
+.tw-presetrow .tw-select {
+  flex: 1 1 auto;
+}
+
 .tw-row {
   margin-bottom: 9px;
 }

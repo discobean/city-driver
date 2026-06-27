@@ -15,6 +15,7 @@ import { DRIVELINES } from "./driveline.js";
 import { CHASSIS } from "./chassis.js";
 import { TERRAINS } from "./terrain.js";
 import { TYRE_TYPES } from "./tyre.js";
+import { PRESETS } from "./presets.js";
 
 const RAD2DEG = 180 / Math.PI;
 
@@ -37,14 +38,41 @@ const SYSTEMS = [
   { id: "aids", label: "Aids", items: [
     { key: "tcAmount", label: "Traction control", min: 0, max: 1, step: 0.05, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`) },
     { key: "absAmount", label: "ABS", min: 0, max: 1, step: 0.05, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`) },
+    { key: "escAmount", label: "Stability ctrl", min: 0, max: 1, step: 0.05, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`) },
   ] },
   { id: "steering", label: "Steering", items: [
     { key: "maxSteer", label: "Max steer", min: 0.2, max: 0.9, step: 0.01, fmt: (v) => `${(v * RAD2DEG).toFixed(0)}°` },
     { key: "steerSpeed", label: "Steer speed", min: 1, max: 8, step: 0.1, fmt: (v) => v.toFixed(1) },
   ] },
   { id: "body", label: "Body", items: [
-    { key: "mass", label: "Mass", min: 700, max: 2500, step: 25, fmt: (v) => `${v} kg` },
-    { key: "cgHeight", label: "CG height", min: 0.2, max: 0.9, step: 0.01, fmt: (v) => `${v.toFixed(2)} m` },
+    { key: "mass", label: "Mass", min: 400, max: 20000, step: 25, fmt: (v) => `${v} kg` },
+    { key: "cgHeight", label: "CG height", min: 0.2, max: 1.4, step: 0.01, fmt: (v) => `${v.toFixed(2)} m` },
+    { key: "dynamicIndex", label: "Yaw inertia", min: 0.6, max: 1.2, step: 0.01, fmt: (v) => `${v.toFixed(2)} DI` },
+  ] },
+  // Geometry: items flagged geom:true rebuild the compiled layout (relayout) on edit,
+  // so the wheel positions / inertia / loads follow live -- in the sim and the schematic.
+  // VISUAL items (visual:true) only resize the drawn body box (renderer + schematic),
+  // touching no physics. Wheelbase + balance are VIEWS of the stored axle pair
+  // (cgToFrontAxle / cgToRearAxle): wheelbase moves both axles keeping the balance,
+  // balance slides the CG between them keeping the wheelbase. They store the PAIR (not
+  // a derived wheelbase/fraction) so an untouched default never round-trips a lossy
+  // formula -- that's what keeps the goldens byte-identical.
+  { id: "dims", label: "Dimensions", items: [
+    { key: "frontTrack", label: "Front track", min: 1.0, max: 2.6, step: 0.01, geom: true, fmt: (v) => `${v.toFixed(2)} m` },
+    { key: "rearTrack", label: "Rear track", min: 1.0, max: 2.6, step: 0.01, geom: true, fmt: (v) => `${v.toFixed(2)} m` },
+    { label: "Wheelbase", min: 1.6, max: 7.0, step: 0.01, geom: true, fmt: (v) => `${v.toFixed(2)} m`,
+      persist: ["cgToFrontAxle", "cgToRearAxle"],
+      get: (c) => c.cgToFrontAxle + c.cgToRearAxle,
+      set: (c, v) => { const fr = c.cgToRearAxle / (c.cgToFrontAxle + c.cgToRearAxle); c.cgToRearAxle = v * fr; c.cgToFrontAxle = v * (1 - fr); } },
+    { label: "Weight bal", min: 0.35, max: 0.65, step: 0.005, geom: true, fmt: (v) => `${(v * 100).toFixed(0)}% F`,
+      persist: ["cgToFrontAxle", "cgToRearAxle"],
+      get: (c) => c.cgToRearAxle / (c.cgToFrontAxle + c.cgToRearAxle), // FRONT weight share (front axle carries the rear lever arm)
+      set: (c, v) => { const L = c.cgToFrontAxle + c.cgToRearAxle; c.cgToRearAxle = v * L; c.cgToFrontAxle = (1 - v) * L; } },
+    { label: "Length", min: 2.8, max: 13.0, step: 0.05, visual: true, fmt: (v) => `${v.toFixed(2)} m`,
+      persist: ["cgToFront", "cgToRear"],
+      get: (c) => c.cgToFront + c.cgToRear,
+      set: (c, v) => { const s = v / (c.cgToFront + c.cgToRear); c.cgToFront *= s; c.cgToRear *= s; } },
+    { key: "halfWidth", label: "Body width", min: 0.6, max: 1.35, step: 0.01, visual: true, fmt: (v) => `${(v * 2).toFixed(2)} m` },
   ] },
   { id: "resist", label: "Drag", items: [
     { key: "rollResist", label: "Rolling resist", min: 2, max: 22, step: 0.5, fmt: (v) => v.toFixed(1) },
@@ -78,58 +106,34 @@ function loadJSON(key) {
 function uniqueByKey(list) {
   const seen = new Set();
   const out = [];
-  for (const it of list) if (!seen.has(it.key)) { seen.add(it.key); out.push(it); }
+  for (const it of list) {
+    if (!it.key) { out.push(it); continue; } // VIRTUAL items (get/set) have no single key
+    if (!seen.has(it.key)) { seen.add(it.key); out.push(it); }
+  }
   return out;
 }
 
-// The top-down car schematic. Body = chassis; circles = diffs; corners = tyres.
-const CAR_SVG = `
-<svg viewBox="0 0 180 232" class="tw-car" xmlns="http://www.w3.org/2000/svg">
-  <path class="tw-nose" d="M78 31 L102 31 L90 18 Z"/>
-  <rect data-sel='{"kind":"chassis"}' class="tw-chassis" x="50" y="30" width="80" height="172" rx="18"/>
-  <g data-diff="center">
-    <line class="tw-shaft" x1="90" y1="61" x2="90" y2="171"/>
-    <g data-sel='{"kind":"diff","which":"center"}' class="tw-diff">
-      <circle class="tw-diffnode" cx="90" cy="116" r="13"/>
-      <text class="tw-difflabel" x="90" y="119.5">—</text>
-    </g>
-  </g>
-  <g data-diff="front">
-    <line class="tw-axle" x1="44" y1="61" x2="136" y2="61"/>
-    <g data-sel='{"kind":"diff","which":"front"}' class="tw-diff">
-      <circle class="tw-diffnode" cx="90" cy="61" r="11"/>
-      <text class="tw-difflabel" x="90" y="64.5">—</text>
-    </g>
-  </g>
-  <g data-diff="rear">
-    <line class="tw-axle" x1="44" y1="171" x2="136" y2="171"/>
-    <g data-sel='{"kind":"diff","which":"rear"}' class="tw-diff">
-      <circle class="tw-diffnode" cx="90" cy="171" r="11"/>
-      <text class="tw-difflabel" x="90" y="174.5">—</text>
-    </g>
-  </g>
-  <g data-wheel="0" data-sel='{"kind":"tyre","i":0}' class="tw-wheel">
-    <rect class="tw-tyre" x="26" y="44" width="18" height="34" rx="5"/>
-    <text class="tw-wlabel" x="35" y="64.5">—</text>
-  </g>
-  <g data-wheel="1" data-sel='{"kind":"tyre","i":1}' class="tw-wheel">
-    <rect class="tw-tyre" x="136" y="44" width="18" height="34" rx="5"/>
-    <text class="tw-wlabel" x="145" y="64.5">—</text>
-  </g>
-  <g data-wheel="2" data-sel='{"kind":"tyre","i":2}' class="tw-wheel">
-    <rect class="tw-tyre" x="26" y="154" width="18" height="34" rx="5"/>
-    <text class="tw-wlabel" x="35" y="174.5">—</text>
-  </g>
-  <g data-wheel="3" data-sel='{"kind":"tyre","i":3}' class="tw-wheel">
-    <rect class="tw-tyre" x="136" y="154" width="18" height="34" rx="5"/>
-    <text class="tw-wlabel" x="145" y="174.5">—</text>
-  </g>
-</svg>`;
+// The top-down car schematic is now DATA-DRIVEN (drawn procedurally each update
+// from the live layout + body cfg), so it tracks dimensions. This is just the shell;
+// schematicSVG() fills it. Body = chassis; circles = diffs; corners = tyres.
+const SCHEM_VB = { w: 180, h: 232, cx: 90, cy: 116, margin: 18 };
+const CAR_SVG = `<svg viewBox="0 0 ${SCHEM_VB.w} ${SCHEM_VB.h}" class="tw-car" xmlns="http://www.w3.org/2000/svg"></svg>`;
 
 export function createTweakPanel(vehicle, audio) {
   const cfg = vehicle.cfg;
   const objFor = (it) => (it.src === "audio" ? audio.params : cfg);
   const defFor = (it) => (it.src === "audio" ? AUDIO_DEFAULTS : DEFAULTS);
+  // A control usually binds one cfg key. A VIRTUAL control (wheelbase, balance,
+  // length) instead derives its displayed value from several keys via get/set, and
+  // declares the real keys it writes via `persist` so save / reset / copy cover them.
+  const getVal = (it, obj) => (it.get ? it.get(obj) : obj[it.key]);
+  const setVal = (it, obj, v) => { if (it.set) it.set(obj, v); else obj[it.key] = v; };
+  const persistKeys = (it) => it.persist || (it.key ? [it.key] : []);
+  // Vehicle preset (the dropdown at the top). "custom" = no named preset; ANY manual
+  // edit snaps back to it via markCustom(). presetSel is built once the shell exists.
+  let currentPreset = "custom";
+  let presetSel = null;
+  const markCustom = () => { if (currentPreset !== "custom") { currentPreset = "custom"; if (presetSel) presetSel.value = "custom"; } };
 
   const systems = SYSTEMS.filter((s) => audio || !s.audio);
   // Every cfg/audio scalar any control edits, so save/reset/copy cover them all.
@@ -144,10 +148,11 @@ export function createTweakPanel(vehicle, audio) {
   // ---- persistence ----
   function save() {
     const subset = {};
-    for (const it of allItems) subset[it.key] = objFor(it)[it.key];
+    for (const it of allItems) for (const k of persistKeys(it)) subset[k] = objFor(it)[k];
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(subset));
       localStorage.setItem(MODES_KEY, JSON.stringify({
+        preset: currentPreset,
         powerplant: vehicle.powerplantName,
         gearbox: vehicle.gearboxName,
         drive: vehicle.driveLayout,
@@ -164,6 +169,7 @@ export function createTweakPanel(vehicle, audio) {
   // Restore saved modules + tuning before building the UI.
   const savedModes = loadJSON(MODES_KEY);
   if (savedModes) {
+    if (savedModes.preset) currentPreset = savedModes.preset;
     if (savedModes.powerplant) vehicle.setPowerplant(savedModes.powerplant);
     if (savedModes.gearbox) vehicle.setGearbox(savedModes.gearbox);
     if (savedModes.drive) vehicle.setLayout(savedModes.drive);
@@ -178,8 +184,8 @@ export function createTweakPanel(vehicle, audio) {
   }
   const saved = loadJSON(STORAGE_KEY);
   if (saved) {
-    for (const it of allItems) if (it.key in saved) objFor(it)[it.key] = saved[it.key];
-    vehicle.recompute();
+    for (const it of allItems) for (const k of persistKeys(it)) if (k in saved) objFor(it)[k] = saved[k];
+    vehicle.relayout(); // restored values may include geometry -> recompile the layout
   }
 
   // ---- panel shell ----
@@ -195,6 +201,7 @@ export function createTweakPanel(vehicle, audio) {
       </span>
     </div>
     <div class="tw-body">
+      <div class="tw-preset"></div>
       <div class="tw-layout"></div>
       <div class="tw-schematic">${CAR_SVG}</div>
       <div class="tw-chips"></div>
@@ -205,6 +212,36 @@ export function createTweakPanel(vehicle, audio) {
   const schemEl = panel.querySelector(".tw-schematic");
   const chipsEl = panel.querySelector(".tw-chips");
   const detailEl = panel.querySelector(".tw-detail");
+
+  // ---- vehicle preset dropdown (top of the garage) ----
+  presetSel = document.createElement("select");
+  presetSel.className = "tw-select";
+  presetSel.style.width = "100%";
+  for (const p of PRESETS) {
+    const o = document.createElement("option");
+    o.value = p.name;
+    o.textContent = p.label;
+    presetSel.append(o);
+  }
+  presetSel.value = currentPreset;
+  presetSel.addEventListener("change", () => {
+    const p = PRESETS.find((x) => x.name === presetSel.value);
+    if (p) p.apply(vehicle); // loads its cfg + swaps powerplant/gearbox/drive + relayout()
+    currentPreset = presetSel.value;
+    // A preset's drive layout may drop a diff that's currently selected (e.g. AWD->FWD
+    // removes the centre/rear diff) -- don't strand the selection on a gone diff.
+    if (selected.kind === "diff" && !diffAvailable(selected.which)) selected = { kind: "chassis" };
+    save();
+    renderDetail();   // re-render the open pane (module dropdowns + sliders read the new state)
+    updateSchematic(); // schematic + layout buttons + the in-world car follow the new geometry
+  });
+  const presetRow = document.createElement("label");
+  presetRow.className = "tw-presetrow";
+  const presetLbl = document.createElement("span");
+  presetLbl.className = "tw-presetlabel";
+  presetLbl.textContent = "Vehicle";
+  presetRow.append(presetLbl, presetSel);
+  panel.querySelector(".tw-preset").append(presetRow);
 
   // The live dyno redraws whenever any control in the open pane changes (the row's
   // own input handler runs first at the target, so cfg is already updated here).
@@ -223,7 +260,7 @@ export function createTweakPanel(vehicle, audio) {
     label.textContent = item.label;
     const value = document.createElement("span");
     value.className = "tw-val";
-    value.textContent = item.fmt(obj[item.key]);
+    value.textContent = item.fmt(getVal(item, obj));
     head.append(label, value);
 
     const input = document.createElement("input");
@@ -231,12 +268,17 @@ export function createTweakPanel(vehicle, audio) {
     input.min = item.min;
     input.max = item.max;
     input.step = item.step;
-    input.value = obj[item.key];
+    input.value = getVal(item, obj);
     input.addEventListener("input", () => {
       const v = parseFloat(input.value);
-      obj[item.key] = v;
-      if (item.src !== "audio") vehicle.recompute();
+      setVal(item, obj, v);
+      // geom items change the GEOMETRY -> recompile the layout (relayout); others just
+      // re-derive the live scalars (recompute). relayout is a superset but re-makes the
+      // chassis, so we don't want it on every non-geom drag.
+      if (item.src !== "audio") (item.geom ? vehicle.relayout() : vehicle.recompute());
       value.textContent = item.fmt(v);
+      if (item.geom || item.visual) updateSchematic(); // any dimension edit redraws the schematic
+      markCustom(); // a manual edit means you've left the named preset
       save();
     });
     row.append(head, input);
@@ -263,7 +305,8 @@ export function createTweakPanel(vehicle, audio) {
     sync();
     btn.addEventListener("click", () => {
       obj[item.key] = !obj[item.key];
-      if (item.src !== "audio") vehicle.recompute();
+      if (item.src !== "audio") (item.geom ? vehicle.relayout() : vehicle.recompute());
+      markCustom();
       save();
       renderDetail(); // dependent controls (clutch rows / capability) may change
     });
@@ -339,6 +382,7 @@ export function createTweakPanel(vehicle, audio) {
     sel.value = current();
     sel.addEventListener("change", () => {
       apply(sel.value);
+      markCustom(); // swapping a module (gearbox / chassis / ...) leaves the preset
       save();
       renderDetail();
       updateSchematic();
@@ -462,22 +506,72 @@ export function createTweakPanel(vehicle, audio) {
     return d[0] && d[1] && d[2] && d[3]; // centre (AWD)
   };
 
-  function updateSchematic() {
+  // Draw the schematic from the LIVE geometry: body box from the visual length/width,
+  // wheels at their TRUE layout positions (so per-axle track shows as a trapezoid and
+  // wheelbase/length scale), an axle line + (if that axle is driven) a diff node at each
+  // axle, a driveshaft + centre diff when AWD, and a CG dot at the body origin. The whole
+  // thing AUTO-FITS the largest dimension, so a 3 m Fiat and a 12 m bus are both legible.
+  // Every data-sel / data-diff / data-wheel hook from the old static SVG is preserved, so
+  // click-to-select and the selection highlight keep working unchanged.
+  function schematicSVG() {
+    const L = vehicle.layout, c = cfg, { cx: CX, cy: CY, margin: M, w: VW, h: VH } = SCHEM_VB;
     const driven = vehicle.driveline.driven;
-    for (let i = 0; i < vehicle.layout.wheelCount; i++) {
-      const g = schemEl.querySelector(`[data-wheel="${i}"]`);
-      g.classList.toggle("driven", driven[i]);
-      g.querySelector(".tw-wlabel").textContent = TYRE_CODE[vehicle.tyres[i].type] || "?";
+    // Fit: half-extents in metres (fore-aft from bumpers/axles, lateral from body/track).
+    const halfLen = Math.max(c.cgToFront, c.cgToRear, ...L.wheels.map((w) => Math.abs(w.pos[0]))) || 1;
+    const halfWid = Math.max(c.halfWidth, ...L.wheels.map((w) => Math.abs(w.pos[1]))) || 1;
+    const k = Math.min((VW / 2 - M) / halfWid, (VH / 2 - M) / halfLen); // px per metre
+    const sx = (py) => CX - k * py; // +y body (LEFT) -> left on screen
+    const sy = (px) => CY - k * px; // +x body (FORWARD) -> up on screen
+    const n = (v) => v.toFixed(1);
+    const parts = [];
+
+    // Body box (rear bumper -> front bumper), the chassis hit-target.
+    const bw = k * 2 * c.halfWidth, bh = k * (c.cgToFront + c.cgToRear);
+    parts.push(`<rect data-sel='{"kind":"chassis"}' class="tw-chassis" x="${n(sx(c.halfWidth))}" y="${n(sy(c.cgToFront))}" width="${n(bw)}" height="${n(bh)}" rx="${n(Math.min(16, bw * 0.22))}"/>`);
+    // Nose marker at the front bumper.
+    const ny = sy(c.cgToFront);
+    parts.push(`<path class="tw-nose" d="M${n(CX - 9)} ${n(ny + 1)} L${n(CX + 9)} ${n(ny + 1)} L${n(CX)} ${n(ny - 11)} Z"/>`);
+
+    // Driveshaft + centre diff (AWD: all four driven).
+    const fy = sy(L.front.x), ry = sy(L.rear.x);
+    let center = `<g data-diff="center"><line class="tw-shaft" x1="${n(CX)}" y1="${n(fy)}" x2="${n(CX)}" y2="${n(ry)}"/>`;
+    if (driven[0] && driven[1] && driven[2] && driven[3]) {
+      center += `<g data-sel='{"kind":"diff","which":"center"}' class="tw-diff"><circle class="tw-diffnode" cx="${n(CX)}" cy="${n(CY)}" r="12"/><text class="tw-difflabel" x="${n(CX)}" y="${n(CY + 3.5)}">${Math.round(c.centerLock * 100)}%</text></g>`;
     }
-    const setDiff = (which, lockKey) => {
-      const g = schemEl.querySelector(`[data-diff="${which}"]`);
-      const show = diffAvailable(which);
-      g.style.display = show ? "" : "none";
-      if (show) g.querySelector(".tw-difflabel").textContent = `${Math.round(cfg[lockKey] * 100)}%`;
+    parts.push(center + `</g>`);
+
+    // Per axle: a line across its OWN track, plus a diff node if that axle is driven.
+    const axleGroup = (axle, which, lockKey, y) => {
+      const half = (k * axle.track) / 2;
+      let s = `<g data-diff="${which}"><line class="tw-axle" x1="${n(CX - half)}" y1="${n(y)}" x2="${n(CX + half)}" y2="${n(y)}"/>`;
+      if (axle.wheelIndices.every((i) => driven[i])) {
+        s += `<g data-sel='{"kind":"diff","which":"${which}"}' class="tw-diff"><circle class="tw-diffnode" cx="${n(CX)}" cy="${n(y)}" r="10"/><text class="tw-difflabel" x="${n(CX)}" y="${n(y + 3.5)}">${Math.round(c[lockKey] * 100)}%</text></g>`;
+      }
+      return s + `</g>`;
     };
-    setDiff("front", "frontDiffLock");
-    setDiff("rear", "rearDiffLock");
-    setDiff("center", "centerLock");
+    parts.push(axleGroup(L.front, "front", "frontDiffLock", fy));
+    parts.push(axleGroup(L.rear, "rear", "rearDiffLock", ry));
+
+    // Wheels at their true positions; size scales with the fit + tyre radius.
+    const ww = Math.max(5, k * 0.2);
+    for (let i = 0; i < L.wheelCount; i++) {
+      const w = L.wheels[i], wx = sx(w.pos[1]), wy = sy(w.pos[0]);
+      const wl = Math.max(9, k * w.radius * 2);
+      const code = TYRE_CODE[vehicle.tyres[i].type] || "?";
+      parts.push(
+        `<g data-wheel="${i}" data-sel='{"kind":"tyre","i":${i}}' class="tw-wheel${driven[i] ? " driven" : ""}">` +
+        `<rect class="tw-tyre" x="${n(wx - ww / 2)}" y="${n(wy - wl / 2)}" width="${n(ww)}" height="${n(wl)}" rx="3"/>` +
+        `<text class="tw-wlabel" x="${n(wx)}" y="${n(wy + 3.5)}">${code}</text></g>`
+      );
+    }
+
+    // CG dot at the body origin.
+    parts.push(`<circle class="tw-cg" cx="${n(CX)}" cy="${n(CY)}" r="3" fill="var(--accent,#e0a83a)" stroke="#000" stroke-width="0.6"/>`);
+    return parts.join("");
+  }
+
+  function updateSchematic() {
+    schemEl.querySelector("svg").innerHTML = schematicSVG();
     for (const b of layoutEl.querySelectorAll(".tw-laybtn")) {
       b.classList.toggle("on", b.getAttribute("data-layout") === vehicle.driveLayout);
     }
@@ -501,6 +595,7 @@ export function createTweakPanel(vehicle, audio) {
     { label: "Aids", sel: { kind: "system", id: "aids" } },
     { label: "Steer", sel: { kind: "system", id: "steering" } },
     { label: "Body", sel: { kind: "system", id: "body" } },
+    { label: "Dimensions", sel: { kind: "system", id: "dims" } },
     { label: "Drag", sel: { kind: "system", id: "resist" } },
     ...(audio ? [{ label: "Sound", sel: { kind: "system", id: "sound" } }] : []),
   ];
@@ -521,6 +616,7 @@ export function createTweakPanel(vehicle, audio) {
     b.textContent = d.name;
     b.addEventListener("click", () => {
       vehicle.setLayout(d.name);
+      markCustom();
       // A diff that just disappeared with the layout can't stay selected.
       if (selected.kind === "diff" && !diffAvailable(selected.which)) selected = { kind: "chassis" };
       save();
@@ -549,9 +645,10 @@ export function createTweakPanel(vehicle, audio) {
 
   // ---- actions ----
   panel.querySelector('[data-act="reset"]').addEventListener("click", () => {
-    for (const it of allItems) objFor(it)[it.key] = defFor(it)[it.key];
+    for (const it of allItems) for (const k of persistKeys(it)) objFor(it)[k] = defFor(it)[k];
     for (const tyre of vehicle.tyres) { tyre.applyType("sport"); tyre.radius = 0.32; }
-    vehicle.recompute();
+    vehicle.relayout(); // reset may restore default geometry -> recompile the layout
+    markCustom(); // the default car isn't a named preset
     renderDetail();
     updateSchematic();
     try {
@@ -561,12 +658,17 @@ export function createTweakPanel(vehicle, audio) {
   });
 
   panel.querySelector('[data-act="copy"]').addEventListener("click", async (e) => {
-    const lines = allItems
-      .filter((it) => it.src !== "audio")
-      .map((it) => {
-        const v = cfg[it.key];
-        return `  ${it.key}: ${Number.isInteger(v) ? v : +v.toFixed(4)},`;
-      });
+    const lines = [];
+    const emitted = new Set();
+    for (const it of allItems) {
+      if (it.src === "audio") continue;
+      for (const k of persistKeys(it)) {
+        if (emitted.has(k)) continue;
+        emitted.add(k);
+        const v = cfg[k];
+        lines.push(`  ${k}: ${Number.isInteger(v) ? v : +v.toFixed(4)},`);
+      }
+    }
     const snippet = `// tuned physics values\n${lines.join("\n")}`;
     const btn = e.currentTarget;
     try {
