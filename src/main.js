@@ -38,6 +38,7 @@ input.onFirstKey = () => {
 const overlays = { forces: false, velocity: false };
 let startBtn; // engine-start button (momentary), updated each frame in updateHud
 let ignBtn; // ignition toggle (key RUN/OFF), updated each frame in updateHud
+let dctBtn; // DCT auto/sport toggle, shown only for the dual-clutch box (updated in updateHud)
 setupToggles();
 
 function setupToggles() {
@@ -77,6 +78,14 @@ function setupToggles() {
   startBtn.addEventListener("click", () => vehicle.startEngine());
   bar.appendChild(startBtn);
 
+  // DCT auto/sport (shown only for the dual-clutch box, see updateHud). Lit = AUTO; pulling a
+  // paddle (E/Q or R1/L1) drops it to SPORT, which unlights it; click to flip back to AUTO.
+  dctBtn = document.createElement("button");
+  dctBtn.className = "ov-btn ov-dct";
+  dctBtn.innerHTML = `<span class="ov-dot"></span>Auto<kbd>N</kbd>`;
+  dctBtn.addEventListener("click", () => vehicle.transmission.toggleAuto?.());
+  bar.appendChild(dctBtn);
+
   document.getElementById("game").appendChild(bar);
 
   // Keyboard shortcuts. G / L cycle the gearbox / driveline via the Setup panel
@@ -85,6 +94,7 @@ function setupToggles() {
   window.addEventListener("keydown", (e) => {
     if (e.code === "KeyI") return void vehicle.startEngine();
     if (e.code === "KeyK") return void vehicle.toggleIgnition();
+    if (e.code === "KeyN") return void vehicle.transmission.toggleAuto?.(); // DCT auto/sport (no-op on other boxes)
     if (e.code === "KeyG") return void tweaks.cycleGearbox();
     if (e.code === "KeyL") return void tweaks.cycleDriveline();
     const d = defs.find((x) => x.code === e.code);
@@ -207,7 +217,7 @@ function createInputDisplay() {
       vBrk.textContent = b + "%";
       fClu.style.height = cl + "%";
       vClu.textContent = cl + "%";
-      cluCol.style.display = tx.coupling === "clutch" ? "" : "none"; // shown only for a friction-clutch box (manual/AMT); a converter or rigid EV reduction has none
+      cluCol.style.display = tx.coupling === "clutch" || tx.coupling === "dct" ? "" : "none"; // friction-clutch boxes (manual/AMT/DCT); a converter or rigid EV reduction has none
       fHbk.style.height = hb + "%";
       vHbk.textContent = hb + "%";
 
@@ -334,6 +344,15 @@ function updateHud(dt = 1 / 60) {
   ignBtn.classList.toggle("on", ignOn); // lit = key in RUN
   startBtn.classList.toggle("alert", stalled); // pulse the start button when dead but keyed on
   startBtn.classList.toggle("dim", !ignOn); // can't crank with the key off
+
+  // DCT auto/sport: the button only exists for the dual-clutch box; lit = AUTO, dim = SPORT.
+  const tx = vehicle.transmission;
+  const isDct = tx.name === "dct";
+  dctBtn.style.display = isDct ? "" : "none";
+  if (isDct) {
+    dctBtn.classList.toggle("on", tx.autoMode);
+    dctBtn.childNodes[1].textContent = tx.autoMode ? "Auto" : "Sport"; // childNodes: [dot, label-text, kbd]
+  }
 
   // Physics telemetry, handy while tuning.
   telemetryEl.innerHTML =

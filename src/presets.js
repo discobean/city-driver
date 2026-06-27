@@ -29,10 +29,12 @@ import { DEFAULTS } from "./vehicle.js";
 // CLEAN SLATE: reset to DEFAULTS first, THEN apply the preset's overrides -- so a key
 // this preset doesn't set lands on the default, never on a leftover from the previously
 // loaded preset (load a 9-speed then an EV and the EV must not keep the 9-speed's ratios).
-// The driver-aid settings are the user's preference, so they carry across a preset load.
+// The driver aids (tcAmount/absAmount/escAmount) are part of the car's SPEC: each preset sets the
+// electronics the real car shipped with (a 1990s sports car may have ABS only; a modern car all three;
+// an old economy car none), so they reset on every load. The user can still toggle them in the panel
+// afterwards -- that switches the selector to "Custom".
 function set(v, over, { powerplant, gearbox, drive }) {
-  const aids = { tcAmount: v.cfg.tcAmount, absAmount: v.cfg.absAmount, escAmount: v.cfg.escAmount, escUndersteer: v.cfg.escUndersteer };
-  Object.assign(v.cfg, DEFAULTS, over, aids);
+  Object.assign(v.cfg, DEFAULTS, over);
   v.cfg.gearRatios = [...v.cfg.gearRatios]; // fresh array -- never alias DEFAULTS' (when `over` omits it)
   v.setPowerplant(powerplant);
   v.setGearbox(gearbox);
@@ -52,6 +54,12 @@ export const PRESETS = [
       airResist: 0.312, rollResist: 1.5, rollStatic: 153, // aero CdA 0.51 (very slippery), Crr 0.012
       // EV: clutchless single-speed, so engineBraking / clutchMaxTorque / shift points are
       // all unused (the motor regen-brakes via evRegen above).
+      frontDiffLock: 0.0, frontDiffPreload: 0, rearDiffLock: 0.0, rearDiffPreload: 0, // OPEN diffs: brake torque-vectoring, no mechanical LSD
+      centerBias: 0.35, centerLock: 0.5, centerPreload: 80, // dual-motor: rear-biased, firm electronic axle coupling (no mechanical centre)
+      rideFreq: 1.95, rideZeta: 0.42, rollFreq: 2.4, rollZeta: 0.5, pitchFreq: 2.4, pitchZeta: 0.55,
+      rollGradient: 0.0367, // firm sport-sedan + a very low battery-floor CG -> little lean
+      brakeTorque: 8600, ebrakeTorque: 2600, brakeBias: 0.64, maxSteer: 0.56, steerSpeed: 4.0,
+      tcAmount: 0.45, absAmount: 0.55, escAmount: 0.55, // modern EV: all three (ESC is the primary yaw manager -- no LSD)
     }, { powerplant: "motor", gearbox: "reduction", drive: "AWD" }) },
 
   // Mid-engine V10 supercar: rear-biased AND mass-centred (V10 behind the cabin), so
@@ -64,8 +72,15 @@ export const PRESETS = [
       idleRpm: 900, flywheelMass: 9, finalDrive: 3.59,
       gearRatios: [3.133, 2.588, 1.880, 1.140, 0.898, 0.884, 0.653], reverseRatio: 2.75, // real 7-speed S tronic
       engineBraking: 26, clutchMaxTorque: 850, upshiftRpm: 8400, downshiftRpm: 3900,
+      dctShiftTime: 0.11, // 7-speed S tronic dual-clutch
       airResist: 0.441, rollResist: 1.5, rollStatic: 166, // CdA 0.72, Crr 0.013
-    }, { powerplant: "engine", gearbox: "amt", drive: "AWD" }) },
+      rearDiffLock: 0.45, rearDiffPreload: 90, frontDiffLock: 0.0, frontDiffPreload: 0, // rear mechanical LSD; front open
+      centerBias: 0.18, centerLock: 0.35, centerPreload: 80, // rear-biased quattro (~18% front)
+      rideFreq: 2.0, rideZeta: 0.45, rollFreq: 2.5, rollZeta: 0.5, pitchFreq: 2.55, pitchZeta: 0.55,
+      rollGradient: 0.035, rollStiffFrac: 0.47, // stiff (magnetic ride), ~2 deg/g, rear-biased roll couple
+      brakeTorque: 7600, ebrakeTorque: 2200, brakeBias: 0.62, maxSteer: 0.56, steerSpeed: 4.0,
+      tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // ASR + ABS + ESP
+    }, { powerplant: "engine", gearbox: "dct", drive: "AWD" }) },
 
   // Quad-turbo W16 hypercar: huge low-end torque, AWD, very wide.
   { name: "veyron", label: "Bugatti Veyron 16.4", apply: (v) => set(v, {
@@ -80,8 +95,15 @@ export const PRESETS = [
       // radius would let us use the real 3.64 -- a future refinement.)
       gearRatios: [3.176, 2.263, 1.667, 1.290, 1.057, 0.878, 0.795], reverseRatio: 3.579,
       engineBraking: 40, clutchMaxTorque: 1900, upshiftRpm: 6200, downshiftRpm: 2900,
+      dctShiftTime: 0.13, // 7-speed DSG dual-clutch
       airResist: 0.459, rollResist: 1.5, rollStatic: 179, // CdA 0.75, Crr 0.014
-    }, { powerplant: "engine", gearbox: "amt", drive: "AWD" }) },
+      frontDiffLock: 0.4, frontDiffPreload: 90, rearDiffLock: 0.5, rearDiffPreload: 120, // LSDs both axles
+      centerBias: 0.33, centerLock: 0.4, centerPreload: 120, // Haldex-type AWD, ~1/3 front
+      rideFreq: 2.0, rideZeta: 0.45, rollFreq: 2.5, rollZeta: 0.5, pitchFreq: 2.6, pitchZeta: 0.55,
+      rollGradient: 0.035, rollStiffFrac: 0.52, // very stiff, low lean
+      brakeTorque: 9000, ebrakeTorque: 2400, brakeBias: 0.62, maxSteer: 0.52, steerSpeed: 3.6, // huge carbon-ceramics
+      tcAmount: 0.45, absAmount: 0.5, escAmount: 0.45, // ASR + ABS + ESP
+    }, { powerplant: "engine", gearbox: "dct", drive: "AWD" }) },
 
   // Hot hatch: front-heavy FWD, torquey turbo four, manual.
   { name: "golf_gti", label: "VW Golf GTI", apply: (v) => set(v, {
@@ -96,6 +118,11 @@ export const PRESETS = [
       gearRatios: [3.769, 2.087, 1.469, 1.087, 0.893, 0.738], reverseRatio: 4.549,
       engineBraking: 22, clutchMaxTorque: 520, upshiftRpm: 5700, downshiftRpm: 2700,
       airResist: 0.404, rollResist: 1.5, rollStatic: 166, // CdA 0.66, Crr 0.013
+      frontDiffLock: 0.5, frontDiffPreload: 100, // VAQ electronic front limited-slip diff
+      rideFreq: 2.0, rideZeta: 0.43, rollFreq: 2.3, rollZeta: 0.47, pitchFreq: 2.4, pitchZeta: 0.55,
+      rollGradient: 0.0436, rollStiffFrac: 0.58, // front-heavy roll couple
+      brakeTorque: 6800, ebrakeTorque: 2000, brakeBias: 0.66, maxSteer: 0.58, steerSpeed: 3.8,
+      tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // XDS + ABS + ESC
     }, { powerplant: "engine", gearbox: "manual", drive: "FWD" }) },
 
   // Rear-engine city car: tiny, light, narrow, rear-biased, RWD manual.
@@ -113,6 +140,11 @@ export const PRESETS = [
       airResist: 0.386, rollResist: 1.0, rollStatic: 153, // CdA 0.63 (tiny frontal area), Crr 0.012.
       // The DEFAULT drag (airResist 0.5, rollResist 9) is sized for a 1300 kg car and would cap this
       // 17 kW car at ~80 km/h; with its real CdA it reaches its true ~105 km/h.
+      rearDiffLock: 0.0, rearDiffPreload: 0, // OPEN diff (a 126 has no LSD)
+      rideFreq: 1.3, rideZeta: 0.35, rollFreq: 1.5, rollZeta: 0.4, pitchFreq: 1.7, pitchZeta: 0.5,
+      rollGradient: 0.061, rollStiffFrac: 0.46, // soft, lots of body lean (~3.5 deg/g)
+      brakeTorque: 2200, ebrakeTorque: 900, brakeBias: 0.58, maxSteer: 0.66, steerSpeed: 2.6, // tiny drums, slow unassisted rack
+      // No driver aids: a 1973-2000 economy car had NO ABS / TC / ESC (all stay 0).
     }, { powerplant: "engine", gearbox: "manual", drive: "RWD" }) },
 
   // Body-on-frame off-roader: heavy, TALL CG (tip-prone), big V8, AWD.
@@ -128,6 +160,11 @@ export const PRESETS = [
       // 9G-TRONIC torque-converter automatic -> slush box (the AMG variant uses a wet start clutch;
       // modelled here as a smooth auto with a moderate V8 stall speed).
       stallSpeedRpm: 2400, stallTorqueRatio: 1.9,
+      centerBias: 0.4, centerLock: 0.45, centerPreload: 100, frontDiffLock: 0.4, frontDiffPreload: 80, rearDiffLock: 0.45, rearDiffPreload: 90, // three lockable diffs
+      rideFreq: 1.2, rideZeta: 0.42, rollFreq: 1.5, rollZeta: 0.45, pitchFreq: 1.6, pitchZeta: 0.55,
+      rollGradient: 0.07, rollStiffFrac: 0.5, // soft + TALL -> lots of lean (~4 deg/g)
+      brakeTorque: 11000, ebrakeTorque: 3400, brakeBias: 0.60, maxSteer: 0.62, steerSpeed: 2.8, // heavy SUV, slow recirculating-ball steering
+      tcAmount: 0.5, absAmount: 0.5, escAmount: 0.6, // 4ETS/ESP + ABS (all fitted)
     }, { powerplant: "engine", gearbox: "slushbox", drive: "AWD" }) },
 
   // 12 m city bus: huge mass + wheelbase, very tall CG, low-revving diesel, RWD.
@@ -151,7 +188,91 @@ export const PRESETS = [
       // Real ZF EcoLife is a TORQUE-CONVERTER automatic -> the slush box. The fluid coupling is what
       // makes the heavy bus smooth on the coast-down (no rigid clutch lock to ring). Low diesel stall.
       stallSpeedRpm: 1600, stallTorqueRatio: 2.2,
+      rearDiffLock: 0.1, rearDiffPreload: 30, // near-open drive-axle diff
+      rideFreq: 1.0, rideZeta: 0.55, rollFreq: 1.1, rollZeta: 0.6, pitchFreq: 1.3, pitchZeta: 0.65,
+      rollGradient: 0.105, rollStiffFrac: 0.55, // very soft air suspension + very TALL -> big lean (~6 deg/g)
+      brakeBias: 0.55, maxSteer: 0.42, steerSpeed: 1.6, // very slow bus steering (brakeTorque/ebrakeTorque set above)
+      tcAmount: 0.6, absAmount: 0.55, escAmount: 0.6, // modern bus EBS: ABS + ASR + ESP
     }, { powerplant: "engine", gearbox: "slushbox", drive: "RWD" }) },
+
+  // 1995 Mazda RX-7 FD: 13B-REW twin-rotor sequential twin-turbo -- modest torque, revs to 8000, a
+  // LIGHT flywheel (snappy rotary pickup), near 50/50 front-mid layout (low polar moment + low CG), RWD.
+  { name: "rx7_fd", label: "Mazda RX-7 FD", apply: (v) => set(v, {
+      mass: 1300, dynamicIndex: 0.78,
+      cgToFrontAxle: 1.200, cgToRearAxle: 1.225, cgToFront: 2.16, cgToRear: 2.135, // 50.5% front
+      halfWidth: 0.88, frontTrack: 1.46, rearTrack: 1.46, cgHeight: 0.47,
+      peakTorque: 294, peakTorqueRpm: 5000, peakPowerKw: 190, peakPowerRpm: 6500, redlineRpm: 8000,
+      idleRpm: 850, flywheelMass: 7, finalDrive: 4.10, // light flywheel = fast-revving rotary
+      gearRatios: [3.483, 2.015, 1.391, 1.000, 0.762], reverseRatio: 3.288, // real 5-speed M/T + 4.10 final
+      engineBraking: 17, clutchMaxTorque: 520, upshiftRpm: 7200, downshiftRpm: 3400,
+      rearDiffLock: 0.45, rearDiffPreload: 90, // Torsen-type LSD (tighter than the 0.3/60 default)
+      rideFreq: 1.9, rideZeta: 0.42, rollFreq: 2.4, rollZeta: 0.45, pitchFreq: 2.5, pitchZeta: 0.55,
+      rollGradient: 0.0367, // ~2.1 deg/g -- a stiff, low-roll coupe
+      brakeTorque: 5800, ebrakeTorque: 1900, brakeBias: 0.63,
+      airResist: 0.355, rollResist: 1.5, rollStatic: 166, // CdA 0.58, Crr 0.013
+      maxSteer: 0.58, steerSpeed: 4.0, // quick ~15:1 rack
+      absAmount: 0.5, // 1995: ABS only -- no factory traction or stability control yet (tc/esc stay 0)
+    }, { powerplant: "engine", gearbox: "manual", drive: "RWD" }) },
+
+  // 2011 Porsche 911 Carrera S (997.2): 3.8L flat-6, 7-speed PDK dual-clutch, RWD. REAR-engine, so
+  // rear-biased ~39/61 and a forward brake bias to suit. Low CG, stiff, quick rack.
+  { name: "carrera_s_997", label: "Porsche 911 Carrera S (997.2)", apply: (v) => set(v, {
+      mass: 1445, dynamicIndex: 0.78,
+      cgToFrontAxle: 1.433, cgToRearAxle: 0.917, cgToFront: 2.393, cgToRear: 2.046, // 39% front (rear-engine)
+      halfWidth: 0.881, frontTrack: 1.486, rearTrack: 1.534, cgHeight: 0.47,
+      peakTorque: 420, peakTorqueRpm: 4400, peakPowerKw: 287, peakPowerRpm: 6500, redlineRpm: 7500,
+      idleRpm: 700, flywheelMass: 9, finalDrive: 3.44,
+      gearRatios: [3.91, 2.29, 1.58, 1.19, 0.97, 0.82, 0.62], reverseRatio: 3.55, // real 7-speed PDK
+      engineBraking: 24, clutchMaxTorque: 700, upshiftRpm: 6750, downshiftRpm: 3150,
+      dctShiftTime: 0.09, // 7-speed PDK -- very fast handoff
+      rearDiffLock: 0.45, rearDiffPreload: 90, // PSD limited-slip
+      rideFreq: 2.1, rideZeta: 0.45, rollFreq: 2.6, rollZeta: 0.5, pitchFreq: 2.6, pitchZeta: 0.55,
+      rollGradient: 0.035, rollStiffFrac: 0.46, // rear-engine: more roll couple at the rear
+      brakeTorque: 7200, ebrakeTorque: 2000, brakeBias: 0.66, // forward bias (rear weight)
+      airResist: 0.38, rollResist: 1.8, rollStatic: 153, // CdA 0.62, Crr 0.012
+      maxSteer: 0.55, steerSpeed: 4.0,
+      tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // PSM: traction + ABS + stability (all standard)
+    }, { powerplant: "engine", gearbox: "dct", drive: "RWD" }) },
+
+  // 2015 Ford Mustang GT (S550): 5.0L Coyote V8, 6-speed manual (MT82), RWD, front-engine ~53/47,
+  // heavy V8 flywheel, big Brembos, less-slippery muscle-car body. First IRS Mustang.
+  { name: "mustang_gt_s550", label: "Ford Mustang GT (S550)", apply: (v) => set(v, {
+      mass: 1720, dynamicIndex: 0.88,
+      cgToFrontAxle: 1.278, cgToRearAxle: 1.442, cgToFront: 2.138, cgToRear: 2.645, // 53% front
+      halfWidth: 0.965, frontTrack: 1.582, rearTrack: 1.648, cgHeight: 0.50,
+      peakTorque: 542, peakTorqueRpm: 4250, peakPowerKw: 324, peakPowerRpm: 6500, redlineRpm: 7000,
+      idleRpm: 750, flywheelMass: 13, finalDrive: 3.55,
+      gearRatios: [3.66, 2.43, 1.69, 1.32, 1.00, 0.65], reverseRatio: 3.65, // real 6-speed MT82
+      engineBraking: 32, clutchMaxTorque: 900, upshiftRpm: 6300, downshiftRpm: 2950,
+      rearDiffLock: 0.45, rearDiffPreload: 90, // limited-slip
+      rideFreq: 1.85, rideZeta: 0.42, rollFreq: 2.3, rollZeta: 0.5, pitchFreq: 2.3, pitchZeta: 0.55,
+      rollGradient: 0.0436, rollStiffFrac: 0.52,
+      brakeTorque: 8200, ebrakeTorque: 2400, brakeBias: 0.64,
+      airResist: 0.507, rollResist: 2.0, rollStatic: 166, // CdA 0.83 (muscle car), Crr 0.013
+      maxSteer: 0.56, steerSpeed: 3.6,
+      tcAmount: 0.45, absAmount: 0.5, escAmount: 0.5, // AdvanceTrac: traction + ABS + stability
+    }, { powerplant: "engine", gearbox: "manual", drive: "RWD" }) },
+
+  // 1999 Nissan Skyline GT-R R34 V-Spec: RB26DETT 2.6L twin-turbo I6, 6-speed Getrag manual, AWD.
+  // ATTESA E-TS Pro is REAR-biased (centerBias 0.12 = 12% front), heavy iron engine up front -> ~56/44.
+  { name: "skyline_r34_vspec", label: "Nissan Skyline GT-R R34 V-Spec", apply: (v) => set(v, {
+      mass: 1560, dynamicIndex: 0.88,
+      cgToFrontAxle: 1.173, cgToRearAxle: 1.492, cgToFront: 2.103, cgToRear: 2.497, // 56% front
+      halfWidth: 0.90, frontTrack: 1.48, rearTrack: 1.48, cgHeight: 0.50,
+      peakTorque: 392, peakTorqueRpm: 4400, peakPowerKw: 235, peakPowerRpm: 6800, redlineRpm: 8000,
+      idleRpm: 900, flywheelMass: 12, finalDrive: 3.545,
+      gearRatios: [3.827, 2.360, 1.685, 1.312, 1.000, 0.793], reverseRatio: 3.587, // real 6-speed Getrag
+      engineBraking: 24, clutchMaxTorque: 670, upshiftRpm: 7200, downshiftRpm: 3400,
+      // ATTESA E-TS Pro: normally rear-drive, sends up to ~50% forward -> a low static FRONT bias.
+      centerBias: 0.12, centerLock: 0.4, centerPreload: 100,
+      frontDiffLock: 0.35, frontDiffPreload: 80, rearDiffLock: 0.5, rearDiffPreload: 120, // active LSDs
+      rideFreq: 1.85, rideZeta: 0.42, rollFreq: 2.4, rollZeta: 0.5, pitchFreq: 2.5, pitchZeta: 0.55,
+      rollGradient: 0.042, rollStiffFrac: 0.52,
+      brakeTorque: 6800, ebrakeTorque: 2000, brakeBias: 0.64, // Brembos
+      airResist: 0.404, rollResist: 1.8, rollStatic: 166, // CdA 0.66, Crr 0.013
+      maxSteer: 0.58, steerSpeed: 3.8,
+      absAmount: 0.5, // 1999: ABS only -- ATTESA AWD manages traction; no factory TC/ESC (tc/esc stay 0)
+    }, { powerplant: "engine", gearbox: "manual", drive: "AWD" }) },
 
   // Keep whatever you have -- so you can start from the current setup and tweak.
   { name: "custom", label: "Custom", apply: () => {} },

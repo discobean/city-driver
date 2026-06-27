@@ -72,6 +72,20 @@ function slushReverseScript(f) {
   return C({ brake: 1 });
 }
 
+// DCT script. Bakes every dual-clutch path: idle creep in gear (must not stall) -> WOT launch with
+// auto-upshift CROSSOVERS (two clutches handing off, no torque gap) -> ease off -> a single paddle-DOWN
+// (drops AUTO -> SPORT and runs a downshift crossover) -> power into a bend (sport holds the gear). Shift
+// points are dropped (like the slush scenario) so the long-geared reference car climbs through several
+// gears inside the 5 s window instead of redlining 1st.
+function dctScript(f) {
+  if (f < 60) return C({});                                       // idle in gear: creep, must not stall
+  if (f < 280) return C({ throttle: 1 });                         // launch + auto-upshift crossovers
+  if (f < 340) return C({ throttle: 0.15 });                      // ease off toward a settled cruise
+  if (f === 340) return C({ throttle: 0.4, shiftDown: true });    // paddle DOWN -> SPORT + downshift crossover
+  if (f < 470) return C({ throttle: 0.6, steer: 0.4 });           // power into a bend (sport holds the gear)
+  return C({ throttle: 0.6, steer: -0.4 });                       // transition
+}
+
 // Each scenario applies a setup to a fresh Vehicle, then runs its script (the generic one by default).
 const SCENARIOS = [
   { name: "default",   file: "golden.json",           setup: () => {} },
@@ -98,6 +112,10 @@ const SCENARIOS = [
   // Shift points dropped so the (long-geared reference) car climbs into a cruise gear within the
   // 5 s window -- otherwise it would redline 1st the whole script and never exercise the lock-up.
   { name: "slush",     file: "golden-slush.json",      setup: (v) => { v.setGearbox("slushbox"); v.cfg.upshiftRpm = 3500; v.cfg.downshiftRpm = 1500; }, script: slushScript },
+  // DCT: the default car on the dual-clutch box. Bakes the two-clutch crossover (gap-less shift,
+  // emergent rev-match), the AUTO/SPORT mode switch on a paddle, and the idle creep. Shift points
+  // dropped so it climbs gears within the window (like the slush scenario).
+  { name: "dct",       file: "golden-dct.json",        setup: (v) => { v.setGearbox("dct"); v.cfg.upshiftRpm = 3500; v.cfg.downshiftRpm = 1500; }, script: dctScript },
   // Vehicle PRESETS: each locks one real car's full dimension + inertia + drivetrain
   // package. The auto/EV boxes (model3/r8/veyron/g63/bus) drive the script; the manual
   // boxes (golf/fiat) start in neutral, so their trace mainly locks the dimension ->
@@ -109,6 +127,10 @@ const SCENARIOS = [
   { name: "p_fiat",   file: "golden-p-fiat.json",     setup: (v) => applyPreset("fiat126", v) },
   { name: "p_g63",    file: "golden-p-g63.json",      setup: (v) => applyPreset("g63", v) },
   { name: "p_bus",    file: "golden-p-bus.json",      setup: (v) => applyPreset("volvo_bus", v) },
+  { name: "p_rx7",    file: "golden-p-rx7.json",      setup: (v) => applyPreset("rx7_fd", v) },
+  { name: "p_911",    file: "golden-p-911.json",      setup: (v) => applyPreset("carrera_s_997", v) },
+  { name: "p_mustang", file: "golden-p-mustang.json", setup: (v) => applyPreset("mustang_gt_s550", v) },
+  { name: "p_r34",    file: "golden-p-r34.json",      setup: (v) => applyPreset("skyline_r34_vspec", v) },
   { name: "slush_idle", file: "golden-slush-idle.json", setup: (v) => applyPreset("volvo_bus", v), script: slushIdleScript },
   { name: "slush_reverse", file: "golden-slush-reverse.json", setup: (v) => applyPreset("volvo_bus", v), script: slushReverseScript },
 ];

@@ -91,6 +91,7 @@ class Transmission {
   //   "clutch"    friction clutch, lock/slip (manual, AMT)
   //   "rigid"     bolted solid, locked in gear (EV single-speed reduction)
   //   "converter" fluid torque converter (slush-box automatic)
+  //   "dct"       dual-clutch: shares the "clutch" path when settled, two-clutch crossover on a shift
   get coupling() { return "clutch"; }
   engagement(base) { return this.neutral ? 0 : base; }
   pedals(controls) { return { throttle: controls.throttle, brake: controls.brake }; }
@@ -311,14 +312,34 @@ export class AutomatedManualGearbox extends Transmission {
   // Same clutch as the manual box, plus the auto up/downshift points it owns.
   get controls() { return [FINAL_DRIVE, ...CLUTCH_CONTROLS, ...AUTO_SHIFT_POINTS]; }
 
+  // Clutch engagement CAP during a launch. Two regimes:
+  //  - WRONG WAY (omegaTI < 0 -- rolling backward in a forward gear after a spin, or forward in reverse):
+  //    there's no forward road speed to ramp on, so bite as FIRMLY as the revved engine can hold -- ramp
+  //    engagement with how far the engine has spun up above idle. It revs first (light bite, can't stall),
+  //    then feeds real forward torque in to arrest the roll quickly. Self-limiting: if it over-bites and
+  //    the revs droop, revUp falls and the bite eases, so the engine can neither stall nor just free-rev.
+  //    (The old code read |speed| as forward progress, so 20 km/h of BACKWARD roll engaged the clutch ~85%
+  //    and stalled the idling engine; a fixed light slip instead just free-revved and barely moved it.)
+  //  - FORWARD: heavy slip from a stop, easing in with road speed (the normal launch).
+  // Returns 1 (no cap) once rolling cleanly the drive way, or when the driver works the pedal / lifts off.
+  _launchCap(s) {
+    if (s.manualClutchTimer > 0 || s.throttle <= 0.02) return 1;
+    // Two cooperating terms; take the greater:
+    //  - SPEED ramp: heavy slip from a stop, firming with FORWARD road speed -> fully in by ~6 m/s (the
+    //    classic launch). Held at the stop value while the wheels turn the WRONG way (omegaTI < 0 --
+    //    rolling backward in a forward gear, or forward in reverse), which has no forward road speed.
+    //  - REV load: firms with how far the ENGINE has revved above idle, capped PART-WAY (~0.7). Once the
+    //    engine has spun up it gets LOADED so it can't free-rev. This is what bites to arrest a backward
+    //    roll (the engine revs up first -- so it can't stall -- then bites in), AND keeps it loaded as the
+    //    roll flips through zero to forward, so there's no rev flare at the crossover. It never grabs fully
+    //    on its own; the speed ramp does the final lock as the car gains real forward speed.
+    const speedRamp = s.omegaTI < 0 ? 0.2 : clamp(0.2 + s.speed * 0.13, 0.2, 1);
+    const revLoad = clamp(0.2 + 0.3 * Math.max(0, s.engineOmega / s.idleOmega - 1), 0.2, 0.7);
+    return Math.max(speedRamp, revLoad) * (1 - this.cfg.clutchSlip);
+  }
+
   engagement(base, s) {
-    const c = this.cfg;
-    let e = base;
-    // Slip the clutch from a stop so the revs can build (unless you're working
-    // it yourself with the pedal).
-    if (s.manualClutchTimer <= 0 && s.throttle > 0.02 && s.speed < 6) {
-      e = Math.min(e, clamp(0.2 + s.speed * 0.13, 0.2, 1) * (1 - c.clutchSlip));
-    }
+    let e = Math.min(base, this._launchCap(s));
     if (this._shiftTimer > 0) e *= clamp(1 - this._shiftTimer / 0.25, 0, 1); // dip during a shift
     // Off throttle, open the clutch ONLY when the car is near a stop -- when the
     // engine-side wheel speed has dropped below idle (omegaTI < idle), so that a
@@ -448,6 +469,161 @@ export class SlushBox extends AutomatedManualGearbox {
 }
 
 // ---------------------------------------------------------------------------
+// Dual-clutch (DCT): two clutches on two input shafts (odd / even gears) feeding a
+// common output. One clutch drives while the other has the next gear PRE-SELECTED.
+// A shift is a CROSSOVER -- the off-going clutch releases as the on-coming engages,
+// overlapping, so torque to the wheels never breaks (unlike the single-clutch AMT,
+// which must declutch -> shift -> reclutch through a real torque hole). The engine
+// rev-matches as the on-coming clutch pulls it to the new gear's speed -- that falls
+// out of the physics, not a scripted blip. We model the two CLUTCHES + their handoff
+// (the mechanism); the two physical input shafts' tiny inertia is negligible next to
+// the flywheel and is omitted. SETTLED = one clutch locked (rigid, full engine
+// braking, like a manual); the Vehicle's "dct" arm reads crossover() each substep and
+// otherwise falls through to the shared locked/slip clutch path (cruise lock, launch
+// slip, creep).
+//
+// Modes: AUTO (auto-shifts on road speed, like the AMT) or SPORT (paddle-only). The
+// UI Auto button forces AUTO; pulling a paddle drops it to SPORT. A road DCT also
+// CREEPS at idle in gear (a sliver of clutch bite), so it sits in "D" and eases
+// against the brakes -- see engagement().
+const DCT_CONTROLS = [
+  { key: "dctShiftTime", label: "Shift time", min: 0.05, max: 0.5, step: 0.01, fmt: (v) => `${Math.round(v * 1000)} ms` },
+  { key: "dctCreep", label: "Creep", min: 0, max: 60, step: 2, fmt: (v) => (v === 0 ? "off" : `${v} Nm`) },
+];
+
+export class DualClutchGearbox extends AutomatedManualGearbox {
+  constructor(cfg) {
+    super(cfg);
+    this._auto = true; // AUTO (auto-shift) vs SPORT (paddle-only)
+    this._fromGear = null; // off-going 0-based gear during a crossover (null = settled)
+    this._xTimer = 0; // crossover time remaining (s)
+    this._prevUp = false;
+    this._prevDown = false;
+  }
+  reset() {
+    super.reset();
+    this._auto = true;
+    this._fromGear = null;
+    this._xTimer = 0;
+    this._prevUp = this._prevDown = false;
+  }
+  adopt(prev, speed) {
+    super.adopt(prev, speed);
+    this._fromGear = null;
+    this._xTimer = 0;
+  }
+
+  update(controls, s, dt) {
+    this._speed = s.speed;
+    this._vLong = s.vLong;
+    const MAXG = ratiosOf(this.cfg).length;
+
+    // Drive direction from a stop (same rule as the AMT). At a stop, cancel any crossover.
+    const W = controls.throttle > 0, S = controls.brake > 0;
+    const Wedge = W && !this._prevW, Sedge = S && !this._prevS;
+    this._prevW = W;
+    this._prevS = S;
+    if (s.speed < 0.8 && Math.abs(s.vLong) < 0.8) {
+      this._gearIndex = 0;
+      this._fromGear = null;
+      this._xTimer = 0;
+      if (this._mode === "forward" && Sedge && controls.throttle < 0.02) this._mode = "reverse";
+      else if (this._mode === "reverse" && Wedge && controls.brake < 0.02) this._mode = "forward";
+    }
+
+    const up = !!controls.shiftUp, down = !!controls.shiftDown;
+    const upEdge = up && !this._prevUp, downEdge = down && !this._prevDown;
+    this._prevUp = up;
+    this._prevDown = down;
+
+    // A crossover in flight: run it down, ignore new shift requests until it lands.
+    if (this._xTimer > 0) {
+      this._xTimer = Math.max(0, this._xTimer - dt);
+      if (this._xTimer === 0) {
+        this._fromGear = null;
+        this.event = "engaged";
+        this._shiftTimer = 0.25; // brief auto-shift cooldown (anti-hunt)
+      }
+      return;
+    }
+    this._shiftTimer = Math.max(0, this._shiftTimer - dt);
+
+    // SPORT: a paddle press drops out of AUTO and shifts (forward gears only).
+    if (this._mode === "forward" && (upEdge || downEdge)) {
+      this._auto = false;
+      if (upEdge && this._gearIndex < MAXG - 1) this._beginShift(this._gearIndex + 1);
+      else if (downEdge && this._gearIndex > 0) this._beginShift(this._gearIndex - 1);
+      return;
+    }
+
+    // AUTO: shift on road speed (one reference up & down, like the AMT -- no hunting).
+    if (this._auto && this._mode === "forward" && this._shiftTimer <= 0) {
+      const groundRpm = this._groundRpm(s);
+      if (groundRpm > this.cfg.upshiftRpm && s.vLong > 0.5 && this._gearIndex < MAXG - 1) this._beginShift(this._gearIndex + 1);
+      else if (groundRpm < this.cfg.downshiftRpm && this._gearIndex > 0) this._beginShift(this._gearIndex - 1);
+    }
+  }
+
+  _beginShift(toGear) {
+    this._fromGear = this._gearIndex; // off-going clutch holds the gear we're leaving
+    this._gearIndex = toGear; // on-coming clutch is the new gear (already pre-selected)
+    this._xTimer = this.cfg.dctShiftTime ?? 0.12;
+  }
+
+  // Mode control -- the UI Auto button forces AUTO; a paddle (above) drops to SPORT.
+  setAuto(on) { this._auto = !!on; }
+  toggleAuto() { this._auto = !this._auto; }
+  get autoMode() { return this._auto; }
+  get modeLabel() { return this._auto ? "AUTO" : "SPORT"; }
+
+  // The crossover the Vehicle's "dct" arm reads -- null when settled (one clutch locked).
+  // While shifting: the off-going (from) and on-coming (to) gear ratios + their engagements.
+  // The two engagements sum to 1 (off-going releases 1->0 as on-coming engages 0->1), so the
+  // total clutch capacity -- and thus the torque to the wheels -- never gaps.
+  get crossover() {
+    if (this._xTimer <= 0 || this._fromGear == null) return null;
+    const x = clamp(1 - this._xTimer / (this.cfg.dctShiftTime ?? 0.12), 0, 1); // 0 -> 1 over the shift
+    const fd = this.cfg.finalDrive;
+    return {
+      fromRatio: gearbox(this._fromGear + 1, this.cfg) * fd,
+      toRatio: gearbox(this._gearIndex + 1, this.cfg) * fd,
+      fromEng: 1 - x,
+      toEng: x,
+    };
+  }
+
+  get coupling() { return "dct"; }
+  get name() { return "dct"; }
+  get shifting() { return false; } // seamless -- no HUD "held, not slotted in" red state
+  get controls() { return [FINAL_DRIVE, ...CLUTCH_CONTROLS, ...AUTO_SHIFT_POINTS, ...DCT_CONTROLS]; }
+
+  // A road DCT creeps at idle in gear (slips a clutch off idle) instead of fully declutching like
+  // the AMT, so it sits in "D" and eases against the brakes. Same launch slip off a stop. NO shift
+  // dip -- the dual-clutch crossover (Vehicle "dct" arm) carries torque through the shift.
+  engagement(base, s) {
+    const c = this.cfg;
+    let e = Math.min(base, this._launchCap(s)); // shared launch slip (heavy from a stop / rolling wrong-way)
+    // Creep: off-throttle near a stop the ECU slips a clutch to a gentle creep TORQUE (dctCreep, Nm)
+    // -- NOT a fixed engagement fraction, which on a strong clutch would be a huge load. Crucially it
+    // BACKS OFF as the engine is dragged below idle toward stall, so creep delivers only as much as the
+    // engine's idle reserve can hold and can NEVER stall it -- exactly how a real DCT protects the engine.
+    if (s.throttle < 0.02 && s.omegaTI < s.idleOmega && !s.cranking) {
+      const sustain = clamp((s.engineOmega - 0.6 * s.idleOmega) / (0.4 * s.idleOmega), 0, 1); // 1 at idle -> 0 by 0.6*idle
+      const creepFrac = (c.dctCreep ?? 20) / Math.max(1, c.clutchMaxTorque); // Nm target -> engagement fraction
+      e = Math.min(e, creepFrac * sustain);
+    }
+    return e;
+  }
+
+  // Never fully disengages at rest -- it creeps -- so "D" at a standstill (like the slush box).
+  get label() {
+    if (this._mode === "reverse") return "R";
+    if (this._speed < 0.4 && this._vLong < 0.4) return "D";
+    return String(this._gearIndex + 1);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Single-speed reduction: the EV gearbox. An electric motor makes full torque
 // from a standstill across its whole rev range, so there is nothing to shift --
 // the car runs one fixed reduction gear from the motor to the wheels (real EVs,
@@ -565,6 +741,7 @@ export class TransferCase extends Transmission {
 // Available gearboxes for the UI (the `name` matches each class's `get name()`).
 export const GEARBOXES = [
   { name: "amt", label: "Automated-manual", make: (cfg) => new AutomatedManualGearbox(cfg) },
+  { name: "dct", label: "Dual-clutch (DCT)", make: (cfg) => new DualClutchGearbox(cfg) },
   { name: "slushbox", label: "Automatic (slush box)", make: (cfg) => new SlushBox(cfg) },
   { name: "manual", label: "Full manual", make: (cfg) => new ManualGearbox(cfg) },
   { name: "reduction", label: "Single-speed reduction", make: (cfg) => new SingleSpeedReduction(cfg) },

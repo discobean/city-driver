@@ -97,6 +97,9 @@ export const DEFAULTS = {
   lockupSpeed: 5, // m/s above which the lock-up clutch may engage (with a high gear + matched speeds)
   lockupMinGear: 2, // never lock up below this gear (1st stays fluid)
   overrunBraking: 0.6, // lift-off engine braking through the converter (0 = free-wheel coast, 1 = ~rigid). Fluid slip makes it < a manual
+  // Dual-clutch (DCT): the crossover-shift character.
+  dctShiftTime: 0.12, // s for the clutch handoff (shorter = snappier; the rev-match still finishes on the locked clutch if it overruns)
+  dctCreep: 20, // idle-creep clutch TORQUE (Nm) in gear (0 = no creep). The ECU backs it off as the engine droops, so it never stalls -- eases the car against the brakes like a road DCT
 
   // Differential / LSD (per driven axle; RWD uses the rear, FWD the front, AWD both)
   frontDiffLock: 0.3, // 0 = open, 1 = fully locked
@@ -507,11 +510,13 @@ export class Vehicle {
   _step(h, controls) {
     const c = this.cfg;
 
-    // ---- Steering (smoothed, with Ackermann) ----
+    // ---- Steering (rate-limited, with Ackermann) ----
+    // The wheels turn to the FULL commanded lock at any speed -- no speed-sensitive reduction. Yanking
+    // hard at speed will snap the car loose, which is exactly what a real rack does; with an analog
+    // controller (or a careful keyboard) the driver self-limits, so the old arcade clamp isn't needed.
+    // (steerSpeed still caps how FAST the rack moves -- a real, physical limit, not an authority clamp.)
     this.steer = controls.steer;
-    const speed = this.speed;
-    const steerReduction = clamp(1 - speed / 70, 0.35, 1);
-    const target = this.steer * c.maxSteer * steerReduction;
+    const target = this.steer * c.maxSteer;
     this.steerAngle = approach(this.steerAngle, target, c.steerSpeed * h);
     this._applyAckermann(this.steerAngle);
 
@@ -589,7 +594,7 @@ export class Vehicle {
     // the gearbox itself, not a clutch). Otherwise the normal clutch: pedal + bite +
     // the transmission's own policy.
     const inGear = !this.transmission.neutral && totalRatio !== 0;
-    const coupling = this.transmission.coupling; // "clutch" | "rigid" | "converter"
+    const coupling = this.transmission.coupling; // "clutch" | "rigid" | "converter" | "dct"
     const clutchless = coupling === "rigid"; // the EV reduction (its clutchless getter agrees)
     let engagement;
     if (clutchless) {
@@ -654,6 +659,24 @@ export class Vehicle {
         axleDriveTorque = turbine * totalRatio * c.driveEfficiency;
       }
       this.clutchSlipping = false;
+    } else if (coupling === "dct" && this.transmission.crossover) {
+      // Dual-clutch SHIFT (the crossover). The two clutches hand off: the off-going clutch holds the
+      // OLD ratio, the on-coming the NEW. Each is a capacity-limited friction clutch (CLUTCH_STIFF *
+      // slip, clamped to clutchMaxTorque * its engagement). The engine free-revs on its flywheel,
+      // pulled toward the new gear's speed by the engaging clutch -> the rev-match EMERGES; the wheels
+      // get torque through BOTH ratios (old fading, new rising) -> no gap. The shafts slip, so nothing
+      // reflects rigidly (lockedReflectedInertia stays 0). When SETTLED (no crossover) the DCT falls
+      // through to the shared locked/slip path below: one clutch rigid at cruise (full engine braking),
+      // slipping at launch / creep -- exactly the AMT's clutch, minus the AMT's shift dip.
+      const x = this.transmission.crossover;
+      const capA = c.clutchMaxTorque * x.fromEng;
+      const capB = c.clutchMaxTorque * x.toEng;
+      const tA = clamp(CLUTCH_STIFF * (this.engineOmega - axleOmega * x.fromRatio), -capA, capA);
+      const tB = clamp(CLUTCH_STIFF * (this.engineOmega - axleOmega * x.toRatio), -capB, capB);
+      this.powerplant.revFree(engineTorque - (tA + tB), h); // both clutches load the engine; rev-match falls out
+      axleDriveTorque = (tA * x.fromRatio + tB * x.toRatio) * c.driveEfficiency;
+      this.clutchEngagement = x.toEng; // HUD: the on-coming clutch taking up
+      this.clutchSlipping = true;
     } else if (clutchless ? (inGear && running) : (Math.abs(CLUTCH_STIFF * slip) <= cap && omegaTI >= idleOmega && running)) {
       // Clutch holds (or is a rigid clutchless coupling): engine and wheels turn
       // together. The flywheel's reflected

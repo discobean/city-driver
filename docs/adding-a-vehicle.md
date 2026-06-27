@@ -48,25 +48,32 @@ Choose `powerplant: "engine"` (ICE) or `"motor"` (EV).
       Sanity: `peakTorque − engineBraking·(redlineRpm/1000)` must stay comfortably positive.
 
 ### 6. Transmission
-Choose `gearbox: "amt" | "manual" | "reduction" | "slushbox"`. The **slush box** is the real
+Choose `gearbox: "amt" | "dct" | "manual" | "reduction" | "slushbox"`. The **slush box** is the real
 torque-converter automatic (use it for autos that should creep, freewheel-coast, and never lug the
-engine — buses, big autos); the **amt** is an automated *manual* (a robot working a friction clutch).
-- [ ] `gearRatios` (amt/manual/slushbox) — the forward-gear ratios as an array, with the car's **real
+engine — buses, big autos); the **amt** is an automated *manual* (a robot working a friction clutch);
+the **dct** is a dual-clutch (use it for cars that really have one — S tronic / DSG / PDK): it shifts
+through a two-clutch crossover with **no torque gap** (the AMT has a real hole during its shift), creeps
+at idle like an auto, and offers a paddle SPORT mode (an Auto button / `N` flips back to full auto).
+- [ ] `gearRatios` (amt/dct/manual/slushbox) — the forward-gear ratios as an array, with the car's **real
       gear count** (a Fiat is a 4-speed `[3.25, 2.07, 1.30, 0.87]`; a G63 a 9-speed). Must be **strictly
       descending** (1st is numerically largest). Engine→wheel ratio in gear g = `gearRatios[g]·finalDrive`.
-- [ ] `reverseRatio` (amt/manual/slushbox) — reverse gear ratio.
-- [ ] `finalDrive` (amt/manual/slushbox) — tune it so the car reaches its real (drag-limited) top speed
+- [ ] `reverseRatio` (amt/dct/manual/slushbox) — reverse gear ratio.
+- [ ] `finalDrive` (amt/dct/manual/slushbox) — tune it so the car reaches its real (drag-limited) top speed
       without being **gear-limited**: top speed ≈ `redlineRpm` in top gear, `v = ω_wheel · r` with
       `ω_wheel = ω_engine / (topGear·finalDrive)`. If the car tops out well below redline-in-top, it's
       drag-limited (fine); if it hits redline in top below its real top speed, lengthen the gearing.
 - [ ] `reductionRatio` (reduction/EV only) — the single fixed motor→wheel ratio.
-- [ ] `clutchMaxTorque` (manual + amt) — sized to the engine, ~1.5–2× `peakTorque`. The default 650 Nm
-      on a 39 Nm engine grabs so hard it stalls the engine on launch. (Clutchless/reduction **and the
-      slush box** ignore it — a converter has no friction clutch.)
-- [ ] `upshiftRpm`, `downshiftRpm` (amt + slushbox) — where the auto box shifts. If left at the default
-      6500/2700, an engine that redlines below 6500 (a bus, a diesel) **never upshifts.** Set even on
-      manual presets so they still behave if the user switches them to AMT. (Both boxes shift on road
-      speed; the slush box's lock-up clutch carries it through the converter's coupling point.)
+- [ ] `clutchMaxTorque` (manual + amt + dct) — sized to the engine, ~1.5–2× `peakTorque`. The default 650
+      Nm on a 39 Nm engine grabs so hard it stalls the engine on launch. (Clutchless/reduction **and the
+      slush box** ignore it — a converter has no friction clutch. The DCT uses it for both clutches.)
+- [ ] `upshiftRpm`, `downshiftRpm` (amt + dct + slushbox) — where the auto box shifts. If left at the
+      default 6500/2700, an engine that redlines below 6500 (a bus, a diesel) **never upshifts.** Set even
+      on manual presets so they still behave if the user switches them to AMT. (All shift on road speed;
+      the slush box's lock-up clutch carries it through the converter's coupling point.)
+- [ ] **DCT** (dct only): `dctShiftTime` (s, ~0.09–0.15 — PDK ~0.09, DSG/S tronic ~0.11–0.13) — the
+      clutch-handoff duration; shorter is snappier, and the rev-match still finishes on the locked clutch
+      if the handoff outruns the flywheel. `dctCreep` (0–0.15, ~0.06) — idle-creep clutch bite in gear
+      (0 = no creep). Both default sensibly; set `dctShiftTime` to the car's real shift speed.
 - [ ] **Slush-box converter** (slushbox only): `stallSpeedRpm` — where the engine settles at WOT against
       a held turbine (launch punch; a low-revving diesel ~1600, a petrol V8 ~2200–2600; **must sit between
       idle and redline**). `stallTorqueRatio` — torque multiplication at stall, ~1.8–2.2:1 (**≥ 1**).
@@ -97,6 +104,29 @@ engine — buses, big autos); the **amt** is an automated *manual* (a robot work
 ### 10. Tyres *(not currently set by presets)*
 Presets leave tyres at "sport". If a vehicle needs a distinct tyre (a bus, an off-roader), call
 `v.setTyre("front"|"rear", type)` inside the preset.
+
+### 11. Handling: suspension, diffs, steering  *(every preset should set these)*
+- [ ] **Suspension** — `rideFreq`/`rollFreq`/`pitchFreq` (Hz) + their `*Zeta` damping ratios, and
+      `rollGradient` (rad/g body lean), `rollStiffFrac` (front share of the roll couple). A focused
+      sports/super car runs STIFFER (~2.0–2.6 Hz, ~2°/g = 0.035 rad); a tall SUV/bus runs SOFTER
+      (~1.0–1.5 Hz) with much more lean (G63 ~4°/g, bus ~6°/g = 0.105 rad). `rollStiffFrac` < 0.5 for a
+      rear-biased car (rear-engine/mid-engine), > 0.5 for a front-heavy one.
+- [ ] **Diffs / LSD** — `rearDiffLock`/`rearDiffPreload` (RWD/AWD), `frontDiffLock`/`frontDiffPreload`
+      (FWD/AWD). Default 0.3/60 is open-ish; a real LSD ~0.45/90; an open economy-car or EV (brake
+      vectoring) diff is 0/0; a 3-locker off-roader is high on all.
+- [ ] **AWD split** — `centerBias` (static FRONT torque fraction), `centerLock`, `centerPreload`. Set the
+      car's REAL split: rear-biased quattro/ATTESA is a LOW front fraction (R8 0.18, R34 0.12); a locked
+      SUV ~0.4–0.5 + high lock.
+- [ ] **Steering** — `maxSteer`/`steerSpeed`: quick rack for a sports car (~0.55/4.0), slow for a bus (~0.42/1.6).
+
+### 12. Driver aids  *(factory-fit, era-correct — the preset OWNS these)*
+The preset sets the electronics the **real car shipped with** (they reset on every load; the user can still
+toggle in the panel → "Custom"). Set only what was actually fitted, by era:
+- [ ] `absAmount` — ABS: near-universal on performance/luxury from the mid-1990s.
+- [ ] `tcAmount` — traction control: early-mid 1990s on luxury, common by the 2000s (many 1990s sports cars lacked it).
+- [ ] `escAmount` — stability control: introduced 1995, spread through the 2000s, mandated ~2011–2014.
+- Fitted systems take a moderate amount (~0.4–0.6; sports-mode less intrusive, SUV/bus more); not-fitted = 0.
+  A 1973–2000 economy car (Fiat 126) has NONE; a 1995 RX-7 / 1999 R34 = ABS only; anything 2005+ = all three.
 
 ---
 
