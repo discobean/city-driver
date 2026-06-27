@@ -133,11 +133,17 @@ export const PRESETS = [
       cgToFrontAxle: 3.934, cgToRearAxle: 2.026, cgToFront: 6.634, cgToRear: 5.366,
       halfWidth: 1.275, frontTrack: 2.10, rearTrack: 1.85, cgHeight: 1.10,
       peakTorque: 1200, peakTorqueRpm: 1200, peakPowerKw: 235, peakPowerRpm: 2200, redlineRpm: 2500,
-      idleRpm: 600, engineBraking: 60, flywheelMass: 28, finalDrive: 6.2,
-      // Real ZF EcoLife 6-speed (city-bus auto); the axle ratio (~6.2) lives in the bus, not the box.
+      idleRpm: 600, engineBraking: 60, flywheelMass: 28, finalDrive: 4.8,
+      // Real ZF EcoLife 6-speed (city-bus auto); the axle ratio lives in the bus, not the box. 4.8 (low
+      // end of the typical 4.8-6.5 range) tops the bus near 100 km/h; a taller ratio gear-caps it lower
+      // AND inflates the reflected flywheel inertia in low gears (it was destabilising the locked clutch
+      // on the coast-down downshift).
       gearRatios: [3.36, 1.91, 1.42, 1.00, 0.72, 0.62], reverseRatio: 4.24, // box-side reverse (the ZF
       // datasheet's 9.84 includes the converter+axle; the forward gears are box-side, so reverse is too)
       clutchMaxTorque: 1900, upshiftRpm: 2300, downshiftRpm: 1200,
+      // Brakes scale with mass: the default 5500/1700 Nm (for a 1.3 t car) is useless on 13.5 t. A bus
+      // runs powerful air brakes -- strong enough to actually stop it and hold it on the handbrake.
+      brakeTorque: 30000, ebrakeTorque: 18000,
       airResist: 2.940, rollResist: 3.0, rollStatic: 102, // CdA 4.8 (12 m slab), Crr 0.008 (truck tyres)
     }, { powerplant: "engine", gearbox: "amt", drive: "RWD" }) },
 
@@ -166,6 +172,15 @@ export function lintPreset(v) {
   if (!(c.airResist > 0 && c.airResist < 6)) problems.push(`airResist ${c.airResist} implausible (set it from CdA: 0.6125*CdA)`);
   if (!(c.rollStatic > 0)) problems.push(`rollStatic ${c.rollStatic} <= 0 (set it from Crr: Crr*12753)`);
   if (!(c.rollResist >= 0 && c.rollResist < 12)) problems.push(`rollResist ${c.rollResist} implausible (small linear term, ~1-3; the default 9 caps a small car's top speed)`);
+
+  // Brakes must scale with mass: the default 5500/1700 Nm (for a ~1.3 t car) gives a heavy vehicle
+  // almost no stopping/holding power. Check the potential deceleration each can command.
+  const wr = v.tyres[0].radius;
+  const brakeDecel = c.brakeTorque / wr / c.mass; // m/s^2 (grip permitting)
+  if (!(brakeDecel >= 3)) problems.push(`brakeTorque ${c.brakeTorque} too weak for ${c.mass} kg (only ~${brakeDecel.toFixed(1)} m/s^2 -- scale it with mass)`);
+  const ebrakeDecel = c.ebrakeTorque / wr / c.mass;
+  if (!(ebrakeDecel >= 1)) problems.push(`ebrakeTorque ${c.ebrakeTorque} too weak for ${c.mass} kg (handbrake only ~${ebrakeDecel.toFixed(1)} m/s^2)`);
+
   if (isEV) {
     // EV: clutchless single-speed -> no engine braking / clutch / shift points, but it DOES need a reduction.
     if (!(c.reductionRatio > 0)) problems.push(`reductionRatio ${c.reductionRatio} <= 0 -- the EV needs a fixed reduction`);

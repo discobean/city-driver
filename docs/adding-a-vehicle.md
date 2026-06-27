@@ -68,13 +68,19 @@ Choose `gearbox: "amt" | "manual" | "reduction"`.
 - [ ] `drive: "RWD" | "FWD" | "AWD"`. Must match the real car AND the weight split (a FWD car is
       front-heavy; a rear-engine car is rear-heavy).
 
-### 8. Drag  *(sets top speed — sized for the reference car by default)*
+### 8. Brakes  *(scale with mass — default is sized for the reference car)*
+- [ ] `brakeTorque` (service) and `ebrakeTorque` (handbrake) — the defaults (5500 / 1700 Nm) give a heavy
+      vehicle almost no stopping or holding power (a 13.5 t bus on the 1700 Nm handbrake barely slows). Set
+      them so the potential deceleration is sane: `brakeTorque/r/mass ≳ 3 m/s²`, `ebrakeTorque/r/mass ≳ 1 m/s²`
+      (the lint enforces this). A bus runs ~30000 / 18000 Nm.
+
+### 9. Drag  *(sets top speed — sized for the reference car by default)*
 - [ ] `airResist` = `0.6125 · CdA` (CdA = drag coefficient × frontal area, m²).
 - [ ] `rollStatic` = `Crr · 12753` (constant rolling resistance; the formula scales it by mass for you).
 - [ ] `rollResist` — small speed-linear term (~1–3). The default 9 is high and will cap a small car's
       top speed (the Fiat was stuck at ~80 km/h on the default drag).
 
-### 9. Tyres *(not currently set by presets)*
+### 10. Tyres *(not currently set by presets)*
 Presets leave tyres at "sport". If a vehicle needs a distinct tyre (a bus, an off-roader), call
 `v.setTyre("front"|"rear", type)` inside the preset.
 
