@@ -1,0 +1,41 @@
+# city-driver — common tasks. Run `make` (or `make help`) to list them.
+# Tabs matter in Makefiles; recipes are tab-indented.
+
+.DEFAULT_GOAL := help
+
+# Install deps only when package.json is newer than the install marker.
+node_modules: package.json
+	npm install
+	@touch node_modules
+
+.PHONY: local
+local: node_modules ## Run the game locally (Vite dev server, hot reload)
+	npm run dev
+
+.PHONY: install
+install: node_modules ## Install dependencies
+
+.PHONY: build
+build: node_modules ## Build the static production bundle into dist/
+	npm run build
+
+.PHONY: preview
+preview: build ## Serve the production build locally
+	npm run preview
+
+.PHONY: test
+test: ## Replay-trace oracle: compare every scenario against its golden (byte-identical)
+	node tools/replay.mjs
+
+.PHONY: check
+check: ## Physics invariants + preset lint on every scenario
+	node tools/replay.mjs --check
+
+.PHONY: baseline
+baseline: ## Re-write the golden traces (only after an intended physics change)
+	node tools/replay.mjs --write
+
+.PHONY: help
+help: ## List the available targets
+	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
+		| awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'

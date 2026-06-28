@@ -101,9 +101,12 @@ at idle like an auto, and offers a paddle SPORT mode (an Auto button / `N` flips
 - [ ] `rollResist` — small speed-linear term (~1–3). The default 9 is high and will cap a small car's
       top speed (the Fiat was stuck at ~80 km/h on the default drag).
 
-### 10. Tyres *(not currently set by presets)*
-Presets leave tyres at "sport". If a vehicle needs a distinct tyre (a bus, an off-roader), call
-`v.setTyre("front"|"rear", type)` inside the preset.
+### 10. Tyres *(every preset sets this)*
+Pass a `tyre:` in the modes object (4th arg of `set`): `set(v, {...}, { powerplant, gearbox, drive, tyre: "touring" })`.
+It defaults to `"sport"` (summer performance) when omitted, and — like the aids — is RE-FITTED on every load
+so a heavy bus loaded after a supercar never inherits its sticky rubber. Match the real compound:
+performance road car → `"sport"` (~1.0 g); economy car / bus → `"touring"` (~0.9 g); race build → `"slick"`;
+A/T → `"offroad"`. (For a staggered fitment you can still call `v.setTyre("front"|"rear", type)` afterwards.)
 
 ### 11. Handling: suspension, diffs, steering  *(every preset should set these)*
 - [ ] **Suspension** — `rideFreq`/`rollFreq`/`pitchFreq` (Hz) + their `*Zeta` damping ratios, and
@@ -118,6 +121,10 @@ Presets leave tyres at "sport". If a vehicle needs a distinct tyre (a bus, an of
       car's REAL split: rear-biased quattro/ATTESA is a LOW front fraction (R8 0.18, R34 0.12); a locked
       SUV ~0.4–0.5 + high lock.
 - [ ] **Steering** — `maxSteer`/`steerSpeed`: quick rack for a sports car (~0.55/4.0), slow for a bus (~0.42/1.6).
+      `steeringRatio` (steering-wheel° per road-wheel°, ~12–18:1) is **HUD/feel only** — it scales the on-screen
+      steering wheel and (later) a real wheel's input, but NEVER the road-wheel angle, so it's golden-neutral.
+      Quick sports rack ~13, road car ~14–15, unassisted economy ~18, SUV/bus ~19–22. Road-wheel lock fades
+      with speed automatically (a built-in speed-sensitive ratio, `STEER_VREF`/`STEER_FLOOR` in vehicle.js).
 
 ### 12. Driver aids  *(factory-fit, era-correct — the preset OWNS these)*
 The preset sets the electronics the **real car shipped with** (they reset on every load; the user can still
@@ -164,4 +171,5 @@ share means a *larger* `cgToRearAxle`. See `src/chassis.js` and `src/layout.js`.
 ## Known limitations (today)
 - Drag is `rollResist·v + airResist·v² + rollStatic·(m/1300)` — no per-car downforce or yaw-dependent
   aero yet.
-- Tyres are not yet set per preset (all use "sport").
+- One tyre compound per car (front/rear share the type unless a preset calls `setTyre` per axle); no
+  thermal/wear model, so the compound is a fixed grip bundle.

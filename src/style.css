@@ -337,6 +337,58 @@ body {
   background: #46d6ff;
 }
 
+/* Steering-wheel graphic: rotates by the STEERING-WHEEL angle (road-wheel × ratio). */
+.in-wheel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  margin-left: 4px;
+}
+
+.wheelg {
+  width: 60px;
+  height: 60px;
+  display: block;
+}
+
+#wheelrot {
+  transform-origin: 0 0; /* viewBox is centred on 0,0 so rotate() spins about the hub */
+}
+
+.wg-rim {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.5);
+  stroke-width: 7;
+}
+
+.wg-spoke {
+  stroke: rgba(255, 255, 255, 0.4);
+  stroke-width: 7;
+  stroke-linecap: round;
+}
+
+.wg-hub {
+  fill: rgba(255, 255, 255, 0.55);
+}
+
+.wg-mark {
+  fill: var(--accent);
+}
+
+.in-ratio {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.in-ratio input[type="range"] {
+  width: 52px;
+  height: 3px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 /* ---------- Overlay toggles ---------- */
 #overlays {
   position: absolute;

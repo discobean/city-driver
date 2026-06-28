@@ -35,6 +35,14 @@ const ESC_GAIN = 0.9;      // demand -> corrective yaw-moment scale
 const ESC_GRIP_FRAC = 0.9; // never demand more than this fraction of a wheel's grip
 const ESC_CUT_K = 0.6;     // demand -> engine-cut depth (oversteer only)
 const ESC_CUT_MAX = 0.7;   // most ESC will cut the engine
+// Dash tell-tale gating: a real ESC lamp follows ACTUATION (the unit actually grabbing a brake /
+// cutting torque), NOT the controller's raw internal demand. The sideslip-RATE term below carries
+// no deadband, so ordinary-cornering jitter keeps `demand` marginally positive -- which would
+// flicker the lamp even when the applied correction is sub-perceptual (e.g. a heavy bus on grippy-
+// enough tyres holds ~1-3 deg of steady sideslip whose discrete-step jitter trips it). Light the
+// lamp only once ESC grabs a brake past ~1% of the car's service-brake torque, or cuts >3% engine.
+const ESC_LAMP_BRAKE = 0.01; // applied ESC brake torque / service-brake torque to count as intervening
+const ESC_LAMP_CUT = 0.03;   // engine-cut fraction to count as intervening
 
 class Aid {
   constructor(cfg) { this.cfg = cfg; this.active = false; }
@@ -145,7 +153,8 @@ export class StabilityControl extends Aid {
     // -> ESC fully off). The car's slide is then the driver's, not ESC's to fight.
     demand *= Math.max(0, 1 - 1.3 * s.ebrake);
     if (!(demand > 0)) return; // also catches any NaN (it must never reach the actuators)
-    this.active = true;
+    // `active` (the dash lamp) is set BELOW, and only on MEANINGFUL actuation -- never here on
+    // demand>0 alone (see ESC_LAMP_* above: that would flicker the lamp on sub-perceptual demand).
 
     // Oversteer (tail out, yawing past the reference in the turn direction) vs
     // understeer (nose won't tuck). Brake the OUTER FRONT to curb oversteer, the
@@ -174,12 +183,14 @@ export class StabilityControl extends Aid {
     const lockTarget = -(0.28 - 0.2 * Math.max(s.cfg.absAmount, 0.5));
     if (s.wheels[wheel].slipRatio > lockTarget && s.wheels[wheel].load > 1) {
       cmd.brakeAdd[wheel] += escTorque;
+      if (escTorque > ESC_LAMP_BRAKE * s.cfg.brakeTorque) this.active = true; // a real grab lights the lamp
     }
 
     // Oversteer also cuts the engine (arbitrate with TC via min -- deepest wins).
     if (oversteer && s.throttle > 0) {
       const escCut = clamp(demand * ESC_CUT_K * (0.5 + 0.5 * amt), 0, ESC_CUT_MAX);
       cmd.tcCut = Math.min(cmd.tcCut, 1 - escCut);
+      if (escCut > ESC_LAMP_CUT) this.active = true; // a real torque cut lights the lamp
     }
   }
   get name() { return "esc"; }

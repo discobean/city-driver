@@ -190,17 +190,39 @@ function createInputDisplay() {
         <div class="in-cap">HBK</div>
         <div class="in-val" id="val-hbk">0%</div>
       </div>
+      <div class="in-wheel">
+        <svg class="wheelg" viewBox="-50 -50 100 100" aria-hidden="true">
+          <g id="wheelrot">
+            <circle class="wg-rim" r="42"></circle>
+            <line class="wg-spoke" x1="0" y1="0" x2="0" y2="40"></line>
+            <line class="wg-spoke" x1="0" y1="0" x2="35" y2="-20"></line>
+            <line class="wg-spoke" x1="0" y1="0" x2="-35" y2="-20"></line>
+            <circle class="wg-hub" r="11"></circle>
+            <rect class="wg-mark" x="-4.5" y="-50" width="9" height="13" rx="2"></rect>
+          </g>
+        </svg>
+        <div class="in-cap">WHEEL <span class="in-val" id="val-wheeldeg">0°</span></div>
+        <div class="in-ratio"><input type="range" id="ratio-slider" min="8" max="24" step="0.5" value="15"><span class="in-cap" id="ratio-lbl">15:1</span></div>
+      </div>
     </div>
     <div class="in-steerrow">
       <div class="in-strack"><span class="in-scenter"></span><div class="in-sfill" id="fill-str"></div></div>
-      <div class="in-cap">STEER <span class="in-val" id="val-str">0%</span></div>
+      <div class="in-cap"><span id="cap-str">STEER</span> <span class="in-val" id="val-str">0°</span></div>
     </div>`;
   document.getElementById("hud").appendChild(wrap);
 
   const el = (id) => wrap.querySelector("#" + id);
   const fThr = el("fill-thr"), fBrk = el("fill-brk"), fClu = el("fill-clu"), fHbk = el("fill-hbk"), fStr = el("fill-str");
   const vThr = el("val-thr"), vBrk = el("val-brk"), vClu = el("val-clu"), vHbk = el("val-hbk"), vStr = el("val-str");
+  const capStr = el("cap-str"); // "STEER ±NN°" -- shows the current car's max lock
   const cluCol = fClu.closest(".in-col"); // hidden only for a clutchless box (no clutch at all)
+  const wheelRot = el("wheelrot"), vWheelDeg = el("val-wheeldeg");
+  const ratioSlider = el("ratio-slider"), ratioLbl = el("ratio-lbl");
+  let lastVehicle = null; // captured each update so the ratio slider writes to the LIVE car's cfg
+  ratioSlider.addEventListener("input", () => {
+    if (lastVehicle) lastVehicle.cfg.steeringRatio = parseFloat(ratioSlider.value);
+    ratioLbl.textContent = `${parseFloat(ratioSlider.value).toFixed(0)}:1`;
+  });
 
   return {
     update(controls, vehicle) {
@@ -221,8 +243,11 @@ function createInputDisplay() {
       fHbk.style.height = hb + "%";
       vHbk.textContent = hb + "%";
 
-      // Steering: the actual (smoothed) front-wheel angle as a fraction of lock.
-      const s = Math.max(-1, Math.min(1, vehicle.steerAngle / vehicle.cfg.maxSteer));
+      // Steering: the actual (smoothed) road-wheel angle in DEGREES (+ the car's max lock in the cap),
+      // so a real wheel can be calibrated against the true lock-to-lock the sim turns. The bar fill stays
+      // a fraction of lock (a visual of how close to full lock you are). + = right.
+      const maxRad = vehicle.cfg.maxSteer;
+      const s = Math.max(-1, Math.min(1, vehicle.steerAngle / maxRad));
       const mag = Math.abs(s) * 50;
       if (s >= 0) {
         fStr.style.left = "50%";
@@ -231,8 +256,20 @@ function createInputDisplay() {
         fStr.style.left = 50 - mag + "%";
         fStr.style.width = mag + "%";
       }
-      const p = Math.round(Math.abs(s) * 100);
-      vStr.textContent = p === 0 ? "0%" : (s > 0 ? "R " : "L ") + p + "%";
+      const deg = vehicle.steerAngle * (180 / Math.PI);
+      capStr.textContent = `STEER ±${Math.round(maxRad * (180 / Math.PI))}°`;
+      vStr.textContent = Math.abs(deg) < 0.5 ? "0°" : (deg > 0 ? "R " : "L ") + Math.abs(deg).toFixed(0) + "°";
+
+      // Steering-WHEEL graphic: rotate by the steering-wheel angle (road-wheel × ratio), so the wheel
+      // spins far more than the road wheels turn -- and the ratio slider tunes that relationship live.
+      lastVehicle = vehicle;
+      const wheelDeg = vehicle.steerWheelAngle * (180 / Math.PI);
+      wheelRot.setAttribute("transform", `rotate(${wheelDeg.toFixed(1)})`);
+      vWheelDeg.textContent = Math.abs(wheelDeg) < 1 ? "0°" : (wheelDeg > 0 ? "R " : "L ") + Math.abs(wheelDeg).toFixed(0) + "°";
+      if (document.activeElement !== ratioSlider) { // reflect the car's ratio, but don't fight a drag
+        ratioSlider.value = vehicle.cfg.steeringRatio;
+        ratioLbl.textContent = `${vehicle.cfg.steeringRatio.toFixed(0)}:1`;
+      }
     },
   };
 }

@@ -33,13 +33,18 @@ import { DEFAULTS } from "./vehicle.js";
 // electronics the real car shipped with (a 1990s sports car may have ABS only; a modern car all three;
 // an old economy car none), so they reset on every load. The user can still toggle them in the panel
 // afterwards -- that switches the selector to "Custom".
-function set(v, over, { powerplant, gearbox, drive }) {
+function set(v, over, { powerplant, gearbox, drive, tyre }) {
   Object.assign(v.cfg, DEFAULTS, over);
   v.cfg.gearRatios = [...v.cfg.gearRatios]; // fresh array -- never alias DEFAULTS' (when `over` omits it)
   v.setPowerplant(powerplant);
   v.setGearbox(gearbox);
   v.setLayout(drive);
   v.relayout(); // recompile layout + inertia + static loads from the new dimensions
+  // Fit the car's tyre. Like the aids, this is part of the SPEC and is set on EVERY load (default the
+  // performance "sport" compound) so a heavy bus loaded after a sports car never keeps its sticky rubber.
+  const ty = tyre || "sport";
+  v.setTyre("front", ty);
+  v.setTyre("rear", ty);
 }
 
 export const PRESETS = [
@@ -58,7 +63,7 @@ export const PRESETS = [
       centerBias: 0.35, centerLock: 0.5, centerPreload: 80, // dual-motor: rear-biased, firm electronic axle coupling (no mechanical centre)
       rideFreq: 1.95, rideZeta: 0.42, rollFreq: 2.4, rollZeta: 0.5, pitchFreq: 2.4, pitchZeta: 0.55,
       rollGradient: 0.0367, // firm sport-sedan + a very low battery-floor CG -> little lean
-      brakeTorque: 8600, ebrakeTorque: 2600, brakeBias: 0.64, maxSteer: 0.56, steerSpeed: 4.0,
+      brakeTorque: 8600, ebrakeTorque: 2600, brakeBias: 0.64, maxSteer: 0.56, steerSpeed: 4.0, steeringRatio: 14, // quick EV rack
       tcAmount: 0.45, absAmount: 0.55, escAmount: 0.55, // modern EV: all three (ESC is the primary yaw manager -- no LSD)
     }, { powerplant: "motor", gearbox: "reduction", drive: "AWD" }) },
 
@@ -78,7 +83,7 @@ export const PRESETS = [
       centerBias: 0.18, centerLock: 0.35, centerPreload: 80, // rear-biased quattro (~18% front)
       rideFreq: 2.0, rideZeta: 0.45, rollFreq: 2.5, rollZeta: 0.5, pitchFreq: 2.55, pitchZeta: 0.55,
       rollGradient: 0.035, rollStiffFrac: 0.47, // stiff (magnetic ride), ~2 deg/g, rear-biased roll couple
-      brakeTorque: 7600, ebrakeTorque: 2200, brakeBias: 0.62, maxSteer: 0.56, steerSpeed: 4.0,
+      brakeTorque: 7600, ebrakeTorque: 2200, brakeBias: 0.62, maxSteer: 0.56, steerSpeed: 4.0, steeringRatio: 13, // fast mid-engine rack
       tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // ASR + ABS + ESP
     }, { powerplant: "engine", gearbox: "dct", drive: "AWD" }) },
 
@@ -101,7 +106,7 @@ export const PRESETS = [
       centerBias: 0.33, centerLock: 0.4, centerPreload: 120, // Haldex-type AWD, ~1/3 front
       rideFreq: 2.0, rideZeta: 0.45, rollFreq: 2.5, rollZeta: 0.5, pitchFreq: 2.6, pitchZeta: 0.55,
       rollGradient: 0.035, rollStiffFrac: 0.52, // very stiff, low lean
-      brakeTorque: 9000, ebrakeTorque: 2400, brakeBias: 0.62, maxSteer: 0.52, steerSpeed: 3.6, // huge carbon-ceramics
+      brakeTorque: 9000, ebrakeTorque: 2400, brakeBias: 0.62, maxSteer: 0.52, steerSpeed: 3.6, steeringRatio: 13, // huge carbon-ceramics
       tcAmount: 0.45, absAmount: 0.5, escAmount: 0.45, // ASR + ABS + ESP
     }, { powerplant: "engine", gearbox: "dct", drive: "AWD" }) },
 
@@ -121,7 +126,7 @@ export const PRESETS = [
       frontDiffLock: 0.5, frontDiffPreload: 100, // VAQ electronic front limited-slip diff
       rideFreq: 2.0, rideZeta: 0.43, rollFreq: 2.3, rollZeta: 0.47, pitchFreq: 2.4, pitchZeta: 0.55,
       rollGradient: 0.0436, rollStiffFrac: 0.58, // front-heavy roll couple
-      brakeTorque: 6800, ebrakeTorque: 2000, brakeBias: 0.66, maxSteer: 0.58, steerSpeed: 3.8,
+      brakeTorque: 6800, ebrakeTorque: 2000, brakeBias: 0.66, maxSteer: 0.58, steerSpeed: 3.8, steeringRatio: 14,
       tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // XDS + ABS + ESC
     }, { powerplant: "engine", gearbox: "manual", drive: "FWD" }) },
 
@@ -143,9 +148,9 @@ export const PRESETS = [
       rearDiffLock: 0.0, rearDiffPreload: 0, // OPEN diff (a 126 has no LSD)
       rideFreq: 1.3, rideZeta: 0.35, rollFreq: 1.5, rollZeta: 0.4, pitchFreq: 1.7, pitchZeta: 0.5,
       rollGradient: 0.061, rollStiffFrac: 0.46, // soft, lots of body lean (~3.5 deg/g)
-      brakeTorque: 2200, ebrakeTorque: 900, brakeBias: 0.58, maxSteer: 0.66, steerSpeed: 2.6, // tiny drums, slow unassisted rack
+      brakeTorque: 2200, ebrakeTorque: 900, brakeBias: 0.58, maxSteer: 0.66, steerSpeed: 2.6, steeringRatio: 18, // tiny drums, slow unassisted rack
       // No driver aids: a 1973-2000 economy car had NO ABS / TC / ESC (all stay 0).
-    }, { powerplant: "engine", gearbox: "manual", drive: "RWD" }) },
+    }, { powerplant: "engine", gearbox: "manual", drive: "RWD", tyre: "touring" }) }, // skinny economy tyres, not performance rubber
 
   // Body-on-frame off-roader: heavy, TALL CG (tip-prone), big V8, AWD.
   { name: "g63", label: "Mercedes-AMG G63", apply: (v) => set(v, {
@@ -163,7 +168,7 @@ export const PRESETS = [
       centerBias: 0.4, centerLock: 0.45, centerPreload: 100, frontDiffLock: 0.4, frontDiffPreload: 80, rearDiffLock: 0.45, rearDiffPreload: 90, // three lockable diffs
       rideFreq: 1.2, rideZeta: 0.42, rollFreq: 1.5, rollZeta: 0.45, pitchFreq: 1.6, pitchZeta: 0.55,
       rollGradient: 0.07, rollStiffFrac: 0.5, // soft + TALL -> lots of lean (~4 deg/g)
-      brakeTorque: 11000, ebrakeTorque: 3400, brakeBias: 0.60, maxSteer: 0.62, steerSpeed: 2.8, // heavy SUV, slow recirculating-ball steering
+      brakeTorque: 11000, ebrakeTorque: 3400, brakeBias: 0.60, maxSteer: 0.62, steerSpeed: 2.8, steeringRatio: 19, // heavy SUV, slow recirculating-ball steering
       tcAmount: 0.5, absAmount: 0.5, escAmount: 0.6, // 4ETS/ESP + ABS (all fitted)
     }, { powerplant: "engine", gearbox: "slushbox", drive: "AWD" }) },
 
@@ -191,9 +196,9 @@ export const PRESETS = [
       rearDiffLock: 0.1, rearDiffPreload: 30, // near-open drive-axle diff
       rideFreq: 1.0, rideZeta: 0.55, rollFreq: 1.1, rollZeta: 0.6, pitchFreq: 1.3, pitchZeta: 0.65,
       rollGradient: 0.105, rollStiffFrac: 0.55, // very soft air suspension + very TALL -> big lean (~6 deg/g)
-      brakeBias: 0.55, maxSteer: 0.42, steerSpeed: 1.6, // very slow bus steering (brakeTorque/ebrakeTorque set above)
+      brakeBias: 0.55, maxSteer: 0.42, steerSpeed: 1.6, steeringRatio: 22, // very slow bus steering (brakeTorque/ebrakeTorque set above)
       tcAmount: 0.6, absAmount: 0.55, escAmount: 0.6, // modern bus EBS: ABS + ASR + ESP
-    }, { powerplant: "engine", gearbox: "slushbox", drive: "RWD" }) },
+    }, { powerplant: "engine", gearbox: "slushbox", drive: "RWD", tyre: "touring" }) }, // commercial bus tyres, low grip
 
   // 1995 Mazda RX-7 FD: 13B-REW twin-rotor sequential twin-turbo -- modest torque, revs to 8000, a
   // LIGHT flywheel (snappy rotary pickup), near 50/50 front-mid layout (low polar moment + low CG), RWD.
@@ -210,7 +215,7 @@ export const PRESETS = [
       rollGradient: 0.0367, // ~2.1 deg/g -- a stiff, low-roll coupe
       brakeTorque: 5800, ebrakeTorque: 1900, brakeBias: 0.63,
       airResist: 0.355, rollResist: 1.5, rollStatic: 166, // CdA 0.58, Crr 0.013
-      maxSteer: 0.58, steerSpeed: 4.0, // quick ~15:1 rack
+      maxSteer: 0.58, steerSpeed: 4.0, steeringRatio: 15, // quick ~15:1 rack
       absAmount: 0.5, // 1995: ABS only -- no factory traction or stability control yet (tc/esc stay 0)
     }, { powerplant: "engine", gearbox: "manual", drive: "RWD" }) },
 
@@ -230,7 +235,7 @@ export const PRESETS = [
       rollGradient: 0.035, rollStiffFrac: 0.46, // rear-engine: more roll couple at the rear
       brakeTorque: 7200, ebrakeTorque: 2000, brakeBias: 0.66, // forward bias (rear weight)
       airResist: 0.38, rollResist: 1.8, rollStatic: 153, // CdA 0.62, Crr 0.012
-      maxSteer: 0.55, steerSpeed: 4.0,
+      maxSteer: 0.55, steerSpeed: 4.0, steeringRatio: 14, // 997 hydraulic rack
       tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // PSM: traction + ABS + stability (all standard)
     }, { powerplant: "engine", gearbox: "dct", drive: "RWD" }) },
 
@@ -249,7 +254,7 @@ export const PRESETS = [
       rollGradient: 0.0436, rollStiffFrac: 0.52,
       brakeTorque: 8200, ebrakeTorque: 2400, brakeBias: 0.64,
       airResist: 0.507, rollResist: 2.0, rollStatic: 166, // CdA 0.83 (muscle car), Crr 0.013
-      maxSteer: 0.56, steerSpeed: 3.6,
+      maxSteer: 0.56, steerSpeed: 3.6, steeringRatio: 15,
       tcAmount: 0.45, absAmount: 0.5, escAmount: 0.5, // AdvanceTrac: traction + ABS + stability
     }, { powerplant: "engine", gearbox: "manual", drive: "RWD" }) },
 
@@ -270,7 +275,7 @@ export const PRESETS = [
       rollGradient: 0.042, rollStiffFrac: 0.52,
       brakeTorque: 6800, ebrakeTorque: 2000, brakeBias: 0.64, // Brembos
       airResist: 0.404, rollResist: 1.8, rollStatic: 166, // CdA 0.66, Crr 0.013
-      maxSteer: 0.58, steerSpeed: 3.8,
+      maxSteer: 0.58, steerSpeed: 3.8, steeringRatio: 15,
       absAmount: 0.5, // 1999: ABS only -- ATTESA AWD manages traction; no factory TC/ESC (tc/esc stay 0)
     }, { powerplant: "engine", gearbox: "manual", drive: "AWD" }) },
 

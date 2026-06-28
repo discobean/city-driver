@@ -130,8 +130,10 @@ export const DEFAULTS = {
   airResist: 0.5,
 
   // Steering
-  maxSteer: 0.62, // rad (~35.5 deg)
-  steerSpeed: 3.4,
+  maxSteer: 0.62, // rad (~35.5 deg) -- the ROAD-wheel angle at full lock, low speed
+  steerSpeed: 3.4, // rack rate limit (rad/s of road-wheel)
+  steeringRatio: 15, // steering-WHEEL degrees per road-wheel degree (~12-18:1 real). HUD/feel only -- the
+  //                     road-wheel (and thus the handling) is ratio-independent. Lower = quicker rack.
 };
 
 // Gear ratios + shift logic live in transmission.js; the diffs/torque-split in
@@ -139,6 +141,14 @@ export const DEFAULTS = {
 // powerplant.js. The clutch torque-link is the one bit that stays here.
 const CLUTCH_STIFF = 600; // clutch lock stiffness (Nm per rad/s of slip)
 const SUBSTEPS = 4; // internal integration sub-steps for stability
+
+// Speed-sensitive steering: the road-wheel angle for a given input shrinks as speed rises -- a kinematic
+// RATIO change (a real variable-gear-ratio rack + the driver self-limiting), NOT a grip clamp. At rest the
+// input commands full lock; the road-wheel target fades to STEER_FLOOR of that by ~STEER_VREF so a stab of
+// steer at speed lands near the tyre's grip peak instead of plowing past it. The steering WHEEL still shows
+// the full input rotation (see steerWheelAngle) -- only the road wheels turn less.
+const STEER_VREF = 33; // m/s (~120 km/h): speed scale of the reduction
+const STEER_FLOOR = 0.4; // road-wheel never drops below 40% of the commanded lock
 
 // Combined-slip tire curve (simplified Pacejka). Force rises to a peak at
 // normalized slip = 1, then falls toward a sliding plateau (~0.75 of peak).
@@ -172,6 +182,7 @@ export class Vehicle {
 
     // Steering
     this.steer = 0;
+    this._steerSpeedFac = 1; // speed-sensitive road-wheel reduction (1 at rest -> STEER_FLOOR at speed)
     this.steerAngle = 0; // reference (CG) steer angle
     this.steerAngleL = 0;
     this.steerAngleR = 0;
@@ -426,6 +437,12 @@ export class Vehicle {
   get speed() {
     return Math.hypot(this.vx, this.vy);
   }
+  // Steering-WHEEL rotation (rad) for the HUD: the road-wheel angle geared UP by the steering ratio, with
+  // the speed-sensitive reduction divided back out -- so the wheel always reflects the driver's full input
+  // (full lock = ±maxSteer·steeringRatio) even when, at speed, the road wheels are turning much less.
+  get steerWheelAngle() {
+    return (this.steerAngle * this.cfg.steeringRatio) / Math.max(0.05, this._steerSpeedFac);
+  }
   // Speed implied by the driven-wheel rotation -- what a transmission
   // speedometer reads. Drops to ~0 when the wheels lock, jumps up on wheelspin.
   get wheelSpeed() {
@@ -445,6 +462,7 @@ export class Vehicle {
     this.vx = this.vy = this.yawRate = 0;
     this.localVx = this.localVy = 0;
     this.steer = this.steerAngle = this.steerAngleL = this.steerAngleR = 0;
+    this._steerSpeedFac = 1;
     this.transmission.reset();
     this.powerplant.reset();
     for (const a of this.aids) a.reset();
@@ -510,13 +528,15 @@ export class Vehicle {
   _step(h, controls) {
     const c = this.cfg;
 
-    // ---- Steering (rate-limited, with Ackermann) ----
-    // The wheels turn to the FULL commanded lock at any speed -- no speed-sensitive reduction. Yanking
-    // hard at speed will snap the car loose, which is exactly what a real rack does; with an analog
-    // controller (or a careful keyboard) the driver self-limits, so the old arcade clamp isn't needed.
-    // (steerSpeed still caps how FAST the rack moves -- a real, physical limit, not an authority clamp.)
+    // ---- Steering (rate-limited, speed-sensitive ratio, with Ackermann) ----
+    // The ROAD wheels reach less lock as speed rises -- a speed-sensitive RATIO (real VGR steering + the
+    // driver self-limiting), NOT a grip clamp: full input is full lock when parking, ~0.4x by motorway
+    // speed, so a stab of steer at 100 km/h lands near the tyre's grip peak instead of burying the front
+    // in a plow. (steerSpeed still caps how FAST the rack moves.) The STEERING WHEEL the driver holds still
+    // shows the full input rotation (steerWheelAngle below) -- ratio = wheel-deg / road-wheel-deg.
     this.steer = controls.steer;
-    const target = this.steer * c.maxSteer;
+    this._steerSpeedFac = clamp(1 - this.speed / STEER_VREF, STEER_FLOOR, 1);
+    const target = this.steer * c.maxSteer * this._steerSpeedFac;
     this.steerAngle = approach(this.steerAngle, target, c.steerSpeed * h);
     this._applyAckermann(this.steerAngle);
 
@@ -620,6 +640,7 @@ export class Vehicle {
         engineOmega: this.engineOmega,
         idleOmega,
         running: this.powerplant.running,
+        engineTorque, // this step's crank torque (after TC) -- the auto-clutch caps its bite at this so it can't out-muscle / stall the engine
       });
     }
     const cap = c.clutchMaxTorque * engagement;

@@ -13,8 +13,15 @@ import { clamp } from "./utils.js";
 const BASE_RADIUS = 0.32; // m -- the reference radius the inertia is quoted at
 const BASE_INERTIA = 1.8; // kg.m^2 per wheel at BASE_RADIUS (incl. driveline reflection)
 
-// Tyre types: a preset bundle of the rubber's character. `sport` matches the old
-// global defaults so the car feels identical until you change anything.
+// Tyre types: a preset bundle of the rubber's character, calibrated to the REAL
+// compound it represents. The two handling-defining numbers:
+//   `grip`      = peak lateral coefficient (μ): touring all-season ~0.9, summer
+//                 performance ~1.05-1.15, race slick ~1.4-1.6, A/T on tarmac ~0.7.
+//   `cornering` = lateral stiffness; the slip ANGLE at peak grip is atan(2.2/cornering):
+//                 a real tyre peaks at ~6-9 deg (slick sharper ~5, A/T vaguer ~12), so
+//                 the values are set to land there (sport 17 -> 7.4 deg, slick 22 -> 5.7 deg).
+//                 (Earlier defaults peaked at 11-14 deg -- far too soft, which made every
+//                 car plough and slide at the limit. saPeak = clamp(2.2/cornering,...).)
 // `loadSens` is the LOAD SENSITIVITY: the fraction of grip lost per unit of
 // relative overload (Fz/Fz_static - 1). Real rubber makes less grip-per-kg the
 // harder you press it, and that concavity is what makes lateral load transfer
@@ -26,18 +33,18 @@ const BASE_INERTIA = 1.8; // kg.m^2 per wheel at BASE_RADIUS (incl. driveline re
 // shrinks toward 0 as the tyre saturates, so the aligning torque (and steering
 // feel) peaks before peak grip then collapses -- the "going light" cue.
 export const TYRE_TYPES = [
-  { name: "sport",   label: "Sport",    grip: 1.3,  lockGrip: 0.6,  cornering: 11, longitudinal: 18, relaxLat: 0.55, relaxLong: 0.35, damp: 3.0, loadSens: 0.15, trail: 0.032 },
-  { name: "touring", label: "Touring",  grip: 1.1,  lockGrip: 0.65, cornering: 9,  longitudinal: 15, relaxLat: 0.65, relaxLong: 0.42, damp: 3.0, loadSens: 0.12, trail: 0.030 },
-  { name: "slick",   label: "Slick",    grip: 1.6,  lockGrip: 0.5,  cornering: 15, longitudinal: 23, relaxLat: 0.42, relaxLong: 0.28, damp: 3.0, loadSens: 0.22, trail: 0.036 },
-  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.75, cornering: 9,  longitudinal: 14, relaxLat: 0.6,  relaxLong: 0.4,  damp: 2.5, loadSens: 0.10, trail: 0.030 },
-  { name: "offroad", label: "Off-road", grip: 0.85, lockGrip: 0.7,  cornering: 7,  longitudinal: 11, relaxLat: 0.75, relaxLong: 0.5,  damp: 3.5, loadSens: 0.08, trail: 0.026 },
+  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.6,  cornering: 17, longitudinal: 18, relaxLat: 0.55, relaxLong: 0.35, damp: 3.0, loadSens: 0.15, trail: 0.032 }, // summer performance (Model 3 P etc.): ~1.0 g, peak 7.4 deg
+  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.65, cornering: 14, longitudinal: 15, relaxLat: 0.65, relaxLong: 0.42, damp: 3.0, loadSens: 0.12, trail: 0.030 }, // all-season road: ~0.85-0.9 g, peak 8.9 deg
+  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.5,  cornering: 22, longitudinal: 23, relaxLat: 0.42, relaxLong: 0.28, damp: 3.0, loadSens: 0.22, trail: 0.036 }, // race slick: ~1.5 g, sharp peak 5.7 deg
+  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.75, cornering: 12, longitudinal: 14, relaxLat: 0.6,  relaxLong: 0.4,  damp: 2.5, loadSens: 0.10, trail: 0.030 }, // hard, slide-friendly: ~0.95 g, broad/forgiving peak 10.4 deg
+  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.7,  cornering: 10, longitudinal: 11, relaxLat: 0.75, relaxLong: 0.5,  damp: 3.5, loadSens: 0.08, trail: 0.026 }, // A/T on tarmac: ~0.7 g, vague peak 12.4 deg
 ];
 
 // The sliders a tyre presents to the tuning panel (they target the tyre instance,
 // not the global config). Diameter is shown; radius is the stored value.
 const TYRE_CONTROLS = [
   { key: "grip", label: "Grip (μ)", min: 0.6, max: 2.5, step: 0.05, fmt: (v) => v.toFixed(2) },
-  { key: "cornering", label: "Cornering stiff.", min: 4, max: 20, step: 0.5, fmt: (v) => v.toFixed(1) },
+  { key: "cornering", label: "Cornering stiff.", min: 4, max: 24, step: 0.5, fmt: (v) => v.toFixed(1) },
   { key: "longitudinal", label: "Long. stiff.", min: 6, max: 30, step: 0.5, fmt: (v) => v.toFixed(1) },
   { key: "lockGrip", label: "Handbrake grip", min: 0.2, max: 1.0, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "loadSens", label: "Load sens.", min: 0, max: 0.4, step: 0.01, fmt: (v) => v.toFixed(2) },

@@ -325,17 +325,42 @@ export class AutomatedManualGearbox extends Transmission {
   _launchCap(s) {
     if (s.manualClutchTimer > 0 || s.throttle <= 0.02) return 1;
     // Two cooperating terms; take the greater:
-    //  - SPEED ramp: heavy slip from a stop, firming with FORWARD road speed -> fully in by ~6 m/s (the
-    //    classic launch). Held at the stop value while the wheels turn the WRONG way (omegaTI < 0 --
-    //    rolling backward in a forward gear, or forward in reverse), which has no forward road speed.
-    //  - REV load: firms with how far the ENGINE has revved above idle, capped PART-WAY (~0.7). Once the
-    //    engine has spun up it gets LOADED so it can't free-rev. This is what bites to arrest a backward
-    //    roll (the engine revs up first -- so it can't stall -- then bites in), AND keeps it loaded as the
-    //    roll flips through zero to forward, so there's no rev flare at the crossover. It never grabs fully
-    //    on its own; the speed ramp does the final lock as the car gains real forward speed.
-    const speedRamp = s.omegaTI < 0 ? 0.2 : clamp(0.2 + s.speed * 0.13, 0.2, 1);
-    const revLoad = clamp(0.2 + 0.3 * Math.max(0, s.engineOmega / s.idleOmega - 1), 0.2, 0.7);
-    return Math.max(speedRamp, revLoad) * (1 - this.cfg.clutchSlip);
+    //  - WHEEL ramp: engage with the DRIVEN-WHEEL speed (omegaTI), NOT body speed -- a clutch can only take
+    //    up to where the wheels are actually turning. Heavy slip while they're slow (a standstill launch),
+    //    firming as they spin up toward ~3x idle where the lock takes over. Crucially this also slips when
+    //    the wheels SUDDENLY slow relative to the body -- driven wheels locked by the handbrake, or stopped
+    //    because the car has spun sideways (their roll direction is now across the slide): omegaTI ~ 0 while
+    //    the body still slides at speed, so the engine FREE-REVS instead of being dragged down to a stall.
+    //  - REV load: firms with how far the ENGINE has revved above idle (capped ~0.7), but ONLY while the
+    //    wheels are clearly rolling BACKWARD (omegaTI < 0 -- a backward roll after a spin): the wheels are
+    //    moving, so it bites to arrest the roll (engine revs up first, can't stall), faded out as the roll
+    //    nears a stop so a handbrake-held wheel at omegaTI ~ 0 does NOT bite. The wheel ramp does the rest.
+    const wheelRamp = clamp(0.2 + 0.8 * (s.omegaTI / (3 * s.idleOmega)), 0.2, 1);
+    const back = clamp(-s.omegaTI / s.idleOmega, 0, 1); // 0 stopped/forward, 1 rolling backward >= idle speed
+    const revLoad = back * clamp(0.2 + 0.3 * Math.max(0, s.engineOmega / s.idleOmega - 1), 0.2, 0.7);
+    return Math.max(wheelRamp, revLoad) * (1 - this.cfg.clutchSlip);
+  }
+
+  // STALL GUARD (on-throttle). The tell-tale of an impending stall is the engine being DRAGGED DOWN --
+  // decelerating while still low -- which is the OPPOSITE of a healthy launch (revving UP), so we can catch
+  // it without touching launches. When the engine is on the gas yet decelerating below ~2x idle (a clutch
+  // loaded onto slow / handbrake-locked / spun-sideways driven wheels is hauling it under), cap the clutch
+  // so it demands no more than the engine is making (a sliver under, to leave room to recover) -- it then
+  // bottoms out a bit above idle and climbs back instead of dying. Engine-size-agnostic (1900 Nm W16 clutch
+  // or 100 Nm econobox). Off-throttle is handled separately (AMT opens near a stop; DCT below).
+  _stallGuard(e, s) {
+    // Fires only once the engine has actually been dragged BELOW idle on the gas -- the unmistakable sign
+    // it's being hauled under (a healthy launch sits ABOVE idle and revs UP, so it's never touched). It's a
+    // STATE, not a rate, so it can't chatter the way a "decelerating" test does (the guard catching the
+    // engine would momentarily stop the droop and switch itself off, letting the drag resume). Cap the
+    // clutch to a FRACTION of what the engine is making (the deeper it has sagged, the harder we back off,
+    // ~0.35x at/below idle), so it gets a real surplus to climb back on instead of dying -- works against a
+    // hard drag (AWD wheels swinging backward in a spin) and is engine-size-agnostic.
+    if (s.engineTorque !== undefined && s.throttle > 0.02 && s.engineOmega < s.idleOmega) {
+      const f = clamp(0.35 + 0.7 * (s.engineOmega / s.idleOmega - 0.5), 0.35, 0.7);
+      return Math.min(e, Math.max(0, s.engineTorque * f) / Math.max(1, this.cfg.clutchMaxTorque));
+    }
+    return e;
   }
 
   engagement(base, s) {
@@ -350,7 +375,7 @@ export class AutomatedManualGearbox extends Transmission {
     // the clutch chatter off-throttle at speed). Skipped while cranking (in-gear
     // start lurch). The full-manual box does NOT do this -- that's what stalls it.
     if (s.throttle < 0.02 && s.omegaTI < s.idleOmega && !s.cranking) e = 0;
-    return e;
+    return this._stallGuard(e, s);
   }
 
   pedals(controls) {
@@ -556,8 +581,11 @@ export class DualClutchGearbox extends AutomatedManualGearbox {
       return;
     }
 
-    // AUTO: shift on road speed (one reference up & down, like the AMT -- no hunting).
-    if (this._auto && this._mode === "forward" && this._shiftTimer <= 0) {
+    // AUTO: shift on road speed (one reference up & down, like the AMT -- no hunting). Suppressed while the
+    // HANDBRAKE is applied: the driven wheels are locked / the car is sliding (e.g. a handbrake spin), so a
+    // downshift crossover would just engage the clutches onto stopped wheels and lug the engine -- a real
+    // DCT holds its gear through a slide. Settled, the box then rides the stall-guarded engagement path.
+    if (this._auto && this._mode === "forward" && this._shiftTimer <= 0 && !controls.ebrake) {
       const groundRpm = this._groundRpm(s);
       if (groundRpm > this.cfg.upshiftRpm && s.vLong > 0.5 && this._gearIndex < MAXG - 1) this._beginShift(this._gearIndex + 1);
       else if (groundRpm < this.cfg.downshiftRpm && this._gearIndex > 0) this._beginShift(this._gearIndex - 1);
@@ -608,11 +636,15 @@ export class DualClutchGearbox extends AutomatedManualGearbox {
     // BACKS OFF as the engine is dragged below idle toward stall, so creep delivers only as much as the
     // engine's idle reserve can hold and can NEVER stall it -- exactly how a real DCT protects the engine.
     if (s.throttle < 0.02 && s.omegaTI < s.idleOmega && !s.cranking) {
-      const sustain = clamp((s.engineOmega - 0.6 * s.idleOmega) / (0.4 * s.idleOmega), 0, 1); // 1 at idle -> 0 by 0.6*idle
-      const creepFrac = (c.dctCreep ?? 20) / Math.max(1, c.clutchMaxTorque); // Nm target -> engagement fraction
-      e = Math.min(e, creepFrac * sustain);
+      if (s.speed < 2.5) {
+        const sustain = clamp((s.engineOmega - 0.6 * s.idleOmega) / (0.4 * s.idleOmega), 0, 1); // 1 at idle -> 0 by 0.6*idle
+        const creepFrac = (c.dctCreep ?? 20) / Math.max(1, c.clutchMaxTorque); // Nm target -> engagement fraction
+        e = Math.min(e, creepFrac * sustain);
+      } else {
+        e = 0; // moving but driven wheels below idle (coasting down / spun sideways) -> OPEN like a manual
+      }                  //  off-throttle, so the engine isn't lugged dead. Only CREEP when actually near a stop.
     }
-    return e;
+    return this._stallGuard(e, s);
   }
 
   // Never fully disengages at rest -- it creeps -- so "D" at a standstill (like the slush box).
