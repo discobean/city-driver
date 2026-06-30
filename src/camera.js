@@ -3,14 +3,23 @@
 import { PX_PER_M } from "./config.js";
 import { lerp, clamp } from "./utils.js";
 
+const ZOOM_MIN = 0.15; // how far you can pull back (multiplier on the speed-based zoom)
+const ZOOM_MAX = 6; // how far you can push in
+
 export class Camera {
   constructor() {
     this.x = 0; // world-space center (m)
     this.y = 0;
     this.scale = PX_PER_M; // pixels per meter (effective zoom)
+    this.zoom = 1; // user zoom multiplier (mouse wheel), on top of the speed auto-zoom
     this.viewW = 1;
     this.viewH = 1;
     this._initialized = false;
+  }
+
+  // Multiply the manual zoom (factor > 1 zooms in), clamped to a sane range.
+  zoomBy(factor) {
+    this.zoom = clamp(this.zoom * factor, ZOOM_MIN, ZOOM_MAX);
   }
 
   resize(w, h) {
@@ -27,9 +36,10 @@ export class Camera {
     const targetX = vehicle.x + (vehicle.vx / vlen) * lookAhead;
     const targetY = vehicle.y + (vehicle.vy / vlen) * lookAhead;
 
-    // Zoom out a little as speed climbs for a better sense of pace.
+    // Zoom out a little as speed climbs for a better sense of pace, then apply
+    // the user's manual (mouse-wheel) zoom on top.
     const speedT = clamp(speed / 50, 0, 1);
-    const targetScale = PX_PER_M * lerp(1.0, 0.72, speedT);
+    const targetScale = PX_PER_M * lerp(1.0, 0.72, speedT) * this.zoom;
 
     if (!this._initialized) {
       this.x = targetX;

@@ -20,7 +20,7 @@ const COLORS = {
 };
 
 export class Renderer {
-  draw(ctx, camera, vehicle, skids, showForces = false, showVelocity = true) {
+  draw(ctx, camera, vehicle, skids, track = null, showForces = false, showVelocity = true) {
     const view = camera.viewBounds();
 
     // Ground
@@ -28,9 +28,51 @@ export class Renderer {
     ctx.fillRect(view.left, view.top, view.right - view.left, view.bottom - view.top);
 
     this._drawGrid(ctx, view);
+    if (track) this._drawTrack(ctx, track); // real circuit asphalt under the skid marks
     this._drawSkids(ctx, skids, view);
     if (showVelocity) this._drawVelocity(ctx, vehicle);
     this._drawVehicle(ctx, vehicle, showForces);
+  }
+
+  // ---- real circuit (baked from OpenStreetMap, in world metres) -----------
+  // Each way is a polyline of [x, y] metre points; stroke it at the track's
+  // asphalt width so the circuit appears at true 1:1 scale alongside the car.
+  _drawTrack(ctx, track) {
+    const dflt = track.width || 12;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // Two passes per way: a soft light halo (kerb/run-off hint) then the asphalt.
+    for (const pass of [
+      { extra: 1.6, color: "rgba(255,255,255,0.05)" },
+      { extra: 0, color: "#23252a" },
+    ]) {
+      for (const way of track.ways) {
+        const pts = way.points;
+        if (pts.length < 2) continue;
+        ctx.strokeStyle = pass.color;
+        ctx.lineWidth = (way.w || dflt) + pass.extra;
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+        ctx.stroke();
+      }
+    }
+
+    // Dashed centre reference line -- the "where to drive" hint.
+    ctx.save();
+    ctx.setLineDash([3, 4]);
+    ctx.lineWidth = 0.3;
+    ctx.strokeStyle = "rgba(245,225,120,0.30)";
+    for (const way of track.ways) {
+      const pts = way.points;
+      if (pts.length < 2) continue;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // ---- reference grid -----------------------------------------------------

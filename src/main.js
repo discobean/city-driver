@@ -8,9 +8,14 @@ import { Input } from "./input.js";
 import { Renderer } from "./renderer.js";
 import { createTweakPanel } from "./tweaks.js";
 import { EngineAudio } from "./engineAudio.js";
+import monzaTrack from "./tracks/monza.json";
 
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
+
+// Real circuit baked from OpenStreetMap (world metres). The car spawns on it.
+const track = monzaTrack;
+const start = track?.start ?? { x: 0, y: 0, heading: 0 };
 
 const speedEl = document.getElementById("speed");
 const gearEl = document.getElementById("gear");
@@ -23,7 +28,7 @@ const telemetryEl = document.getElementById("telemetry");
 const helpEl = document.getElementById("help");
 
 // ---- actors ---------------------------------------------------------------
-const vehicle = new Vehicle(0, 0, 0);
+const vehicle = new Vehicle(start.x, start.y, start.heading);
 const camera = new Camera();
 const input = new Input();
 const renderer = new Renderer();
@@ -35,7 +40,8 @@ input.onFirstKey = () => {
 };
 
 // ---- HUD toggles (overlays + sound + gearbox mode) ------------------------
-const overlays = { forces: false, velocity: false };
+const overlays = { forces: false, velocity: false, overview: false };
+let overviewToggle = null; // the "Track map" toggle def, so wheel-zoom can drop out of overview
 let startBtn; // engine-start button (momentary), updated each frame in updateHud
 let ignBtn; // ignition toggle (key RUN/OFF), updated each frame in updateHud
 let dctBtn; // DCT auto/sport toggle, shown only for the dual-clutch box (updated in updateHud)
@@ -49,6 +55,7 @@ function setupToggles() {
   const defs = [
     { code: "KeyF", label: "Force vectors", hint: "F", get: () => overlays.forces, set: (v) => (overlays.forces = v) },
     { code: "KeyV", label: "Velocity", hint: "V", get: () => overlays.velocity, set: (v) => (overlays.velocity = v) },
+    { code: "KeyO", label: "Track map", hint: "O", get: () => overlays.overview, set: (v) => (overlays.overview = v) },
     { code: "KeyM", label: "Sound", hint: "M", get: () => engineAudio.enabled, set: (v) => engineAudio.setEnabled(v) },
   ];
   for (const d of defs) {
@@ -63,6 +70,7 @@ function setupToggles() {
     d.sync();
     bar.appendChild(btn);
   }
+  overviewToggle = defs.find((x) => x.code === "KeyO"); // wheel-zoom uses this to exit overview
 
   // Ignition (toggle, key RUN/OFF) + engine-start (momentary). Two separate
   // controls like a real key: ignition enables fuel+spark; start cranks it.
@@ -87,6 +95,12 @@ function setupToggles() {
   bar.appendChild(dctBtn);
 
   document.getElementById("game").appendChild(bar);
+
+  // OSM attribution -- ODbL requires crediting OpenStreetMap whenever we use their data.
+  const credit = document.createElement("div");
+  credit.id = "osm-credit";
+  credit.textContent = `${track.label} · ${track.attribution}`;
+  document.getElementById("game").appendChild(credit);
 
   // Keyboard shortcuts. G / L cycle the gearbox / driveline via the Setup panel
   // (which owns those dropdowns); `tweaks` is created later but only read here
@@ -302,6 +316,21 @@ function resize() {
 }
 window.addEventListener("resize", resize);
 
+// Mouse-wheel zoom: a manual zoom multiplier on top of the speed-based auto-zoom.
+// Scrolling also drops out of the track-map overview so the change is visible at once.
+canvas.addEventListener(
+  "wheel",
+  (e) => {
+    e.preventDefault();
+    if (overlays.overview && overviewToggle) {
+      overviewToggle.set(false);
+      overviewToggle.sync();
+    }
+    camera.zoomBy(Math.exp(-e.deltaY * 0.0015)); // scroll up = in, down = out (exp handles wheel + trackpad)
+  },
+  { passive: false }
+);
+
 // ---- skid marks -----------------------------------------------------------
 // Lay a mark under any wheel whose contact patch is sliding; darkness scales
 // with how fast it slides (spin, lockup, or lateral slide all count).
@@ -402,6 +431,16 @@ function updateHud(dt = 1 / 60) {
 }
 
 // ---- fixed-timestep loop --------------------------------------------------
+// Overview camera: centre on the circuit and zoom so the whole thing fits (with a margin).
+function fitCameraToTrack() {
+  const b = track.bounds;
+  const spanX = Math.max(b.maxX - b.minX, 1);
+  const spanY = Math.max(b.maxY - b.minY, 1);
+  camera.x = (b.minX + b.maxX) / 2;
+  camera.y = (b.minY + b.maxY) / 2;
+  camera.scale = Math.min(camera.viewW / (spanX * 1.1), camera.viewH / (spanY * 1.1));
+}
+
 let last = performance.now();
 let acc = 0;
 
@@ -413,7 +452,7 @@ function frame(now) {
 
   const controls = input.sample();
   if (controls.reset) {
-    vehicle.reset(0, 0, 0);
+    vehicle.reset(start.x, start.y, start.heading);
     skids.length = 0;
     prevWheel.fill(null);
   }
@@ -439,10 +478,11 @@ function frame(now) {
   engineAudio.update(vehicle.rpm, vehicle._throttleAmt, vehicle.engineRunning, vehicle.cranking);
 
   camera.update(dt, vehicle);
+  if (overlays.overview && track) fitCameraToTrack(); // "O" -- pull back to see the whole circuit
 
   ctx.save();
   camera.applyTransform(ctx);
-  renderer.draw(ctx, camera, vehicle, skids, overlays.forces, overlays.velocity);
+  renderer.draw(ctx, camera, vehicle, skids, track, overlays.forces, overlays.velocity);
   ctx.restore();
 
   updateHud(dt);
