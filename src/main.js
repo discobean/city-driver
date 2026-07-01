@@ -9,6 +9,7 @@ import { Renderer } from "./renderer.js";
 import { createTweakPanel } from "./tweaks.js";
 import { EngineAudio } from "./engineAudio.js";
 import monzaTrack from "./tracks/monza.json";
+import { Multiplayer } from "./mp/index.js";
 
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
@@ -38,6 +39,38 @@ input.onFirstKey = () => {
   helpEl.classList.add("hidden");
   if (engineAudio.enabled) engineAudio.start(); // AudioContext needs a gesture
 };
+
+// ---- multiplayer ----------------------------------------------------------
+// Self-contained overlay (src/mp). It connects to the Go server, draws the other
+// cars + their skids, and shows a status prompt. The single-player car, physics
+// and HUD below are untouched; mp is fed the local car each frame and nothing more.
+const mp = new Multiplayer();
+const mpStatusEl = document.createElement("div");
+mpStatusEl.id = "mp-status";
+document.getElementById("game").appendChild(mpStatusEl);
+
+mp.start({
+  onStatus: (s) => {
+    // "connecting"/"disconnected" show the prompt; "connected" hides it.
+    if (s === "connected") {
+      mpStatusEl.classList.remove("show");
+    } else {
+      mpStatusEl.textContent =
+        s === "connecting" ? "● connecting to server…" : "● server not running — offline";
+      mpStatusEl.classList.toggle("warn", s !== "connecting");
+      mpStatusEl.classList.add("show");
+    }
+  },
+  onWelcome: (self) => {
+    // Spread players out at spawn so they don't stack on the same grid point.
+    const off = (self.slot || 0) * 4; // metres, lateral to the start heading
+    const sx = start.x + Math.cos(start.heading + Math.PI / 2) * off;
+    const sy = start.y + Math.sin(start.heading + Math.PI / 2) * off;
+    vehicle.reset(sx, sy, start.heading);
+    skids.length = 0;
+    prevWheel.fill(null);
+  },
+});
 
 // ---- HUD toggles (overlays + sound + gearbox mode) ------------------------
 const overlays = { forces: false, velocity: false, overview: false };
@@ -292,7 +325,7 @@ function createInputDisplay() {
 const tweaks = createTweakPanel(vehicle, engineAudio);
 
 // Exposed for debugging / tuning in the console.
-window.__game = { vehicle, camera, input, tweaks, inputDisplay, rpmGauge, engineAudio, ctx, renderer, get skids() { return skids; } };
+window.__game = { vehicle, camera, input, tweaks, inputDisplay, rpmGauge, engineAudio, ctx, renderer, mp, get skids() { return skids; } };
 
 // Skid marks: ring buffer of segments. Each wheel lays rubber whenever its
 // contact patch is actually sliding; the faster the slide, the darker the mark.
@@ -335,6 +368,7 @@ canvas.addEventListener(
 // Lay a mark under any wheel whose contact patch is sliding; darkness scales
 // with how fast it slides (spin, lockup, or lateral slide all count).
 function updateSkids() {
+  const fresh = []; // segments laid this frame (also handed to multiplayer to relay)
   for (let i = 0; i < 4; i++) {
     const ss = vehicle.wheels[i].slipSpeed;
     const pos = vehicle.wheelWorldPos(i);
@@ -343,12 +377,15 @@ function updateSkids() {
         0.12,
         Math.min(1, (ss - SKID_MIN_SLIP) / (SKID_FULL_SLIP - SKID_MIN_SLIP))
       );
-      skids.push({ x1: prevWheel[i].x, y1: prevWheel[i].y, x2: pos.x, y2: pos.y, a });
+      const seg = { x1: prevWheel[i].x, y1: prevWheel[i].y, x2: pos.x, y2: pos.y, a };
+      skids.push(seg);
+      fresh.push(seg);
     }
     // Keep continuity while sliding (slight hysteresis), else drop the trail.
     prevWheel[i] = ss > SKID_MIN_SLIP * 0.7 ? pos : null;
   }
   while (skids.length > SKID_MAX) skids.shift();
+  return fresh;
 }
 
 // ---- Shift feedback --------------------------------------------------------
@@ -470,7 +507,8 @@ function frame(now) {
     vehicle.shiftEvent = null;
   }
 
-  updateSkids();
+  const newSkids = updateSkids();
+  mp.update(dt, vehicle, newSkids); // relay our state + skids, ease remote cars
   inputDisplay.update(controls, vehicle);
   rpmGauge.update(vehicle.rpm, vehicle.cfg.redlineRpm);
 
@@ -482,8 +520,12 @@ function frame(now) {
 
   ctx.save();
   camera.applyTransform(ctx);
-  renderer.draw(ctx, camera, vehicle, skids, track, overlays.forces, overlays.velocity);
+  renderer.draw(ctx, camera, vehicle, skids, track, overlays.forces, overlays.velocity, mp.self?.color);
+  mp.drawWorld(ctx); // other cars + their skids, in world metres
   ctx.restore();
+
+  // Off-screen player arrows live in screen space (no camera transform).
+  mp.drawEdgeArrows(ctx, camera);
 
   updateHud(dt);
   requestAnimationFrame(frame);

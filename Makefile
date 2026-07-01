@@ -23,6 +23,10 @@ build: node_modules ## Build the static production bundle into dist/
 preview: build ## Serve the production build locally
 	npm run preview
 
+.PHONY: server
+server: ## Run the multiplayer WebRTC server (Go, listens on :8080)
+	cd server && go run .
+
 .PHONY: test
 test: ## Replay-trace oracle: compare every scenario against its golden (byte-identical)
 	node tools/replay.mjs

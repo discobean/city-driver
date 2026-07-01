@@ -2,3 +2,6 @@ node_modules/
 dist/
 .DS_Store
 *.log
+
+# Go multiplayer server build artifact
+server/city-driver-server

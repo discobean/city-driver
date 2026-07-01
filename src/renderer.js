@@ -20,7 +20,7 @@ const COLORS = {
 };
 
 export class Renderer {
-  draw(ctx, camera, vehicle, skids, track = null, showForces = false, showVelocity = true) {
+  draw(ctx, camera, vehicle, skids, track = null, showForces = false, showVelocity = true, bodyColor = null) {
     const view = camera.viewBounds();
 
     // Ground
@@ -31,7 +31,7 @@ export class Renderer {
     if (track) this._drawTrack(ctx, track); // real circuit asphalt under the skid marks
     this._drawSkids(ctx, skids, view);
     if (showVelocity) this._drawVelocity(ctx, vehicle);
-    this._drawVehicle(ctx, vehicle, showForces);
+    this._drawVehicle(ctx, vehicle, showForces, bodyColor);
   }
 
   // ---- real circuit (baked from OpenStreetMap, in world metres) -----------
@@ -176,7 +176,7 @@ export class Renderer {
   }
 
   // ---- car as a box -------------------------------------------------------
-  _drawVehicle(ctx, v, showForces = false) {
+  _drawVehicle(ctx, v, showForces = false, bodyColor = null) {
     const cfg = v.cfg;
     const len = cfg.cgToFront + cfg.cgToRear;
     const wid = cfg.halfWidth * 2;
@@ -205,8 +205,8 @@ export class Renderer {
       this._wheel(ctx, px, py, (w ? w.radius : 0.32) * 2.0, wW, w ? w.steer : 0);
     }
 
-    // Body box
-    ctx.fillStyle = COLORS.carBody;
+    // Body box -- the local car's network colour when in multiplayer, else red.
+    ctx.fillStyle = bodyColor || COLORS.carBody;
     this._rect(ctx, -cfg.cgToRear, -cfg.halfWidth, len, wid, 0.7);
     ctx.fill();
 

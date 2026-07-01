@@ -168,6 +168,14 @@ export function createTweakPanel(vehicle, audio) {
 
   // Restore saved modules + tuning before building the UI.
   const savedModes = loadJSON(MODES_KEY);
+  if (!savedModes) {
+    // Fresh user (nothing saved): default the car to the Porsche 911 Carrera S.
+    const def = PRESETS.find((p) => p.name === "carrera_s_997");
+    if (def) {
+      def.apply(vehicle); // loads cfg + swaps powerplant/gearbox/drive + relayout()
+      currentPreset = "carrera_s_997";
+    }
+  }
   if (savedModes) {
     if (savedModes.preset) currentPreset = savedModes.preset;
     if (savedModes.powerplant) vehicle.setPowerplant(savedModes.powerplant);

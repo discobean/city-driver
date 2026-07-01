@@ -888,3 +888,33 @@ body {
   transform: translateY(-10px);
   pointer-events: none;
 }
+
+/* ---- multiplayer connection status prompt -------------------------------- */
+/* Small pill, top-centre. Hidden when connected; amber while connecting; red
+   when the server isn't running. Lives entirely with the mp overlay. */
+#mp-status {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-8px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.02em;
+  color: #ffd24a;
+  background: rgba(20, 22, 26, 0.82);
+  border: 1px solid rgba(255, 210, 74, 0.45);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+  z-index: 50;
+}
+#mp-status.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+#mp-status.warn {
+  color: #ff7a7a;
+  border-color: rgba(255, 122, 122, 0.5);
+}
