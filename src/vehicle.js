@@ -265,9 +265,13 @@ export class Vehicle {
     this.gyroActive = false; // steering gyro currently trimming the wheels
     this.gyroCorr = 0; // last gyro road-wheel correction (rad), for telemetry
 
-    // Body-frame accel from previous step (for weight transfer)
+    // Body-frame accel from previous step (for weight transfer): total (telemetry)
+    // and contact-force-only + wheel-spin reaction (what the chassis consumes).
     this._ax = 0;
     this._ay = 0;
+    this._axT = 0;
+    this._ayT = 0;
+    this._wheelPitchTq = 0;
 
     // Build the driveline + chassis, bind the driven wheels, compute the inertia
     // tensor, and seed each tyre's rated load -- all from the compiled layout.
@@ -501,6 +505,7 @@ export class Vehicle {
     this.clutchSlipping = false;
     this._manualClutchTimer = 0;
     this._ax = this._ay = 0;
+    this._axT = this._ayT = this._wheelPitchTq = 0;
     this.chassis.reset();
     for (const w of this.wheels) {
       w.omega = w.slipRatio = w.slipAngle = w.spin = 0;
@@ -811,12 +816,24 @@ export class Vehicle {
         return this.terrain.sample(wx, wy).height;
       });
     }
-    const loads = this.chassis.computeLoads(this._ax, this._ay, h, roadZ);
+    // The chassis receives the CONTACT-force specific accel (tyre forces only,
+    // prior substep) -- not total coordinate accel. Contact forces act at ground
+    // level and generate the lean/dive couples; aero drag acts ~at the CG (no
+    // couple) and gravity is not a contact force. Consequences that fall out:
+    // a PARKED car on a slope carries the real downhill axle shift (its holding
+    // forces are contact forces), and an AIRBORNE car carries no phantom pitch
+    // from drag -- spin is conserved with no flag. The wheel-spin reaction
+    // torque (prior substep) is the drive/brake equal-and-opposite on the body.
+    const loads = this.chassis.computeLoads(this._axT, this._ayT, h, roadZ, this._wheelPitchTq);
 
     // ---- Per-wheel tire forces ----
     let Fx = 0; // body-frame total force
     let Fy = 0;
     let Mz = 0; // yaw moment about CG
+    let FxT = 0; // tyre-force-only sums (the chassis couples' specific force)
+    let FyT = 0;
+    let sumLoad = 0; // total contact load (scales rolling resistance; 0 = airborne)
+    let wheelPitchTq = 0; // Newton's 3rd law on the wheel spin-up torque (+ nose-up)
     const rollAngle = this.rollAngle; // body roll this step -> drives camber thrust
     for (let i = 0; i < this.layout.wheelCount; i++) {
       const w = this.wheels[i];
@@ -892,8 +909,18 @@ export class Vehicle {
       const Vsx = w.omega * r - vFwd; // longitudinal slip speed (m/s)
       const Vsy = vLatW; // lateral slip speed (m/s)
       // sigma*du/dt = -|V|*u + sigma*Vs  ->  u = (sigma*u + h*sigma*Vs)/(sigma+h|V|)
-      w.ux = (sigX * w.ux + h * sigX * Vsx) / (sigX + h * Vabs);
-      w.uy = (sigY * w.uy + h * sigY * Vsy) / (sigY + h * Vabs);
+      // NO PATCH, NO SHEAR: an unloaded tyre has no contact patch to wind up, so
+      // the carcass deflection releases instead of integrating slip speed -- else
+      // an airborne wheel spun by throttle stores metres of phantom deflection
+      // and fires it as a force spike at touchdown. Force-continuous: mu*N is
+      // zero on both sides of the transition.
+      if (load === 0) {
+        w.ux = 0;
+        w.uy = 0;
+      } else {
+        w.ux = (sigX * w.ux + h * sigX * Vsx) / (sigX + h * Vabs);
+        w.uy = (sigY * w.uy + h * sigY * Vsy) / (sigY + h * Vabs);
+      }
       // Anti-windup: cap the deflection at the force the patch can hold before it
       // fully slides (brush-model breakaway), so a held/forced stopped wheel can't
       // wind the spring without bound.
@@ -978,7 +1005,15 @@ export class Vehicle {
       // at 0 (static stick) is what makes hard braking stable -- it replaces both
       // the tanh brake and the old low-speed omega snap.
       const dBrake = (brakeTorque[i] * h) / wheelInertia; // max |delta-omega| from the brake
+      const omegaPrev = w.omega;
       w.omega = Math.abs(omFree) <= dBrake ? 0 : omFree - Math.sign(omFree) * dBrake;
+      // Wheel-spin reaction on the body (mounts + calipers): the actual momentum
+      // exchanged this substep, I*d(omega) -- captures the brake's Coulomb clamp
+      // exactly. Spin-up (+throttle) pitches the nose UP, brake pitches it down:
+      // real wheelie/rally-jump physics; on the ground it is the honest ~0.7%
+      // wheel-spin-inertia share of the transfer; airborne it is the player's
+      // only (and correct) pitch authority.
+      wheelPitchTq += (wheelInertia * (w.omega - omegaPrev)) / h;
 
       // Contact-patch sliding speed drives skid darkness; rho drives wheel tint.
       w.slipSpeed = Math.hypot(w.omega * r - vFwd, vLatW);
@@ -1010,18 +1045,26 @@ export class Vehicle {
       Fx += fbx;
       Fy += fby;
       Mz += px * fby - py * fbx + mAlign;
+      FxT += fbx; // tyre-only sums (exclude slope-gravity/aero) -> chassis couples
+      FyT += fby;
+      sumLoad += load;
     }
 
     // ---- Resistance (body frame) ----
-    Fx += -c.rollResist * vLong - c.airResist * vLong * Math.abs(vLong);
-    Fy += -c.rollResist * vLat - c.airResist * vLat * Math.abs(vLat);
+    // Rolling resistance is Crr x N: it lives in the contact patches, so it
+    // scales with the ACTUAL total contact load -- exactly 1.0x on steady flat
+    // ground, fluctuating honestly over bumps, and ZERO for an airborne car
+    // (wheels off the ground can't roll-resist; only aero remains).
+    const loadFrac = sumLoad / (c.mass * GRAVITY);
+    Fx += -c.rollResist * loadFrac * vLong - c.airResist * vLong * Math.abs(vLong);
+    Fy += -c.rollResist * loadFrac * vLat - c.airResist * vLat * Math.abs(vLat);
     // Constant rolling resistance: the speed-proportional terms above fade to
     // nothing near a stop, so without this the car coasts forever at low speed.
     // tanh-smoothed through zero so it can't shove a stopped car backwards.
     // Scales with weight (~Crr x m x g) so the coast-down deceleration is the
     // same whatever the mass -- as in reality. The slider is the force at the
     // reference mass.
-    Fx += -c.rollStatic * (c.mass / DEFAULTS.mass) * Math.tanh(vLong / 0.5);
+    Fx += -c.rollStatic * (c.mass / DEFAULTS.mass) * loadFrac * Math.tanh(vLong / 0.5);
 
     // (Per-corner slope gravity is applied per wheel in the force loop above, with
     // each corner's moment about the CG, so an angled bump under one wheel pushes
@@ -1038,6 +1081,11 @@ export class Vehicle {
     const ay = Fy / c.mass;
     this._ax = ax;
     this._ay = ay;
+    // Contact-force specific accel + wheel-spin reaction for next substep's
+    // chassis couples (same one-substep-lag convention as _ax always had).
+    this._axT = FxT / c.mass;
+    this._ayT = FyT / c.mass;
+    this._wheelPitchTq = wheelPitchTq;
     this.accelMag = Math.hypot(ax, ay);
 
     const wax = cs * ax - sn * ay;

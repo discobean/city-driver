@@ -86,6 +86,12 @@ class Chassis {
   invalidateRoad() {}
   get rollAngle() { return 0; }
   get pitchAngle() { return 0; }
+  // Body CG height above its rest ride height (m, + up) and per-wheel hub height
+  // deviation -- read by the 3D-box renderer (shadow gap, wheel droop). 0 for
+  // chassis that don't carry vertical state; the quarter chassis breathes cm;
+  // a future flight chassis returns real jump height.
+  get heightAboveGround() { return 0; }
+  wheelZ() { return 0; }
   get controls() { return []; }
   get name() { return ""; }
   get label() { return ""; }
@@ -174,6 +180,14 @@ const SUSPENDED_CONTROLS = [
 // are normalised to the spring, so they scale with any vehicle without per-car tuning.
 const BUMP_GAP_FRAC = 0.7;
 const BUMP_RATE = 8;
+// Viscous-equivalent damping ratio of an ENGAGED bump/droop stop, on the stop's
+// own tangent stiffness. Modern stops are microcellular urethane (MCU) -- VERY
+// lossy rubber, loss factor ~0.5-0.7 => zeta ~ 0.3. This matters because a deep
+// landing stroke is stop-stiffened ~16x while the ride dampers stay sized for
+// the soft main spring: their effective ratio collapses ~4x during exactly the
+// impact stroke, so without the stop's own hysteresis a landing TRAMPOLINES
+// (restitution e^2 ~ 0.32 measured at zeta 0.15; realistic cars thud and stay).
+const STOP_ZETA = 0.3;
 
 // SUSPENDED: a real 6-DOF body on four corner springs to the ground. Heave (z),
 // roll (phi) and pitch (theta) are INTEGRATED degrees of freedom, driven by the
@@ -210,7 +224,8 @@ export class SuspendedChassis extends Chassis {
     // carry each axle's own track); only the body inertia box needs a single width,
     // so it uses the MEAN track. The sig keys on W so it recomputes when mean changes.
     const L = this.layout.wheelBase, W = (c.frontTrack + c.rearTrack) / 2, H = 2 * c.cgHeight;
-    const sig = `${m},${c.rideFreq},${c.rideZeta},${c.cgHeight},${W},${c.cgToRearAxle},${c.cgToFrontAxle},${L}`;
+    const bodyLen = c.cgToFront + c.cgToRear; // the BODY, not the wheelbase (see quarter note)
+    const sig = `${m},${c.rideFreq},${c.rideZeta},${c.cgHeight},${W},${c.cgToRearAxle},${c.cgToFrontAxle},${L},${bodyLen}`;
     if (sig === this._sig) return;
     this._sig = sig;
     const w = 2 * Math.PI * c.rideFreq;
@@ -221,7 +236,9 @@ export class SuspendedChassis extends Chassis {
     const sF = (m * GRAVITY * c.cgToRearAxle) / L;
     const sR = (m * GRAVITY * c.cgToFrontAxle) / L;
     this._preload = this.layout.wheels.map((wh) => (wh.axle === 0 ? sF : sR) * 0.5);
-    const box = boxInertia(m, L, W, H); // roll/pitch inertia, shared with Vehicle.inertiaT
+    // Body-length box: the wheelbase box under-read Iyy ~2.4x (body overhangs the
+    // axles); pitch/roll get the same calibration care Izz always had.
+    const box = boxInertia(m, bodyLen, W, H);
     this._Ixx = box.Ixx;
     this._Iyy = box.Iyy;
     this._mg = m * GRAVITY;
@@ -360,7 +377,7 @@ export class QuarterCarChassis extends Chassis {
   _ensureConstants() {
     const c = this.cfg, N = this.layout.wheelCount, m = c.mass;
     const L = this.layout.wheelBase, W = (c.frontTrack + c.rearTrack) / 2;
-    const sig = `${m},${c.rideFreq},${c.rideZeta},${c.reboundRatio},${c.unsprungMass},${c.tyreRate},${c.tyreZeta},${c.cgHeight},${W},${c.cgToRearAxle},${c.cgToFrontAxle},${L}`;
+    const sig = `${m},${c.rideFreq},${c.rideZeta},${c.reboundRatio},${c.unsprungMass},${c.tyreRate},${c.tyreZeta},${c.cgHeight},${W},${c.cgToRearAxle},${c.cgToFrontAxle},${L},${c.cgToFront + c.cgToRear}`;
     if (sig === this._sig) return;
     this._sig = sig;
     // Mass split. The unsprung mass (hub + brake + wheel + tyre) leaves the springs;
@@ -425,11 +442,32 @@ export class QuarterCarChassis extends Chassis {
     // up under +ax (front unloads), couple N*mus*ax*r_w over the wheelbase.
     this._coefLat = this.layout.wheels.map((w) => (mus * w.radius) / w.pos[1]);
     this._coefLong = this.layout.wheels.map((w) => ((w.axle === 0 ? 1 : -1) * (N / 2) * mus * w.radius) / L);
-    const box = boxInertia(ms, L, W, 2 * hs);
+    // Sprung-body inertia from the BODY box, not the wheelbase: the body extends
+    // past the axles (4.4 m vs 2.74 m on the reference car), and boxInertia's
+    // length term dominates Iyy. The old wheelbase box sat ~2.4x below measured
+    // car values -- invisible in ground driving (it hid inside ride tuning), but
+    // airborne every free rotation rate scales as 1/Iyy: this constant is the
+    // difference between a rally-plausible nose-down and a front flip. (Izz was
+    // always calibrated separately via dynamicIndex; pitch/roll now get the same
+    // care. Sanity: Iyy/(m*a*b) should land in the real-car ~0.7-1.1 band.)
+    const bodyLen = c.cgToFront + c.cgToRear;
+    const box = boxInertia(ms, bodyLen, W, 2 * hs);
     this._Ixx = box.Ixx;
     this._Iyy = box.Iyy;
+    // Mean driven radius for the wheel-spin bookkeeping (renderer-independent).
+    this._meanRw = sumRw / N;
   }
-  computeLoads(ax, ay, h, roadZ) {
+  // ax/ay: the CONTACT-force specific acceleration (per-wheel planar tyre forces
+  // summed / m) -- NOT total coordinate accel. Contact forces act at ground level,
+  // so they (and only they) generate the lean/dive couples; aero drag acts ~at the
+  // CG (no couple) and gravity is not a contact force. This is also what makes a
+  // car PARKED on a slope carry the real downhill axle shift (the holding forces
+  // at the patches ARE contact forces), and an airborne car carry none (no patch,
+  // no couple -- spin is conserved without any flag). wheelPitchTorque: the
+  // equal-and-opposite of the spin-up torque the chassis applies to the wheels
+  // (drive/brake through mounts and calipers), + nose-up -- the real mechanism
+  // behind throttle-wheelies and in-air pitch authority.
+  computeLoads(ax, ay, h, roadZ, wheelPitchTorque = 0) {
     this._ensureConstants();
     if (this._reseat) { this._seat(roadZ); this._reseat = false; }
     const N = this.layout.wheelCount;
@@ -456,9 +494,10 @@ export class QuarterCarChassis extends Chassis {
       const sd = this._sdefl[i];
       const q8 = (8 * this._preS[i]) / (sd * sd);
       const pen = -us - BUMP_GAP_FRAC * sd;
-      let fStop = 0;
+      let fStop = 0, kStopTan = 0;
       if (pen > 0) {
         fStop = pen <= sd ? q8 * pen * pen : q8 * sd * (2 * pen - sd);
+        kStopTan = 2 * q8 * Math.min(pen, sd);
       }
       // Droop stop: the bump-stop's mirror on the EXTENSION side. The strut tops
       // out past the droop gap and loads at its solid rate, so a hanging wheel
@@ -468,7 +507,18 @@ export class QuarterCarChassis extends Chassis {
       const dpen = us - BUMP_GAP_FRAC * sd;
       if (dpen > 0) {
         fStop -= dpen <= sd ? q8 * dpen * dpen : q8 * sd * (2 * dpen - sd);
+        kStopTan = 2 * q8 * Math.min(dpen, sd);
       }
+      // Stop HYSTERESIS: rubber stops are strongly lossy (MCU, loss factor
+      // ~0.5-0.7), not elastic. Without it a hard landing stores the stroke in a
+      // lossless quadratic spring and TRAMPOLINES the car back off the ground
+      // (restitution e^2 ~ 0.36 measured) -- energy the ride dampers can't reach
+      // (they're sized for the soft main spring; the stop stiffens the stroke
+      // ~16x). Viscous-equivalent on the engaged stop's tangent stiffness and
+      // the mass the stroke actually moves -- the SPRUNG corner riding down
+      // through the stop, not the light wheel (sizing on m_us under-damps the
+      // landing 2.7x). Folded into the same IMPLICIT solve: stable at any value.
+      const cStop = kStopTan > 0 ? 2 * STOP_ZETA * Math.sqrt(kStopTan * (ms / N + mus)) : 0;
       const fSpringS = this._preS[i] - ks * us + fStop; // non-damper suspension force
       // Tyre spring: in contact only while compressed past its preload deflection
       // (fSpring > 0); an airborne tyre makes no force and damps nothing.
@@ -479,7 +529,7 @@ export class QuarterCarChassis extends Chassis {
       // stiffer than bump via reboundRatio (real dampers are, 2-3x); the default
       // 1.0 is symmetric. Selection is by current stroke direction; the MAGNITUDE
       // is integrated implicitly below, so any setting is stable.
-      const csi = vzb - this.vzw[i] > 0 ? this._cs * this.cfg.reboundRatio : this._cs;
+      const csi = (vzb - this.vzw[i] > 0 ? this._cs * this.cfg.reboundRatio : this._cs) + cStop;
       const cti = contact ? ct : 0;
       // Unsprung inertial transfer force (state-independent; see _ensureConstants).
       const fu = this._coefLat[i] * ay + this._coefLong[i] * ax;
@@ -521,11 +571,15 @@ export class QuarterCarChassis extends Chassis {
       this.vzw[i] = vzwNew;
       sumF += fS; mRoll += fS * py; mPitch += fS * pxp;
     }
-    // Sprung-body dynamics: suspension forces + the sprung inertial roll/pitch
-    // couples (about the sprung CG, at the sprung CG height).
+    // Sprung-body dynamics: suspension forces + the sprung contact-force couples
+    // (about the sprung CG, at the sprung CG height) + the wheel-spin reaction
+    // torque (pitch only -- wheels spin about the pitch axis). Steady ground
+    // transfer totals m*a*h_cg/L + I_wheels*a/(r*L) -- the honest wheel-spin
+    // inertia share (~0.7%); airborne the couples vanish with the contact forces
+    // and the reaction alone remains: angular momentum bookkeeping is exact.
     const zdd = (sumF - ms * GRAVITY) / ms;
     const phidd = (mRoll + ms * ay * this._hs) / this._Ixx;
-    const thetadd = (mPitch + ms * ax * this._hs) / this._Iyy;
+    const thetadd = (mPitch + ms * ax * this._hs + wheelPitchTorque) / this._Iyy;
     // Semi-implicit (symplectic) update: rates, then positions -- wheels included.
     this.vz += h * zdd; this.z += h * this.vz;
     this.p += h * phidd; this.phi += h * this.p;
@@ -542,6 +596,16 @@ export class QuarterCarChassis extends Chassis {
   }
   get rollAngle() { return this.phi; }
   get pitchAngle() { return this.theta; }
+  // Heights for the renderer, measured against the LOCAL ground (last road
+  // sample), not the flat datum -- flying off a drop must read as height even
+  // though the body z barely moved; driving up a ramp must NOT read as flight.
+  get heightAboveGround() {
+    if (!this._prevRoadZ) return this.z;
+    let m = 0;
+    for (const zr of this._prevRoadZ) m += zr;
+    return this.z - m / this._prevRoadZ.length;
+  }
+  wheelZ(i) { return this.zw[i] - (this._prevRoadZ ? this._prevRoadZ[i] : 0); }
   get name() { return "quarter"; }
   get label() { return "Quarter-car (ride)"; }
   get controls() { return QUARTER_CONTROLS; }

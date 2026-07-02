@@ -3,6 +3,13 @@
 
 import { GRID } from "./config.js";
 
+// Oblique-projection skew: a point at world height z draws displaced by SKEW*z
+// (metres per metre of height), in a FIXED world direction -- the pseudo-3D
+// "camera slant" that lets a top-down view read height. Up-left, opposite the
+// shadow's sun (which falls down-right).
+const SKEW_X = -0.32;
+const SKEW_Y = -0.32;
+
 const COLORS = {
   ground: "#363b42",
   gridMinor: "rgba(255,255,255,0.05)",
@@ -216,47 +223,120 @@ export class Renderer {
   }
 
   // ---- car as a box -------------------------------------------------------
+  // The car as a 3D BOX seen from above, oblique-projected: a point at world
+  // height z draws displaced by SKEW*z (a fixed world direction -- the "camera
+  // slant"), so body roll/pitch/lift are visible even with a straight-down
+  // camera. The ground shadow stays at the true footprint: the gap between
+  // shadow and box IS the height cue when the car leaves the ground (jumps),
+  // and the box visibly leans with the chassis's roll/pitch every corner.
+  // Reads only public chassis state (rollAngle/pitchAngle/heightAboveGround/
+  // wheelZ -- all 0 on chassis without vertical state, which reproduces a flat
+  // box). Render-only: no physics reads anything here.
   _drawVehicle(ctx, v, showForces = false, bodyColor = null) {
     const cfg = v.cfg;
     const len = cfg.cgToFront + cfg.cgToRear;
     const wid = cfg.halfWidth * 2;
+    const ch = v.chassis;
+    const roll = v.rollAngle, pitch = v.pitchAngle;
+    const lift = ch.heightAboveGround || 0;
+    const cosH = Math.cos(v.heading), sinH = Math.sin(v.heading);
+    // Box proportions from the CG height (data-driven: a bus is tall, a car low).
+    const hRot = cfg.cgHeight;            // rotate about the CG height
+    const zRoof = 2.4 * cfg.cgHeight;     // roof line
+    const zClear = 0.35 * cfg.cgHeight;   // floor pan / ground clearance
+    const cph = Math.cos(roll), sph = Math.sin(roll);
+    const cth = Math.cos(pitch), sth = Math.sin(pitch);
+    // Body point (bx forward, by left, bz up-from-ground) -> screen (world) xy.
+    // Pitch (+nose up), then roll (+left side up), about the CG; then yaw to
+    // world; then the oblique skew displaces by height.
+    const P = (bx, by, bz) => {
+      const pz = bz - hRot;
+      const x1 = bx * cth - pz * sth;
+      const z1 = bx * sth + pz * cth;
+      const y2 = by * cph - z1 * sph;
+      const z2 = by * sph + z1 * cph;
+      const wz = hRot + lift + z2;
+      return [v.x + cosH * x1 - sinH * y2 + SKEW_X * wz, v.y + sinH * x1 + cosH * y2 + SKEW_Y * wz];
+    };
 
+    // ---- Shadow: the true ground footprint. Sun-consistent: offset grows and
+    // the blob fades as the body rises -- the "how high am I" readout.
+    const h = Math.max(0, lift);
     ctx.save();
-    ctx.translate(v.x, v.y);
-
-    // Shadow
-    ctx.save();
-    ctx.translate(0.3, 0.3);
+    ctx.translate(v.x + 0.3 * (1 + 1.4 * h), v.y + 0.3 * (1 + 1.4 * h));
     ctx.rotate(v.heading);
+    ctx.globalAlpha = 1 / (1 + 1.6 * h);
     ctx.fillStyle = COLORS.carShadow;
     this._rect(ctx, -cfg.cgToRear, -cfg.halfWidth, len, wid, 0.6);
     ctx.fill();
     ctx.restore();
 
-    ctx.rotate(v.heading);
-
-    // Wheels: each at its own steer angle (Ackermann) + its own tyre size
-    // (front/rear can differ), tinted when slipping.
+    // ---- Wheels (under the body), each at its own height: skew by the hub's
+    // world height so drooping/hopping wheels visibly hang or tuck.
     const wW = 0.5;
-    // Each wheel from the vehicle's compiled layout (works for any axle count).
-    const wheelDraw = v.layout.wheels.map((lw) => [lw.pos[0], lw.pos[1], v.wheels[lw.index]]);
-    for (const [px, py, w] of wheelDraw) {
+    const wheelDraw = v.layout.wheels.map((lw) => [lw.pos[0], lw.pos[1], v.wheels[lw.index], lw.index]);
+    // The wheel pass draws in the car-rotated frame, so the world-fixed skew
+    // must be counter-rotated into it once.
+    const klx = cosH * SKEW_X + sinH * SKEW_Y;
+    const kly = -sinH * SKEW_X + cosH * SKEW_Y;
+    ctx.save();
+    ctx.translate(v.x, v.y);
+    ctx.rotate(v.heading);
+    for (const [px, py, w, i] of wheelDraw) {
+      const r = w ? w.radius : 0.32;
+      const wz = r + (ch.wheelZ(i) || 0); // hub height above ground (wheelZ = dev from rest)
       ctx.fillStyle = this._wheelColor(w ? w.spin : 0);
-      this._wheel(ctx, px, py, (w ? w.radius : 0.32) * 2.0, wW, w ? w.steer : 0);
+      this._wheel(ctx, px + klx * wz, py + kly * wz, r * 2.0, wW, w ? w.steer : 0);
     }
+    ctx.restore();
 
-    // Body box -- the local car's network colour when in multiplayer, else red.
-    ctx.fillStyle = bodyColor || COLORS.carBody;
-    this._rect(ctx, -cfg.cgToRear, -cfg.halfWidth, len, wid, 0.7);
+    // ---- Body box: bottom ring + top ring, 4 side faces painter-sorted (the
+    // ones facing the skew are behind the roof), then the roof, then the nose.
+    const xF = cfg.cgToFront, xR = -cfg.cgToRear, yL = cfg.halfWidth, yR = -cfg.halfWidth;
+    const ring = [ [xF, yL], [xF, yR], [xR, yR], [xR, yL] ]; // FL, FR, RR, RL (plan)
+    const bot = ring.map(([bx, by]) => P(bx, by, zClear));
+    const top = ring.map(([bx, by]) => P(bx, by, zRoof));
+    const base = bodyColor || COLORS.carBody;
+    // Side faces with outward plan normals (for paint order + shading).
+    const sides = [
+      { q: [bot[0], bot[1], top[1], top[0]], n: [1, 0] },   // front
+      { q: [bot[1], bot[2], top[2], top[1]], n: [0, -1] },  // right
+      { q: [bot[2], bot[3], top[3], top[2]], n: [-1, 0] },  // rear
+      { q: [bot[3], bot[0], top[0], top[3]], n: [0, 1] },   // left
+    ];
+    for (const s of sides) {
+      const nwx = cosH * s.n[0] - sinH * s.n[1];
+      const nwy = sinH * s.n[0] + cosH * s.n[1];
+      s.depth = nwx * SKEW_X + nwy * SKEW_Y; // >0 faces the skew -> drawn first (hidden)
+      // Fixed up-left "sun": faces toward it lighter, away darker.
+      s.shade = Math.min(0.55, Math.max(0.06, 0.3 - 0.24 * ((nwx * -0.707) + (nwy * -0.707))));
+    }
+    sides.sort((a, b) => b.depth - a.depth);
+    for (const s of sides) {
+      ctx.fillStyle = base;
+      this._quad(ctx, s.q);
+      ctx.fill();
+      ctx.fillStyle = `rgba(0,0,0,${s.shade.toFixed(3)})`;
+      this._quad(ctx, s.q);
+      ctx.fill();
+    }
+    // Roof (brightest -- it faces the sky).
+    ctx.fillStyle = base;
+    this._quad(ctx, top);
     ctx.fill();
-
-    // Nose marker so heading is obvious
+    // Nose marker on the roof so heading stays obvious.
     ctx.fillStyle = COLORS.carNose;
-    this._rect(ctx, cfg.cgToFront - 0.9, -cfg.halfWidth + 0.25, 0.7, wid - 0.5, 0.2);
+    this._quad(ctx, [
+      P(xF - 0.9, yR + 0.25, zRoof), P(xF - 0.2, yR + 0.25, zRoof),
+      P(xF - 0.2, yL - 0.25, zRoof), P(xF - 0.9, yL - 0.25, zRoof),
+    ]);
     ctx.fill();
 
-    // Per-wheel force vectors (still in the car-rotated frame).
+    // ---- Per-wheel force vectors (ground plane, car-rotated frame).
     if (showForces) {
+      ctx.save();
+      ctx.translate(v.x, v.y);
+      ctx.rotate(v.heading);
       const SCALE = 0.0013; // metres of arrow per newton
       for (const [px, py, w] of wheelDraw) {
         if (!w) continue;
@@ -267,9 +347,15 @@ export class Renderer {
         // lateral (cornering) force perpendicular to the wheel
         this._forceArrow(ctx, px, py, -w.fLat * sd * SCALE, w.fLat * cd * SCALE, COLORS.forceLat);
       }
+      ctx.restore();
     }
+  }
 
-    ctx.restore();
+  _quad(ctx, pts) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
   }
 
   _forceArrow(ctx, x, y, dx, dy, color) {
