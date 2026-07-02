@@ -6,6 +6,11 @@ import { lerp, clamp } from "./utils.js";
 const ZOOM_MIN = 0.15; // how far you can pull back (multiplier on the speed-based zoom)
 const ZOOM_MAX = 6; // how far you can push in
 
+// Look-ahead: at full lead the car sits this fraction of the visible half-view
+// off-centre, toward the trailing edge, so you see more of where you're going.
+const LEAD_FRAC = 0.3;
+const LEAD_SPEED = 22; // m/s (~80 km/h) at which the look-ahead saturates
+
 export class Camera {
   constructor() {
     this.x = 0; // world-space center (m)
@@ -14,6 +19,8 @@ export class Camera {
     this.zoom = 1; // user zoom multiplier (mouse wheel), on top of the speed auto-zoom
     this.viewW = 1;
     this.viewH = 1;
+    this._leadX = 0; // smoothed look-ahead offset (m), eased so turns swing gently
+    this._leadY = 0;
     this._initialized = false;
   }
 
@@ -30,26 +37,43 @@ export class Camera {
   update(dt, vehicle) {
     const speed = vehicle.speed; // m/s
 
-    // Look ahead in the direction of travel so you see where you're going.
-    const lookAhead = clamp(speed * 0.45, 0, 26);
-    const vlen = Math.max(speed, 0.001);
-    const targetX = vehicle.x + (vehicle.vx / vlen) * lookAhead;
-    const targetY = vehicle.y + (vehicle.vy / vlen) * lookAhead;
-
     // Zoom out a little as speed climbs for a better sense of pace, then apply
     // the user's manual (mouse-wheel) zoom on top.
     const speedT = clamp(speed / 50, 0, 1);
     const targetScale = PX_PER_M * lerp(1.0, 0.72, speedT) * this.zoom;
 
+    // Look-ahead: push the car toward the trailing edge along its velocity
+    // vector, so you see where you're going (and behind you when reversing).
+    // Sizing it as a fraction of the *visible* viewport keeps the on-screen
+    // offset consistent at any zoom; doing it per-axis leads more horizontally
+    // on a wide screen and more vertically on a tall one.
+    const leadT = clamp(speed / LEAD_SPEED, 0, 1);
+    const vlen = Math.max(speed, 0.001);
+    const halfW = this.viewW / 2 / targetScale;
+    const halfH = this.viewH / 2 / targetScale;
+    const desiredLeadX = (vehicle.vx / vlen) * halfW * LEAD_FRAC * leadT;
+    const desiredLeadY = (vehicle.vy / vlen) * halfH * LEAD_FRAC * leadT;
+
     if (!this._initialized) {
-      this.x = targetX;
-      this.y = targetY;
+      this._leadX = desiredLeadX;
+      this._leadY = desiredLeadY;
+      this.x = vehicle.x + this._leadX;
+      this.y = vehicle.y + this._leadY;
       this.scale = targetScale;
       this._initialized = true;
       return;
     }
 
-    // Frame-rate-independent smoothing.
+    // Ease the look-ahead offset on its own (gentler) timer so the lead swings
+    // smoothly across the car when you turn, drift, or reverse.
+    const leadK = 1 - Math.pow(0.06, dt);
+    this._leadX = lerp(this._leadX, desiredLeadX, leadK);
+    this._leadY = lerp(this._leadY, desiredLeadY, leadK);
+
+    const targetX = vehicle.x + this._leadX;
+    const targetY = vehicle.y + this._leadY;
+
+    // Frame-rate-independent smoothing for the follow and zoom.
     const posK = 1 - Math.pow(0.0015, dt);
     const scaleK = 1 - Math.pow(0.02, dt);
     this.x = lerp(this.x, targetX, posK);

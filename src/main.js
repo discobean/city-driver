@@ -125,7 +125,7 @@ function createGyroControl() {
   // Don't let arrow keys on the slider leak through and steer the car.
   el.addEventListener("keydown", (e) => e.stopPropagation());
 
-  document.getElementById("overlays").appendChild(el);
+  (document.getElementById("ov-view") || document.getElementById("overlays")).appendChild(el);
   sync();
 
   return { amount: () => (state.on ? state.pct : 0) };
@@ -134,13 +134,28 @@ function createGyroControl() {
 function setupToggles() {
   const bar = document.createElement("div");
   bar.id = "overlays";
+
+  // The bar is organised into labelled column-groups so related controls sit
+  // together: DISPLAY overlays, VIEW/aids, and the ENGINE key controls.
+  const mkGroup = (id, label) => {
+    const g = document.createElement("div");
+    g.className = "ov-group";
+    if (id) g.id = id;
+    g.innerHTML = `<div class="ov-glabel">${label}</div>`;
+    bar.appendChild(g);
+    return g;
+  };
+  const gDisplay = mkGroup("ov-display", "Display");
+  const gView = mkGroup("ov-view", "View");
+  const gEngine = mkGroup("ov-engine", "Engine");
+
   // Gearbox + driveline selection now live in the Setup panel; these are the
-  // remaining overlay toggles.
+  // remaining overlay toggles. `parent` places each in its column-group.
   const defs = [
-    { code: "KeyF", label: "Force vectors", hint: "F", get: () => overlays.forces, set: (v) => (overlays.forces = v) },
-    { code: "KeyV", label: "Velocity", hint: "V", get: () => overlays.velocity, set: (v) => (overlays.velocity = v) },
-    { code: "KeyO", label: "Track map", hint: "O", get: () => overlays.overview, set: (v) => (overlays.overview = v) },
-    { code: "KeyM", label: "Sound", hint: "M", get: () => engineAudio.enabled, set: (v) => engineAudio.setEnabled(v) },
+    { code: "KeyF", label: "Force vectors", hint: "F", parent: gDisplay, get: () => overlays.forces, set: (v) => (overlays.forces = v) },
+    { code: "KeyV", label: "Velocity", hint: "V", parent: gDisplay, get: () => overlays.velocity, set: (v) => (overlays.velocity = v) },
+    { code: "KeyM", label: "Sound", hint: "M", parent: gDisplay, get: () => engineAudio.enabled, set: (v) => engineAudio.setEnabled(v) },
+    { code: "KeyO", label: "Track map", hint: "O", parent: gView, get: () => overlays.overview, set: (v) => (overlays.overview = v) },
   ];
   for (const d of defs) {
     const btn = document.createElement("button");
@@ -152,23 +167,25 @@ function setupToggles() {
       d.sync();
     });
     d.sync();
-    bar.appendChild(btn);
+    d.parent.appendChild(btn);
   }
   overviewToggle = defs.find((x) => x.code === "KeyO"); // wheel-zoom uses this to exit overview
+  // Gyro (the aid) mounts itself into the VIEW group, next to Track map.
 
   // Ignition (toggle, key RUN/OFF) + engine-start (momentary). Two separate
   // controls like a real key: ignition enables fuel+spark; start cranks it.
-  ignBtn = document.createElement("button");
-  ignBtn.className = "ov-btn ov-ign";
-  ignBtn.innerHTML = `<span class="ov-dot"></span>Ignition<kbd>K</kbd>`;
-  ignBtn.addEventListener("click", () => vehicle.toggleIgnition());
-  bar.appendChild(ignBtn);
-
+  // Stacked Start-over-Ignition in the ENGINE group.
   startBtn = document.createElement("button");
   startBtn.className = "ov-btn ov-start";
   startBtn.innerHTML = `⚡ Start<kbd>I</kbd>`;
   startBtn.addEventListener("click", () => vehicle.startEngine());
-  bar.appendChild(startBtn);
+  gEngine.appendChild(startBtn);
+
+  ignBtn = document.createElement("button");
+  ignBtn.className = "ov-btn ov-ign";
+  ignBtn.innerHTML = `<span class="ov-dot"></span>Ignition<kbd>K</kbd>`;
+  ignBtn.addEventListener("click", () => vehicle.toggleIgnition());
+  gEngine.appendChild(ignBtn);
 
   // DCT auto/sport (shown only for the dual-clutch box, see updateHud). Lit = AUTO; pulling a
   // paddle (E/Q or R1/L1) drops it to SPORT, which unlights it; click to flip back to AUTO.
@@ -176,7 +193,7 @@ function setupToggles() {
   dctBtn.className = "ov-btn ov-dct";
   dctBtn.innerHTML = `<span class="ov-dot"></span>Auto<kbd>N</kbd>`;
   dctBtn.addEventListener("click", () => vehicle.transmission.toggleAuto?.());
-  bar.appendChild(dctBtn);
+  gEngine.appendChild(dctBtn);
 
   document.getElementById("game").appendChild(bar);
 
@@ -302,6 +319,10 @@ function createInputDisplay() {
         <div class="in-cap">WHEEL <span class="in-val" id="val-wheeldeg">0°</span></div>
         <div class="in-ratio"><input type="range" id="ratio-slider" min="8" max="24" step="0.5" value="15"><span class="in-cap" id="ratio-lbl">15:1</span></div>
       </div>
+      <div class="in-attitude">
+        <canvas class="attg" id="attitude-cv"></canvas>
+        <div class="in-cap">SLIP <span class="in-val" id="val-slip">0°</span></div>
+      </div>
     </div>
     <div class="in-steerrow">
       <div class="in-strack"><span class="in-scenter"></span><div class="in-sfill" id="fill-str"></div></div>
@@ -317,6 +338,115 @@ function createInputDisplay() {
   const wheelRot = el("wheelrot"), vWheelDeg = el("val-wheeldeg");
   const ratioSlider = el("ratio-slider"), ratioLbl = el("ratio-lbl");
   let lastVehicle = null; // captured each update so the ratio slider writes to the LIVE car's cfg
+
+  // Attitude box: a top-down mini of the car (outline + Ackermann wheels) drawn
+  // with the VELOCITY vector pinned "up", so the body visibly yaws away from it
+  // by the slip angle. Wheels are drawn cold-blue for now.
+  const attCv = el("attitude-cv");
+  const attCtx = attCv.getContext("2d");
+  const vSlip = el("val-slip");
+  const ATT_W = 74, ATT_H = 96; // css px
+  const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+  attCv.style.width = ATT_W + "px";
+  attCv.style.height = ATT_H + "px";
+  attCv.width = Math.round(ATT_W * dpr);
+  attCv.height = Math.round(ATT_H * dpr);
+  const WHEEL_COLD = "#4a90e2"; // cold-tyre blue (temperature model can drive this later)
+
+  function roundRect(g, x, y, w, h, r) {
+    const rr = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
+    g.beginPath();
+    g.moveTo(x + rr, y);
+    g.arcTo(x + w, y, x + w, y + h, rr);
+    g.arcTo(x + w, y + h, x, y + h, rr);
+    g.arcTo(x, y + h, x, y, rr);
+    g.arcTo(x, y, x + w, y, rr);
+    g.closePath();
+  }
+
+  function drawAttitude(vehicle) {
+    const g = attCtx;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, ATT_W, ATT_H);
+    const cfg = vehicle.cfg, L = vehicle.layout;
+
+    // Fit: half-extents in metres (include the wheels).
+    let halfLen = Math.max(cfg.cgToFront, cfg.cgToRear);
+    let halfWid = cfg.halfWidth;
+    for (const w of L.wheels) {
+      halfLen = Math.max(halfLen, Math.abs(w.pos[0]) + w.radius);
+      halfWid = Math.max(halfWid, Math.abs(w.pos[1]) + 0.25);
+    }
+    const margin = 9;
+    const k = Math.min((ATT_W / 2 - margin) / halfWid, (ATT_H / 2 - margin) / halfLen);
+    const cx = ATT_W / 2, cy = ATT_H / 2;
+
+    // Slip angle: body-frame velocity direction. Below a small speed the vector
+    // is meaningless, so hold the car upright (north == nose).
+    const speed = Math.hypot(vehicle.localVx, vehicle.localVy);
+    const beta = speed > 0.5 ? Math.atan2(vehicle.localVy, vehicle.localVx) : 0;
+
+    // Fixed "north" = velocity, drawn straight up.
+    if (speed > 0.5) {
+      g.strokeStyle = "rgba(120,230,150,0.55)";
+      g.fillStyle = "rgba(120,230,150,0.55)";
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.moveTo(cx, cy);
+      g.lineTo(cx, margin - 2);
+      g.stroke();
+      g.beginPath();
+      g.moveTo(cx, margin - 5);
+      g.lineTo(cx - 3, margin + 1);
+      g.lineTo(cx + 3, margin + 1);
+      g.closePath();
+      g.fill();
+    }
+
+    // Car frame: rigidly rotate the whole car so its velocity vector points
+    // straight up -- exactly as it looks in the main view, same chirality (so a
+    // left-of-nose velocity shows the nose leaning left here too). Body coords
+    // match the renderer/layout: +x forward, +y left. The global spin that puts
+    // velocity up is -pi/2 - beta.
+    g.save();
+    g.translate(cx, cy);
+    g.rotate(-Math.PI / 2 - beta);
+    g.scale(k, k);
+
+    // Body outline (rounded rect) + nose marker, like the Garage schematic.
+    // Body coords match the renderer/layout: +x forward, +y left.
+    g.lineWidth = 1.2 / k;
+    g.strokeStyle = "rgba(255,255,255,0.7)";
+    g.fillStyle = "rgba(255,255,255,0.06)";
+    roundRect(g, -cfg.cgToRear, -cfg.halfWidth, cfg.cgToFront + cfg.cgToRear, cfg.halfWidth * 2, 0.5);
+    g.fill();
+    g.stroke();
+    g.fillStyle = "rgba(240,227,160,0.85)"; // pale nose wedge at the front bumper
+    g.beginPath();
+    g.moveTo(cfg.cgToFront, 0);
+    g.lineTo(cfg.cgToFront - 0.7, -cfg.halfWidth * 0.55);
+    g.lineTo(cfg.cgToFront - 0.7, cfg.halfWidth * 0.55);
+    g.closePath();
+    g.fill();
+
+    // Wheels at their true layout positions, each rotated by its own (Ackermann) steer.
+    g.fillStyle = WHEEL_COLD;
+    for (const lw of L.wheels) {
+      const w = vehicle.wheels[lw.index];
+      const wl = (w ? w.radius : 0.32) * 2; // length along rolling axis (forward)
+      const ww = 0.42; // width
+      g.save();
+      g.translate(lw.pos[0], lw.pos[1]);
+      g.rotate(w ? w.steer : 0); // same steer sign as the main-view renderer
+      roundRect(g, -wl / 2, -ww / 2, wl, ww, 0.12);
+      g.fill();
+      g.restore();
+    }
+    g.restore();
+
+    const slipDeg = beta * (180 / Math.PI);
+    vSlip.textContent = Math.abs(slipDeg) < 0.5 ? "0°" : Math.abs(slipDeg).toFixed(0) + "°" + (slipDeg > 0 ? " L" : " R");
+  }
   ratioSlider.addEventListener("input", () => {
     if (lastVehicle) lastVehicle.cfg.steeringRatio = parseFloat(ratioSlider.value);
     ratioLbl.textContent = `${parseFloat(ratioSlider.value).toFixed(0)}:1`;
@@ -368,6 +498,8 @@ function createInputDisplay() {
         ratioSlider.value = vehicle.cfg.steeringRatio;
         ratioLbl.textContent = `${vehicle.cfg.steeringRatio.toFixed(0)}:1`;
       }
+
+      drawAttitude(vehicle);
     },
   };
 }

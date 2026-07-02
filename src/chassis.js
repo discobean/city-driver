@@ -269,12 +269,13 @@ export class SuspendedChassis extends Chassis {
   get controls() { return SUSPENDED_CONTROLS; }
 }
 
-// Available chassis for the UI. SPRUNG FIRST = default (real roll/pitch lag; it
-// reduces to the rigid quasi-static loads at steady state). Compliant is the full
-// 6-DOF body on springs (emergent transfer + wheel-lift). Rigid stays available.
+// Available chassis for the UI. COMPLIANT FIRST = default: the full 6-DOF body on
+// four corner springs (emergent load transfer + wheel-lift). Sprung is the lighter
+// roll/pitch-lag model (reduces to the rigid quasi-static loads at steady state);
+// Rigid is the instant quasi-static algebra. Both stay available.
 export const CHASSIS = [
-  { name: "sprung", label: "Sprung (roll/pitch)", make: (cfg) => new SprungChassis(cfg) },
   { name: "compliant", label: "Compliant (springs)", make: (cfg, layout) => new SuspendedChassis(cfg, layout) },
+  { name: "sprung", label: "Sprung (roll/pitch)", make: (cfg) => new SprungChassis(cfg) },
   { name: "rigid", label: "Rigid (quasi-static)", make: (cfg) => new RigidChassis(cfg) },
 ];
 

@@ -358,6 +358,22 @@ body {
   margin-left: 4px;
 }
 
+/* Attitude box: top-down car with the velocity vector pinned "up". */
+.in-attitude {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  margin-left: 6px;
+}
+
+.attg {
+  display: block;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
 .wheelg {
   width: 60px;
   height: 60px;
@@ -408,7 +424,26 @@ body {
   left: 50%;
   transform: translateX(-50%);
   display: flex;
-  gap: 8px;
+  align-items: flex-end;
+  gap: 16px;
+}
+
+/* Each control cluster is a vertical column with a small heading. */
+.ov-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.ov-glabel {
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.32);
+  padding-bottom: 1px;
+  user-select: none;
 }
 
 .ov-btn {
@@ -427,6 +462,11 @@ body {
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
   opacity: 0.6;
   transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+
+/* In a column the key-hint sits flush right so labels line up cleanly. */
+.ov-btn kbd {
+  margin-left: auto;
 }
 
 .ov-btn:hover {

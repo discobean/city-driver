@@ -216,7 +216,7 @@ export class Vehicle {
     // dimension or preset change rebuilds them the exact same way.
     this.layout = compileLayout(makeSpec("car", this.cfg));
     this._drivelineName = "RWD"; // current drive layout (re-made by relayout)
-    this._chassisName = "sprung"; // current vertical-load model (re-made by relayout)
+    this._chassisName = "compliant"; // current vertical-load model (re-made by relayout)
     this.terrain = makeTerrain("flat"); // flat ground by default (a no-op the sim short-circuits)
     this.tyres = this.layout.wheels.map((w) => makeTyre(w.tyre, w.radius)); // one tyre per corner (tyre.js)
     this.shiftEvent = null; // 'engaged' one-frame HUD/audio feedback (from the transmission)
