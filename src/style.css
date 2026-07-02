@@ -918,3 +918,24 @@ body {
   color: #ff7a7a;
   border-color: rgba(255, 122, 122, 0.5);
 }
+
+/* ---- steering gyro control (lives in the #overlays bottom bar) ------------ */
+/* The pill reuses .ov-btn / .ov-btn.on for its lit state; these rules just add
+   the inline effectiveness slider (shown only when the gyro is on) + % readout. */
+.ov-gyro .gyro-slider {
+  display: none;
+  width: 82px;
+  height: 4px;
+  accent-color: #46d6ff;
+  cursor: pointer;
+}
+.ov-gyro.on .gyro-slider {
+  display: inline-block;
+}
+.ov-gyro .gyro-pct {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+  min-width: 24px;
+  text-align: right;
+}

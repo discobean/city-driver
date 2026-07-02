@@ -123,6 +123,8 @@ export const DEFAULTS = {
   absAmount: 0, // ABS: eases brake pressure to limit lockup
   escAmount: 0, // stability control: brakes one wheel + cuts torque to stop a spin
   escUndersteer: 0.0015, // ESC reference-yaw understeer gradient (positive = understeer)
+  gyroAmount: 0, // RC-style steering gyro: counter-steers toward the yaw the driver
+  //               actually asked for, cancelling a spin without fighting the turn (0..1)
 
   // Resistance (realistic aero so the engine can pull the taller gears)
   rollResist: 9.0, // speed-proportional drag (N per m/s) -- dominates mid-range
@@ -149,6 +151,16 @@ const SUBSTEPS = 4; // internal integration sub-steps for stability
 // the full input rotation (see steerWheelAngle) -- only the road wheels turn less.
 const STEER_VREF = 33; // m/s (~120 km/h): speed scale of the reduction
 const STEER_FLOOR = 0.4; // road-wheel never drops below 40% of the commanded lock
+
+// Steering gyro (the RC-car stability aid). It reads the yaw-rate ERROR -- the gap
+// between the yaw the car is actually doing and the yaw the driver's steering is
+// asking for -- and adds a road-wheel correction to close it. Going straight the
+// target yaw is zero, so it cancels any spin; mid-corner it only trims the excess,
+// so it never fights the turn you asked for. GYRO_GAIN is rad of road-wheel per
+// rad/s of yaw error at 100% effectiveness; the effect is capped so it can never
+// command more than full lock.
+const GYRO_GAIN = 0.35;
+const GYRO_VMIN = 1.0; // m/s -- below this there's no meaningful yaw to stabilise
 
 // Combined-slip tire curve (simplified Pacejka). Force rises to a peak at
 // normalized slip = 1, then falls toward a sliding plateau (~0.75 of peak).
@@ -243,6 +255,8 @@ export class Vehicle {
     this.tcActive = false; // traction control currently cutting torque
     this.absActive = false; // ABS currently modulating a brake
     this.escActive = false; // stability control currently braking a wheel
+    this.gyroActive = false; // steering gyro currently trimming the wheels
+    this.gyroCorr = 0; // last gyro road-wheel correction (rad), for telemetry
 
     // Body-frame accel from previous step (for weight transfer)
     this._ax = 0;
@@ -537,8 +551,30 @@ export class Vehicle {
     this.steer = controls.steer;
     this._steerSpeedFac = clamp(1 - this.speed / STEER_VREF, STEER_FLOOR, 1);
     const target = this.steer * c.maxSteer * this._steerSpeedFac;
-    this.steerAngle = approach(this.steerAngle, target, c.steerSpeed * h);
-    this._applyAckermann(this.steerAngle);
+    this.steerAngle = approach(this.steerAngle, target, c.steerSpeed * h); // the DRIVER's road-wheel angle
+
+    // ---- Steering gyro (RC-style stability aid) ----------------------------
+    // Trim the road wheels toward the yaw the DRIVER asked for. The reference yaw
+    // comes from the driver's own steerAngle (NOT the trimmed one) so the loop
+    // can't chase its own tail into an opposite-lock spin, and the trim is applied
+    // to the wheels for THIS step only -- never written back into steerAngle, so it
+    // can't accumulate. GATED on gyroAmount: off (default) leaves steering untouched.
+    this.gyroActive = false;
+    this.gyroCorr = 0;
+    let appliedSteer = this.steerAngle;
+    if (c.gyroAmount > 0 && this.speed > GYRO_VMIN) {
+      // Forward (body-x) speed -- signed, so the aid stays correct in reverse.
+      const gvLong = Math.cos(this.heading) * this.vx + Math.sin(this.heading) * this.vy;
+      const wheelbase = c.cgToFrontAxle + c.cgToRearAxle;
+      // Kinematic target yaw for the DRIVER's road-wheel angle at this speed.
+      const refYaw = (gvLong * Math.tan(this.steerAngle)) / wheelbase;
+      const err = refYaw - this.yawRate; // -ve => car over-rotating (a spin) => counter-steer
+      const corr = clamp(c.gyroAmount * GYRO_GAIN * err, -c.maxSteer, c.maxSteer);
+      appliedSteer = clamp(this.steerAngle + corr, -c.maxSteer, c.maxSteer);
+      this.gyroCorr = corr;
+      this.gyroActive = Math.abs(corr) > 0.01;
+    }
+    this._applyAckermann(appliedSteer);
 
     // ---- Body-frame velocity ----
     const sn = Math.sin(this.heading);

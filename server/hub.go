@@ -20,13 +20,15 @@ type Client struct {
 	slot  int
 	color string
 
-	mu   sync.Mutex
-	name string
-	dims []float64
-	x, y float64
-	h    float64
-	st   float64
-	mv   int
+	mu       sync.Mutex
+	name     string
+	dims     []float64
+	x, y     float64
+	h        float64
+	st       float64
+	vx, vy   float64 // world velocity (m/s), relayed for remote dead reckoning
+	w        float64 // yaw rate (rad/s)
+	mv       int
 
 	dc *webrtc.DataChannel
 	pc *webrtc.PeerConnection
@@ -49,7 +51,9 @@ func (c *Client) snap() PlayerSnap {
 	defer c.mu.Unlock()
 	return PlayerSnap{
 		ID: c.id, Color: c.color, Name: c.name,
-		X: c.x, Y: c.y, H: c.h, St: c.st, Mv: c.mv, Dims: c.dims,
+		X: c.x, Y: c.y, H: c.h, St: c.st,
+		Vx: c.vx, Vy: c.vy, W: c.w,
+		Mv: c.mv, Dims: c.dims,
 	}
 }
 

@@ -14,7 +14,7 @@
 
 import { Net } from "./net.js";
 import { RemoteWorld } from "./remotePlayers.js";
-import { drawWorld, drawEdgeArrows } from "./remoteRender.js";
+import { drawSkids, drawCars, drawEdgeArrows } from "./remoteRender.js";
 import { SEND_HZ, Status } from "./protocol.js";
 
 export class Multiplayer {
@@ -106,6 +106,9 @@ export class Multiplayer {
         t: "state",
         x: round(localCar.x), y: round(localCar.y),
         h: round(localCar.heading, 4), st: round(localCar.steerAngle, 4),
+        // Velocity + yaw rate let the other clients dead-reckon us smoothly
+        // between packets instead of easing toward a stale position.
+        vx: round(localCar.vx), vy: round(localCar.vy), w: round(localCar.yawRate, 4),
         mv: localCar.speed > 0.5 ? 1 : 0,
       });
       if (this._skidOut.length) {
@@ -115,8 +118,14 @@ export class Multiplayer {
     }
   }
 
-  drawWorld(ctx) {
-    drawWorld(ctx, this.world);
+  // Remote rubber -- drawn with the local skids, below all cars.
+  drawSkids(ctx) {
+    drawSkids(ctx, this.world);
+  }
+
+  // Remote cars -- drawn below the owner's car (which main.js paints last).
+  drawCars(ctx) {
+    drawCars(ctx, this.world);
   }
 
   drawEdgeArrows(ctx, camera) {

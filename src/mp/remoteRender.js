@@ -1,6 +1,9 @@
-// Drawing for the multiplayer layer. Two passes, both called from main.js:
-//   drawWorld(ctx, world)            -- inside the camera transform (world metres):
-//                                       other cars + their skid marks
+// Drawing for the multiplayer layer. Three passes, all called from main.js, each
+// at its own depth so the global layer order is respected:
+//   drawSkids(ctx, world)            -- inside the camera transform: remote rubber
+//                                       (painted with the local skids, below cars)
+//   drawCars(ctx, world)             -- inside the camera transform: other cars
+//                                       (below the owner's car, which paints last)
 //   drawEdgeArrows(ctx, world, cam)  -- after the transform is restored (screen
 //                                       pixels): a coloured arrow at the screen
 //                                       edge for each off-screen player
@@ -10,8 +13,7 @@
 
 const SKID_RGB = "18,16,14"; // same rubber as the local skids in renderer.js
 
-export function drawWorld(ctx, world) {
-  // Skids first so cars sit on top of everyone's rubber.
+export function drawSkids(ctx, world) {
   ctx.lineCap = "round";
   ctx.lineWidth = 0.34;
   for (const p of world.players.values()) {
@@ -24,6 +26,9 @@ export function drawWorld(ctx, world) {
       ctx.stroke();
     }
   }
+}
+
+export function drawCars(ctx, world) {
   for (const p of world.players.values()) drawCar(ctx, p);
 }
 

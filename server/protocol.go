@@ -24,6 +24,9 @@ type Inbound struct {
 	Y    float64     `json:"y,omitempty"`
 	H    float64     `json:"h,omitempty"`
 	St   float64     `json:"st,omitempty"`
+	Vx   float64     `json:"vx,omitempty"` // world velocity (m/s) -- for remote dead reckoning
+	Vy   float64     `json:"vy,omitempty"`
+	W    float64     `json:"w,omitempty"` // yaw rate (rad/s)
 	Mv   int         `json:"mv,omitempty"`
 	S    [][]float64 `json:"s,omitempty"`
 }
@@ -46,6 +49,9 @@ type PlayerSnap struct {
 	Y     float64   `json:"y"`
 	H     float64   `json:"h"`
 	St    float64   `json:"st"`
+	Vx    float64   `json:"vx"`
+	Vy    float64   `json:"vy"`
+	W     float64   `json:"w"`
 	Mv    int       `json:"mv"`
 	Dims  []float64 `json:"dims,omitempty"`
 }

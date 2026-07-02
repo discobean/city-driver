@@ -1,13 +1,18 @@
 // Remote-player world state: who else is on the grid, where they are, and the
-// skid marks they've laid. Pure data + interpolation -- no networking, no drawing.
+// skid marks they've laid. Pure data + dead reckoning -- no networking, no drawing.
 //
-// Snapshots arrive ~20x/second but we render at 60+, so each remote car keeps a
-// "target" pose (last network value) and a smoothed "render" pose that eases
-// toward it every frame. That hides the gap between packets without real physics.
+// Snapshots arrive ~20x/second but we render at 60+. Rather than easing toward the
+// last *stale* position (which lags and looks jerky), each remote car remembers the
+// server's last pose AND velocity, then every frame it eases toward that pose
+// EXTRAPOLATED forward along the velocity to "now". So a car that's driving keeps
+// moving smoothly between packets; when a fresh packet lands it's a small
+// correction, not a visible step. Extrapolation is capped so a car freezes (rather
+// than flying off) if packets stop.
 
 const SKID_CAP = 1600; // max skid segments remembered per remote car (ring buffer)
 const STALE_MS = 5000; // drop a player we haven't seen in a snapshot for this long
-const SMOOTH_TAU = 0.07; // pose easing time constant (s); smaller = snappier
+const CORR_TAU = 0.08; // s -- how fast the render pose eases toward the target
+const MAX_EXTRAP = 0.5; // s -- cap on how far ahead of the last packet we predict
 
 function shortestAngle(from, to) {
   let d = (to - from) % (Math.PI * 2);
@@ -22,11 +27,17 @@ class RemotePlayer {
     this.color = color;
     this.name = "";
     this.dims = [2.2, 2.2, 0.9]; // [front, rear, halfWidth] until the server tells us
-    // Target pose (from the network) and render pose (smoothed).
-    this.tx = 0; this.ty = 0; this.th = 0; this.tst = 0;
+
+    // Last authoritative sample from the server + when it arrived.
+    this.sx = 0; this.sy = 0; this.sh = 0; this.sst = 0;
+    this.svx = 0; this.svy = 0; this.sw = 0;
+    this.sampleT = 0;
+
+    // Render pose (extrapolated + smoothed) -- what we actually draw.
     this.x = 0; this.y = 0; this.h = 0; this.st = 0;
+
     this.mv = 0;
-    this._fresh = true; // snap straight to the first pose, don't ease in from origin
+    this._fresh = true; // snap straight to the first pose, don't slide in from origin
     this.lastSeen = 0;
     this.skids = [];
   }
@@ -35,11 +46,13 @@ class RemotePlayer {
     this.color = p.color || this.color;
     if (p.name) this.name = p.name;
     if (Array.isArray(p.dims) && p.dims.length === 3) this.dims = p.dims;
-    this.tx = p.x; this.ty = p.y; this.th = p.h; this.tst = p.st || 0;
+    this.sx = p.x; this.sy = p.y; this.sh = p.h; this.sst = p.st || 0;
+    this.svx = p.vx || 0; this.svy = p.vy || 0; this.sw = p.w || 0;
+    this.sampleT = now;
     this.mv = p.mv || 0;
     this.lastSeen = now;
     if (this._fresh) {
-      this.x = p.x; this.y = p.y; this.h = p.h; this.st = p.st || 0;
+      this.x = p.x; this.y = p.y; this.h = p.h; this.st = this.sst;
       this._fresh = false;
     }
   }
@@ -52,12 +65,18 @@ class RemotePlayer {
     if (this.skids.length > SKID_CAP) this.skids.splice(0, this.skids.length - SKID_CAP);
   }
 
-  ease(dt) {
-    const k = 1 - Math.exp(-dt / SMOOTH_TAU);
-    this.x += (this.tx - this.x) * k;
-    this.y += (this.ty - this.y) * k;
-    this.h += shortestAngle(this.h, this.th) * k;
-    this.st += (this.tst - this.st) * k;
+  // One render frame: ease the render pose toward the server pose extrapolated to
+  // `now` along the last reported velocity + yaw rate.
+  step(dt, now) {
+    const age = Math.min((now - this.sampleT) / 1000, MAX_EXTRAP);
+    const px = this.sx + this.svx * age;
+    const py = this.sy + this.svy * age;
+    const ph = this.sh + this.sw * age;
+    const k = 1 - Math.exp(-dt / CORR_TAU);
+    this.x += (px - this.x) * k;
+    this.y += (py - this.y) * k;
+    this.h += shortestAngle(this.h, ph) * k;
+    this.st += (this.sst - this.st) * k;
   }
 }
 
@@ -101,14 +120,14 @@ export class RemoteWorld {
     this.players.clear();
   }
 
-  // Advance interpolation and drop players gone quiet (a dropped "leave" safety net).
+  // Advance dead reckoning and drop players gone quiet (a dropped "leave" safety net).
   update(dt, now) {
     for (const [id, p] of this.players) {
       if (now - p.lastSeen > STALE_MS) {
         this.players.delete(id);
         continue;
       }
-      p.ease(dt);
+      p.step(dt, now);
     }
   }
 }

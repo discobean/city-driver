@@ -20,16 +20,28 @@ const COLORS = {
 };
 
 export class Renderer {
-  draw(ctx, camera, vehicle, skids, track = null, showForces = false, showVelocity = true, bodyColor = null) {
-    const view = camera.viewBounds();
+  // Rendering is split into explicit layers so main.js can interleave the
+  // multiplayer layers at the right depth. Global paint order (bottom -> top):
+  //   ground/grid/track  <  all skids  <  remote cars  <  the owner's car
+  // (In single player only the first, third-as-nothing and last are used.)
 
-    // Ground
+  // Bottom layer: solid ground, the reference grid, and the circuit asphalt.
+  drawGround(ctx, camera, track = null) {
+    const view = camera.viewBounds();
     ctx.fillStyle = COLORS.ground;
     ctx.fillRect(view.left, view.top, view.right - view.left, view.bottom - view.top);
-
     this._drawGrid(ctx, view);
     if (track) this._drawTrack(ctx, track); // real circuit asphalt under the skid marks
-    this._drawSkids(ctx, skids, view);
+  }
+
+  // Skid marks (a list of {x1,y1,x2,y2,a}); above the ground, below every car.
+  drawSkids(ctx, camera, skids) {
+    this._drawSkids(ctx, skids, camera.viewBounds());
+  }
+
+  // The owner's car + its debug overlays -- drawn LAST so it sits on top of the
+  // skids and of every remote car.
+  drawCar(ctx, vehicle, showForces = false, showVelocity = true, bodyColor = null) {
     if (showVelocity) this._drawVelocity(ctx, vehicle);
     this._drawVehicle(ctx, vehicle, showForces, bodyColor);
   }

@@ -102,6 +102,7 @@ func handleClientMessage(hub *Hub, c *Client, data []byte) {
 	case "state":
 		c.mu.Lock()
 		c.x, c.y, c.h, c.st, c.mv = in.X, in.Y, in.H, in.St, in.Mv
+		c.vx, c.vy, c.w = in.Vx, in.Vy, in.W
 		c.mu.Unlock()
 	case "skid":
 		if len(in.S) > 0 {

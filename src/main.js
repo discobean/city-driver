@@ -24,6 +24,7 @@ const groundEl = document.getElementById("ground");
 const indTcEl = document.getElementById("ind-tc");
 const indAbsEl = document.getElementById("ind-abs");
 const indEscEl = document.getElementById("ind-esc");
+const indGyroEl = document.getElementById("ind-gyro");
 const indStallEl = document.getElementById("ind-stall");
 const telemetryEl = document.getElementById("telemetry");
 const helpEl = document.getElementById("help");
@@ -79,6 +80,56 @@ let startBtn; // engine-start button (momentary), updated each frame in updateHu
 let ignBtn; // ignition toggle (key RUN/OFF), updated each frame in updateHud
 let dctBtn; // DCT auto/sport toggle, shown only for the dual-clutch box (updated in updateHud)
 setupToggles();
+
+// ---- steering gyro control (bottom bar) -----------------------------------
+// A self-contained RC-style stability aid: a toggle + a %-effectiveness slider
+// that live in the bottom overlay bar. It writes vehicle.cfg.gyroAmount each frame
+// (see the loop), so it's the single source of truth and survives preset swaps.
+const gyroControl = createGyroControl();
+
+function createGyroControl() {
+  const KEY = "cd_gyro";
+  let state = { on: false, pct: 0.5 };
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY));
+    if (s) state = { on: !!s.on, pct: Math.max(0, Math.min(1, s.pct ?? 0.5)) };
+  } catch {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch {} };
+
+  const el = document.createElement("div");
+  el.className = "ov-btn ov-gyro";
+  el.innerHTML =
+    `<span class="ov-dot"></span><span>Gyro</span>` +
+    `<input type="range" class="gyro-slider" min="0" max="100" step="5" title="Gyro effectiveness">` +
+    `<span class="gyro-pct"></span>`;
+  const slider = el.querySelector(".gyro-slider");
+  const pctLbl = el.querySelector(".gyro-pct");
+
+  const sync = () => {
+    el.classList.toggle("on", state.on);
+    slider.value = Math.round(state.pct * 100);
+    pctLbl.textContent = state.on ? `${Math.round(state.pct * 100)}%` : "off";
+  };
+
+  // Click the pill to toggle -- but not when the click is on the slider itself.
+  el.addEventListener("click", (e) => {
+    if (e.target === slider) return;
+    state.on = !state.on;
+    sync(); save();
+  });
+  slider.addEventListener("input", () => {
+    state.pct = parseInt(slider.value, 10) / 100;
+    state.on = state.pct > 0; // dragging to 0 turns it off; up turns it on
+    sync(); save();
+  });
+  // Don't let arrow keys on the slider leak through and steer the car.
+  el.addEventListener("keydown", (e) => e.stopPropagation());
+
+  document.getElementById("overlays").appendChild(el);
+  sync();
+
+  return { amount: () => (state.on ? state.pct : 0) };
+}
 
 function setupToggles() {
   const bar = document.createElement("div");
@@ -433,6 +484,8 @@ function updateHud(dt = 1 / 60) {
   indTcEl.classList.toggle("armed", vehicle.cfg.tcAmount > 0);
   indAbsEl.classList.toggle("armed", vehicle.cfg.absAmount > 0);
   indEscEl.classList.toggle("armed", vehicle.cfg.escAmount > 0);
+  indGyroEl.classList.toggle("on", vehicle.gyroActive);
+  indGyroEl.classList.toggle("armed", vehicle.cfg.gyroAmount > 0);
 
   // Engine stall / ignition state -- capability-driven. The UI asks the powerplant
   // what it has: an EV motor has no starter and no ignition (and never stalls), so
@@ -488,6 +541,7 @@ function frame(now) {
   acc += dt;
 
   const controls = input.sample();
+  vehicle.cfg.gyroAmount = gyroControl.amount(); // live steering-gyro effectiveness (0 = off)
   if (controls.reset) {
     vehicle.reset(start.x, start.y, start.heading);
     skids.length = 0;
@@ -520,8 +574,13 @@ function frame(now) {
 
   ctx.save();
   camera.applyTransform(ctx);
-  renderer.draw(ctx, camera, vehicle, skids, track, overlays.forces, overlays.velocity, mp.self?.color);
-  mp.drawWorld(ctx); // other cars + their skids, in world metres
+  // Explicit layer order (bottom -> top): ground/grid/track, then ALL skids
+  // (local + remote), then remote cars, then the owner's car on top.
+  renderer.drawGround(ctx, camera, track);
+  renderer.drawSkids(ctx, camera, skids); // local rubber
+  mp.drawSkids(ctx);                       // remote rubber
+  mp.drawCars(ctx);                        // other players' cars
+  renderer.drawCar(ctx, vehicle, overlays.forces, overlays.velocity, mp.self?.color); // owner on top
   ctx.restore();
 
   // Off-screen player arrows live in screen space (no camera transform).
