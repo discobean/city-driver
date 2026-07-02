@@ -114,6 +114,11 @@ const SCENARIOS = [
   // (zrDot) finite-difference path in the tyre damper -- no other scenario touches it.
   { name: "quarter_slope", file: "golden-quarter-slope.json", setup: (v) => {
       v.setChassis("quarter"); v.setTerrain("slope"); } },
+  // Speed bumps on the quarter chassis: the launch phase drives straight over the
+  // row of escalating humps -- bakes the whole bump chain (terrain.sample -> per-
+  // corner roadZ -> tyre-load spike + wheel-lift) into a byte-identical trace.
+  { name: "quarter_bumps", file: "golden-quarter-bumps.json", setup: (v) => {
+      v.setChassis("quarter"); v.setTerrain("bumps"); } },
   // The bus on the quarter chassis, sitting at idle then pulling away: the heavy-preset
   // path (300 kg corners, 1.8 MN/m tyres -- where an explicit damper would diverge) plus
   // the idle/creep drive cycle on the new load model.

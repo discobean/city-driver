@@ -709,6 +709,7 @@ function frame(now) {
   // Explicit layer order (bottom -> top): ground/grid/track, then ALL skids
   // (local + remote), then remote cars, then the owner's car on top.
   renderer.drawGround(ctx, camera, track);
+  renderer.drawTerrain(ctx, vehicle.terrain); // speed bumps etc. (on the ground)
   renderer.drawSkids(ctx, camera, skids); // local rubber
   mp.drawSkids(ctx);                       // remote rubber
   mp.drawCars(ctx);                        // other players' cars

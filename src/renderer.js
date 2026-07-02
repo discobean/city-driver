@@ -34,6 +34,34 @@ export class Renderer {
     if (track) this._drawTrack(ctx, track); // real circuit asphalt under the skid marks
   }
 
+  // Terrain height features (the speed bumps) -- drawn on the ground, under the
+  // skids and cars. Each strip is a raised band whose crest brightens with height
+  // (taller = lighter + a stronger yellow crest line), so the driver can aim and
+  // read the relative heights. A no-op for terrains with nothing to show.
+  drawTerrain(ctx, terrain) {
+    const bumps = terrain?.visualBumps;
+    if (!bumps || !bumps.length) return;
+    for (const b of bumps) {
+      const L = b.halfLen, W = b.halfWidth;
+      ctx.save();
+      ctx.translate(b.cx, b.cy);
+      ctx.rotate(Math.atan2(b.dy, b.dx)); // local +x = along travel, crest at x=0
+      // Raised band: fades in from the ground at the flanks, brightest at the crest;
+      // crest brightness tracks height (3 cm -> subtle, 12 cm -> bold).
+      const crest = Math.min(0.82, 0.22 + b.H * 4.8);
+      const g = ctx.createLinearGradient(-L, 0, L, 0);
+      g.addColorStop(0.0, "rgba(120,128,138,0)");
+      g.addColorStop(0.5, `rgba(206,210,218,${crest})`);
+      g.addColorStop(1.0, "rgba(120,128,138,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(-L, -W, 2 * L, 2 * W);
+      // Yellow crest stripe (also height-scaled), the "aim here" line.
+      ctx.fillStyle = `rgba(245,225,120,${Math.min(0.9, 0.35 + b.H * 4)})`;
+      ctx.fillRect(-0.07, -W, 0.14, 2 * W);
+      ctx.restore();
+    }
+  }
+
   // Skid marks (a list of {x1,y1,x2,y2,a}); above the ground, below every car.
   drawSkids(ctx, camera, skids) {
     this._drawSkids(ctx, skids, camera.viewBounds());

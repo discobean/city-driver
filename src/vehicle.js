@@ -399,10 +399,12 @@ export class Vehicle {
   get rollAngle() { return this.chassis.rollAngle; }
   get pitchAngle() { return this.chassis.pitchAngle; }
 
-  // Swap the terrain (world surface): "flat" (default) / "slope" / "ice". Flat is
-  // a no-op the physics short-circuits, so it stays byte-identical.
+  // Swap the terrain (world surface): "flat" (default) / "slope" / "ice" / "bumps".
+  // Flat is a no-op the physics short-circuits, so it stays byte-identical.
   setTerrain(name) {
-    this.terrain = makeTerrain(name);
+    // Pose-relative terrain (the speed bumps) is laid ahead of the car's CURRENT
+    // position + heading, so selecting it drops the bumps right in front of you.
+    this.terrain = makeTerrain(name, { x: this.x, y: this.y, heading: this.heading });
     // The road height under the car just changed discontinuously; a chassis that
     // differentiates road height must not difference across the swap.
     this.chassis.invalidateRoad();
