@@ -421,18 +421,17 @@ body {
 #overlays {
   position: absolute;
   bottom: 22px;
-  left: 50%;
-  transform: translateX(-50%);
+  right: 205px; /* docked in the gap between the input panel and the telemetry readout */
   display: flex;
   align-items: flex-end;
-  gap: 16px;
+  gap: 12px;
 }
 
 /* Each control cluster is a vertical column with a small heading. */
 .ov-group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   align-items: stretch;
 }
 
@@ -449,14 +448,14 @@ body {
 .ov-btn {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--hud-fg);
   background: var(--hud-bg);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 999px;
-  padding: 7px 12px 7px 11px;
+  padding: 5px 10px 5px 9px;
   cursor: pointer;
   backdrop-filter: blur(6px);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
