@@ -315,6 +315,14 @@ body {
   opacity: 1;
 }
 
+/* Reserve room for the widest wheel angle (e.g. "R 900°") so the column width
+   stays constant and never shoves the attitude box sideways as the number grows. */
+#val-wheeldeg {
+  display: inline-block;
+  min-width: 60px;
+  text-align: left;
+}
+
 .in-steerrow {
   display: flex;
   flex-direction: column;
