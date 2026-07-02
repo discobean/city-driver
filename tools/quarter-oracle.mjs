@@ -1,0 +1,313 @@
+// Quantitative physics oracle for the quarter-car (7-DOF ride) chassis.
+// Where replay.mjs locks BEHAVIOUR (byte-identical traces), this locks PHYSICS:
+// every check below asserts a number the model must produce because the real
+// mechanism demands it -- static weights exact, the m*a*h/t transfer identity,
+// the wheel-hop and ride frequencies EMERGING from the mass/stiffness structure
+// (never coded anywhere), energy decaying, the stiff-tyre limit reducing to the
+// compliant chassis, and the worst panel-reachable corner staying finite.
+//
+//   node tools/quarter-oracle.mjs        run all checks; exit 1 on any failure
+//
+// Chassis-level checks drive computeLoads directly at the real substep (1/480 s)
+// so the assertions are exact statements about the load model, not about the
+// whole car. The reduction check runs two full Vehicles through a driving script.
+
+import { Vehicle } from "../src/vehicle.js";
+import { PHYSICS_DT } from "../src/config.js";
+
+const H = PHYSICS_DT / 4; // the integrator substep the Vehicle actually uses
+const G = 9.81;
+const FL = 0, FR = 1, RL = 2, RR = 3;
+
+let failed = false;
+function check(name, ok, detail) {
+  console.log(`${ok ? "PASS" : "FAIL"} [${name}] ${detail}`);
+  if (!ok) failed = true;
+}
+
+// Static corner weights from the cfg (the numbers every load must reduce to at rest).
+function statics(c) {
+  const L = c.cgToFrontAxle + c.cgToRearAxle;
+  const f = (c.mass * G * c.cgToRearAxle) / L / 2;
+  const r = (c.mass * G * c.cgToFrontAxle) / L / 2;
+  return [f, f, r, r];
+}
+
+function quarterChassis(mutate) {
+  const v = new Vehicle(0, 0, 0);
+  if (mutate) mutate(v.cfg);
+  v.setChassis("quarter");
+  return { ch: v.chassis, cfg: v.cfg };
+}
+
+// Interpolated zero-crossing times of a sampled signal -> mean period -> Hz.
+function measureFreq(samples, dt, tStart, tEnd) {
+  const times = [];
+  for (let i = Math.round(tStart / dt) + 1; i < Math.min(samples.length, Math.round(tEnd / dt)); i++) {
+    const a = samples[i - 1], b = samples[i];
+    if (a === 0 || a * b >= 0) continue;
+    times.push((i - 1 + a / (a - b)) * dt);
+  }
+  if (times.length < 3) return NaN;
+  return (times.length - 1) / (2 * (times[times.length - 1] - times[0]));
+}
+
+// ---- 1. Static exactness: frame 0 is the fixed point; it stays put -------------
+{
+  const { ch, cfg } = quarterChassis();
+  const W = statics(cfg);
+  const first = ch.computeLoads(0, 0, H, null).slice();
+  let after;
+  for (let i = 0; i < 480 * 2; i++) after = ch.computeLoads(0, 0, H, null);
+  const e0 = Math.max(...first.map((l, i) => Math.abs(l - W[i])));
+  const e1 = Math.max(...after.map((l, i) => Math.abs(l - W[i])));
+  const sum = after.reduce((a, b) => a + b, 0);
+  check("static-exact", e0 < 1e-9 && e1 < 1e-9, `frame-0 err ${e0.toExponential(1)} N, 2s err ${e1.toExponential(1)} N (must both be <1e-9: the parked car is an exact fixed point)`);
+  check("static-sum", Math.abs(sum - cfg.mass * G) < 1e-9, `sum ${sum.toFixed(6)} vs mg ${(cfg.mass * G).toFixed(6)}`);
+}
+
+// ---- 2. Steady-state transfer identities (the whole-car moment balance) --------
+// Lateral: total right-minus-left transfer must equal m*ay*h_cg/track exactly --
+// the sprung (lagged, springs) and unsprung (instant, links) paths were SPLIT so
+// that their sum is the rigid-car identity; this check catches any split error.
+{
+  const { ch, cfg } = quarterChassis();
+  const ay = 6;
+  let loads;
+  for (let i = 0; i < 480 * 4; i++) loads = ch.computeLoads(0, ay, H, null);
+  const T = (loads[FR] + loads[RR] - loads[FL] - loads[RL]) / 2;
+  const expect = (cfg.mass * ay * cfg.cgHeight) / cfg.frontTrack; // equal tracks
+  check("transfer-lat", Math.abs(T - expect) / expect < 1e-3, `measured ${T.toFixed(2)} N vs m*ay*h/t ${expect.toFixed(2)} N (rel err ${(Math.abs(T - expect) / expect).toExponential(1)})`);
+}
+{
+  const { ch, cfg } = quarterChassis();
+  const ax = 4;
+  const W = statics(cfg);
+  let loads;
+  for (let i = 0; i < 480 * 4; i++) loads = ch.computeLoads(ax, 0, H, null);
+  const meas = (loads[RL] + loads[RR] - W[RL] - W[RR] + W[FL] + W[FR] - loads[FL] - loads[FR]) / 2;
+  const L = cfg.cgToFrontAxle + cfg.cgToRearAxle;
+  const expect = (cfg.mass * ax * cfg.cgHeight) / L;
+  check("transfer-long", Math.abs(meas - expect) / expect < 1e-3, `measured ${meas.toFixed(2)} N vs m*ax*h/L ${expect.toFixed(2)} N`);
+}
+
+// ---- 3. Wheel-hop frequency EMERGES from (k_t + k_s)/m_us ----------------------
+// Lightly damped test config so the ring is clean; the frequency is never coded
+// anywhere -- it must fall out of the two springs both grabbing the wheel.
+{
+  const { ch, cfg } = quarterChassis((c) => { c.rideZeta = 0.05; c.tyreZeta = 0.01; });
+  ch.computeLoads(0, 0, H, null); // constants + seat
+  ch.vzw[0] = 0.5;
+  const trace = [];
+  for (let i = 0; i < 480; i++) { ch.computeLoads(0, 0, H, null); trace.push(ch.zw[0]); }
+  const ms = cfg.mass - 4 * cfg.unsprungMass;
+  const ks = (ms * (2 * Math.PI * cfg.rideFreq) ** 2) / 4;
+  const predict = Math.sqrt((cfg.tyreRate + ks) / cfg.unsprungMass) / (2 * Math.PI);
+  const f = measureFreq(trace, H, 0, 0.6);
+  check("hop-freq", Math.abs(f - predict) / predict < 0.05, `measured ${f.toFixed(2)} Hz vs sqrt((kt+ks)/mus)/2pi = ${predict.toFixed(2)} Hz`);
+}
+
+// ---- 4. Body ride frequency EMERGES, including the series-stiffness shift ------
+// The body rides on suspension AND tyre in series: f = rideFreq*sqrt(kt/(kt+ks)).
+// A model that glued the wheel to the road (no tyre spring) would ring at
+// rideFreq exactly -- this check proves the second spring is really in the loop.
+{
+  const { ch, cfg } = quarterChassis((c) => { c.rideZeta = 0.05; c.tyreZeta = 0.01; });
+  ch.computeLoads(0, 0, H, null);
+  ch.vz = -0.3;
+  const trace = [];
+  for (let i = 0; i < 480 * 3; i++) { ch.computeLoads(0, 0, H, null); trace.push(ch.z); }
+  const ms = cfg.mass - 4 * cfg.unsprungMass;
+  const ks = (ms * (2 * Math.PI * cfg.rideFreq) ** 2) / 4;
+  const predict = cfg.rideFreq * Math.sqrt(cfg.tyreRate / (cfg.tyreRate + ks));
+  const f = measureFreq(trace, H, 0, 2.5);
+  check("ride-freq", Math.abs(f - predict) / predict < 0.05, `measured ${f.toFixed(3)} Hz vs rideFreq*sqrt(kt/(kt+ks)) = ${predict.toFixed(3)} Hz (naive rideFreq would be ${cfg.rideFreq})`);
+}
+
+// ---- 5. Energy decays; the disturbed car settles back to exact statics ---------
+// Coarse-windowed velocity envelope (symplectic integrators trade energy within a
+// period, so per-step monotonicity is the wrong assertion) + exact final loads.
+{
+  const { ch, cfg } = quarterChassis();
+  const W = statics(cfg);
+  ch.computeLoads(0, 0, H, null);
+  ch.z = -0.03; ch.vzw[2] = 1.0;
+  const win = Math.round(0.5 / H);
+  const peaks = [];
+  let peak = 0, loads;
+  for (let i = 0; i < 480 * 10; i++) {
+    loads = ch.computeLoads(0, 0, H, null);
+    const v = Math.max(Math.abs(ch.vz), Math.abs(ch.p), Math.abs(ch.q), ...ch.vzw.map(Math.abs));
+    peak = Math.max(peak, v);
+    if ((i + 1) % win === 0) { peaks.push(peak); peak = 0; }
+    for (const l of loads) if (!Number.isFinite(l) || l < 0 || l > 20 * cfg.mass * G) { peaks.push(Infinity); break; }
+  }
+  const decaying = peaks.every((p, i) => i === 0 || p < peaks[i - 1] || p < 1e-6);
+  const eF = Math.max(...loads.map((l, i) => Math.abs(l - W[i])));
+  check("energy-decay", decaying, `0.5s velocity envelopes: [${peaks.slice(0, 10).map((p) => p.toExponential(1)).join(", ")}, ...] (each below the last)`);
+  check("settle-exact", eF < 1e-6, `settled load err ${eF.toExponential(1)} N after 10 s (a damped system returns to ITS OWN fixed point)`);
+}
+
+// ---- 6. Wheel-lift regimes ------------------------------------------------------
+// (a) Below the lift threshold: a STABLE lean -- all four wheels loaded, roll
+//     angle settled (the two samples a second apart must agree).
+// (b) Past both-inner lift (1.63 g): inner loads exactly 0, everything finite.
+//     NOTE the model's documented domain limit: sustained supercritical ay has
+//     no small-angle roll equilibrium (rollover onset), so phi diverges there --
+//     what must hold is the LOAD structure, finiteness, and (c) exact recovery.
+// (c) Unwind: after 4 s supercritical + 15 s at rest, the car re-settles to its
+//     exact static fixed point -- transient lift never corrupts the state.
+{
+  const { ch, cfg } = quarterChassis();
+  const W = statics(cfg);
+  let loads;
+  // Below the lift threshold (~13.2 with the droop stop -- limited droop travel
+  // picks the inner wheel up EARLIER than free-hanging springs would, which is
+  // real: droop tuning is a thing precisely because of this).
+  for (let i = 0; i < 480 * 8; i++) loads = ch.computeLoads(0, 12.5, H, null);
+  const phiA = ch.rollAngle;
+  for (let i = 0; i < 480; i++) loads = ch.computeLoads(0, 12.5, H, null);
+  const settled = Math.abs(ch.rollAngle - phiA) < 1e-9;
+  check("stable-lean", settled && loads.every((l) => l > 0),
+    `ay=12.5 (below lift): loads [${loads.map((l) => l.toFixed(0)).join(", ")}] all >0, phi=${ch.rollAngle.toFixed(4)} rad settled=${settled}`);
+
+  let allFinite = true;
+  for (let i = 0; i < 480 * 4; i++) {
+    loads = ch.computeLoads(0, 16, H, null); // 1.63 g -- clear of the ~1.47 g lift threshold on BOTH axles
+    for (const l of loads) if (!Number.isFinite(l) || !Number.isFinite(ch.phi)) allFinite = false;
+  }
+  check("wheel-lift", allFinite && loads[FL] === 0 && loads[RL] === 0 && loads[FR] > 0 && loads[RR] > 0,
+    `inner FL=${loads[FL]} RL=${loads[RL]} (must be exactly 0), outer FR=${loads[FR].toFixed(0)} RR=${loads[RR].toFixed(0)} N, finite=${allFinite}`);
+
+  for (let i = 0; i < 480 * 15; i++) loads = ch.computeLoads(0, 0, H, null);
+  const eR = Math.max(...loads.map((l, i) => Math.abs(l - W[i])));
+  check("lift-recovery", eR < 1e-6, `loads back to statics within ${eR.toExponential(1)} N after unwinding a supercritical corner`);
+}
+
+// ---- 6b. Rebound asymmetry polarity: the STIFF direction is extension ----------
+// With reboundRatio 3, a body kicked UP (suspension extending = rebound stroke)
+// must be resisted harder than a body kicked DOWN (bump): smaller peak stroke.
+// Guards the exact inversion bug the verification panel caught.
+{
+  const peakStroke = (kick) => {
+    const { ch } = quarterChassis((c) => { c.reboundRatio = 3; });
+    ch.computeLoads(0, 0, H, null);
+    ch.vz = kick;
+    let peak = 0;
+    for (let i = 0; i < 480; i++) {
+      ch.computeLoads(0, 0, H, null);
+      peak = Math.max(peak, Math.abs(ch.z));
+    }
+    return peak;
+  };
+  const up = peakStroke(+1.0), down = peakStroke(-1.0);
+  check("rebound-polarity", up < 0.75 * down,
+    `peak body excursion: extension(rebound) ${(up * 100).toFixed(2)} cm < bump ${(down * 100).toFixed(2)} cm (rebound must be the stiff stroke)`);
+}
+
+// ---- 6c. Mass conservation at the slider envelope ------------------------------
+// unsprungMass at panel max on a light car: the effective split must be capped so
+// the parked loads still sum to EXACTLY m*g (no fabricated weight -> free grip).
+{
+  const { ch, cfg } = quarterChassis((c) => { c.mass = 600; c.unsprungMass = 350; });
+  let loads;
+  for (let i = 0; i < 480 * 4; i++) loads = ch.computeLoads(0, 0, H, null);
+  const sum = loads.reduce((a, b) => a + b, 0);
+  check("mass-conserved", Math.abs(sum - cfg.mass * G) < 1e-9,
+    `600 kg car with 350 kg/corner slider: parked sum ${sum.toFixed(4)} N = mg ${(cfg.mass * G).toFixed(4)} N (unsprung capped, not fabricated)`);
+}
+
+// ---- 7. Worst panel-reachable corner survives a hard drop ----------------------
+// Bus mass + max rideFreq + minimum damping + lightest wheel + stiffest tyre +
+// 1 m drop: the least-damped, stiffest stack a player can build with the sliders,
+// driven deep into the bump-stop's linear range. The implicit dampers and the
+// C1-capped stop tangent must keep it finite and bring it to rest.
+{
+  const { ch, cfg } = quarterChassis((c) => {
+    c.mass = 13500; c.rideFreq = 3.0; c.rideZeta = 0.1; c.reboundRatio = 3;
+    c.unsprungMass = 20; c.tyreRate = 2000e3; c.tyreZeta = 0;
+  });
+  ch.computeLoads(0, 0, H, null);
+  ch.vz = -4.4; ch.vzw.fill(-4.4); // ~1 m of free fall arriving as one assembly
+  // Near-zero damping is the point of this corner (tyreZeta 0, rideZeta 0.1): the
+  // wheels ring between the bump and droop stops for ~10 s before the suspension
+  // damper drains it. The stability claim is finite + monotone 5 s envelopes +
+  // essentially at rest by 20 s.
+  let ok = true, maxLoad = 0, loads;
+  const envs = [];
+  let peak = 0;
+  for (let i = 0; i < 480 * 20; i++) {
+    loads = ch.computeLoads(0, 0, H, null);
+    for (const l of loads) {
+      if (!Number.isFinite(l) || l < 0) ok = false;
+      maxLoad = Math.max(maxLoad, l);
+    }
+    peak = Math.max(peak, Math.max(Math.abs(ch.vz), ...ch.vzw.map(Math.abs)));
+    if ((i + 1) % (480 * 5) === 0) { envs.push(peak); peak = 0; }
+  }
+  const decaying = envs.every((p, k) => k === 0 || p < envs[k - 1]);
+  check("worst-corner-drop", ok && decaying && envs[envs.length - 1] < 1e-3,
+    `finite=${ok}, peak load ${(maxLoad / 1000).toFixed(0)} kN, 5s velocity envelopes [${envs.map((p) => p.toExponential(1)).join(" -> ")}] m/s`);
+}
+
+// ---- 8. Reduction: stiff tyre + light wheel ==> the compliant chassis ----------
+// The quarter model generalises the compliant chassis; as m_us -> 0 and k_t -> oo
+// it must CONVERGE to it. Two comparisons:
+//  (a) chassis-only, both fed the same prescribed accel history -- a pure
+//      load-model comparison, no vehicle feedback;
+//  (b) full vehicles through a SMOOTH drive (within grip: no wheelspin/lockup).
+//      The regime matters: at the friction limit, %-level load transients feed
+//      back through slip into the path chaotically, and a trajectory gap stops
+//      measuring the load model. In the smooth regime it stays a fair proxy.
+// Limit parameters trade closeness against the hop mode's omega*h: m_us = 4 kg,
+// k_t = 30*k_s gives hop omega*h ~ 0.98 (stable; the parasitic mode's accuracy
+// doesn't matter, it carries no compared behaviour).
+{
+  const mus = 4;
+  const ms = 1300 - 4 * mus;
+  const ks = (ms * (2 * Math.PI * 1.5) ** 2) / 4;
+  const limit = (c) => { c.unsprungMass = mus; c.tyreRate = 30 * ks; };
+
+  // (a) prescribed accel: lateral + longitudinal waves through zero crossings.
+  const mkA = () => { const v = new Vehicle(0, 0, 0); v.setChassis("compliant"); return v.chassis; };
+  const mkB = () => { const v = new Vehicle(0, 0, 0); limit(v.cfg); v.setChassis("quarter"); return v.chassis; };
+  const A = mkA(), B = mkB();
+  let sumD = 0, maxD = 0, n = 0;
+  const W0 = statics({ mass: 1300, cgToFrontAxle: 1.32, cgToRearAxle: 1.42 })[0];
+  for (let i = 0; i < 480 * 6; i++) {
+    const t = i * H;
+    const ay = 6 * Math.sin(2 * Math.PI * t / 2);       // 0.5 Hz lateral sweep
+    const ax = 3 * Math.sin(2 * Math.PI * t / 3 + 1);    // 0.33 Hz longitudinal
+    const la = A.computeLoads(ax, ay, H, null);
+    const lb = B.computeLoads(ax, ay, H, null);
+    if (t < 1) continue; // let both transients wash out
+    for (let k = 0; k < 4; k++) { const d = Math.abs(la[k] - lb[k]); sumD += d; maxD = Math.max(maxD, d); n++; }
+  }
+  const meanRel = sumD / n / W0;
+  check("reduction-loads", meanRel < 0.01 && maxD / W0 < 0.05,
+    `chassis-only vs compliant under prescribed 0.5g accel waves: mean ${(meanRel * 100).toFixed(3)}% of static, max ${((maxD / W0) * 100).toFixed(2)}%`);
+
+  // (b) full vehicle, smooth drive: moderate throttle, braking, cornering within grip.
+  const drive = (f) => ({
+    throttle: f < 200 ? 0.5 : f < 280 ? 0 : 0.4,
+    brake: f >= 200 && f < 280 ? 0.5 : 0,
+    steer: f < 280 ? 0 : f < 440 ? 0.35 : -0.35,
+    ebrake: false, clutch: false, shiftUp: false, shiftDown: false,
+  });
+  const run = (name, mutate) => {
+    const v = new Vehicle(0, 0, 0);
+    if (mutate) mutate(v.cfg);
+    v.setChassis(name);
+    const pos = [];
+    for (let f = 0; f < 600; f++) { v.update(PHYSICS_DT, drive(f)); pos.push([v.x, v.y, v.heading]); }
+    return pos;
+  };
+  const pa = run("compliant");
+  const pb = run("quarter", limit);
+  const dPos = Math.max(...pa.map((p, f) => Math.hypot(p[0] - pb[f][0], p[1] - pb[f][1])));
+  const dHead = Math.max(...pa.map((p, f) => Math.abs(p[2] - pb[f][2])));
+  check("reduction-drive", dPos < 0.05 && dHead < 2e-3,
+    `smooth 5s drive: max position gap ${(dPos * 100).toFixed(2)} cm, heading gap ${dHead.toExponential(1)} rad vs compliant`);
+}
+
+process.exit(failed ? 1 : 0);

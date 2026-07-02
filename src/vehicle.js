@@ -52,6 +52,13 @@ export const DEFAULTS = {
   // Compliant chassis (real heave/roll/pitch DOFs on four corner springs):
   rideFreq: 1.5, // suspension ride (heave) natural frequency (Hz); roll/pitch follow from geometry
   rideZeta: 0.4, // suspension damping ratio
+  // Quarter-car chassis (adds a real unsprung mass + vertical tyre spring per corner).
+  // Heavy vehicles MUST rescale these (see lintPreset): the tyre spring carries the
+  // corner weight, so a bus on car values squats 13 cm into its tyres.
+  unsprungMass: 45, // kg per corner: hub + brake + wheel + tyre (car ~35-55; truck ~300)
+  tyreRate: 250e3, // N/m vertical tyre spring (car radial ~200-300 kN/m; truck ~1-2 MN/m)
+  tyreZeta: 0.05, // tyre vertical damping ratio on the wheel-hop mode (rubber is lightly damped)
+  reboundRatio: 1.0, // rebound damping vs bump (real dampers run 2-3x; 1 = symmetric)
 
   // Tyres (grip, stiffness, relaxation, damping, diameter) are fitted PER AXLE
   // and live on the Tyre modules (tyre.js), not here.
@@ -394,7 +401,12 @@ export class Vehicle {
 
   // Swap the terrain (world surface): "flat" (default) / "slope" / "ice". Flat is
   // a no-op the physics short-circuits, so it stays byte-identical.
-  setTerrain(name) { this.terrain = makeTerrain(name); }
+  setTerrain(name) {
+    this.terrain = makeTerrain(name);
+    // The road height under the car just changed discontinuously; a chassis that
+    // differentiates road height must not difference across the swap.
+    this.chassis.invalidateRoad();
+  }
   get terrainName() { return this.terrain.name; }
 
   // Tyres are one PER CORNER (this.tyres[FL,FR,RL,RR]) -- so per-corner state

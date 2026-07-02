@@ -168,6 +168,7 @@ export const PRESETS = [
       centerBias: 0.4, centerLock: 0.45, centerPreload: 100, frontDiffLock: 0.4, frontDiffPreload: 80, rearDiffLock: 0.45, rearDiffPreload: 90, // three lockable diffs
       rideFreq: 1.2, rideZeta: 0.42, rollFreq: 1.5, rollZeta: 0.45, pitchFreq: 1.6, pitchZeta: 0.55,
       rollGradient: 0.07, rollStiffFrac: 0.5, // soft + TALL -> lots of lean (~4 deg/g)
+      unsprungMass: 65, // live-axle off-roader: heavy corners (portal-ish hubs, big brakes, 20" wheels)
       brakeTorque: 11000, ebrakeTorque: 3400, brakeBias: 0.60, maxSteer: 0.62, steerSpeed: 2.8, steeringRatio: 19, // heavy SUV, slow recirculating-ball steering
       tcAmount: 0.5, absAmount: 0.5, escAmount: 0.6, // 4ETS/ESP + ABS (all fitted)
     }, { powerplant: "engine", gearbox: "slushbox", drive: "AWD" }) },
@@ -196,6 +197,10 @@ export const PRESETS = [
       rearDiffLock: 0.1, rearDiffPreload: 30, // near-open drive-axle diff
       rideFreq: 1.0, rideZeta: 0.55, rollFreq: 1.1, rollZeta: 0.6, pitchFreq: 1.3, pitchZeta: 0.65,
       rollGradient: 0.105, rollStiffFrac: 0.55, // very soft air suspension + very TALL -> big lean (~6 deg/g)
+      // Vertical stack scaled to the bus (quarter-car chassis): heavy commercial axle
+      // corners (~300 kg: hub, drum, wheel, air-spring hardware) and stiff truck tyres
+      // (duals rear) -- the car defaults would squash 13 cm into the tyres and hop at 30 Hz.
+      unsprungMass: 300, tyreRate: 1800e3,
       brakeBias: 0.55, maxSteer: 0.42, steerSpeed: 1.6, steeringRatio: 22, // very slow bus steering (brakeTorque/ebrakeTorque set above)
       tcAmount: 0.6, absAmount: 0.55, escAmount: 0.6, // modern bus EBS: ABS + ASR + ESP
     }, { powerplant: "engine", gearbox: "slushbox", drive: "RWD", tyre: "touring" }) }, // commercial bus tyres, low grip
@@ -312,6 +317,28 @@ export function lintPreset(v) {
   if (!(brakeDecel >= 3)) problems.push(`brakeTorque ${c.brakeTorque} too weak for ${c.mass} kg (only ~${brakeDecel.toFixed(1)} m/s^2 -- scale it with mass)`);
   const ebrakeDecel = c.ebrakeTorque / wr / c.mass;
   if (!(ebrakeDecel >= 1)) problems.push(`ebrakeTorque ${c.ebrakeTorque} too weak for ${c.mass} kg (handbrake only ~${ebrakeDecel.toFixed(1)} m/s^2)`);
+
+  // Quarter-car vertical stack: the tyre spring carries the corner weight and the
+  // unsprung mass hops on it, so both must be sized to the VEHICLE, not left at car
+  // defaults. A 13.5 t bus on 250 kN/m squats 13 cm into its tyres and hops at 30 Hz
+  // (unstable-adjacent, absurd); the checks bound the two real observables.
+  const L = c.cgToFrontAxle + c.cgToRearAxle;
+  const wCornerF = (c.mass * 9.81 * c.cgToRearAxle / L) / 2;
+  const wCornerR = (c.mass * 9.81 * c.cgToFrontAxle / L) / 2;
+  for (const [axleLabel, w] of [["front", wCornerF], ["rear", wCornerR]]) {
+    const defl = w / c.tyreRate;
+    if (!(defl >= 0.004 && defl <= 0.036)) {
+      problems.push(`tyreRate ${c.tyreRate}: static tyre deflection (${axleLabel}) ${(defl * 100).toFixed(1)} cm outside 0.4-3.6 cm -- size tyreRate to the corner weight`);
+    }
+  }
+  if (!(c.mass - 4 * c.unsprungMass >= 0.5 * c.mass)) {
+    problems.push(`unsprungMass ${c.unsprungMass} x4 leaves less than half of ${c.mass} kg sprung`);
+  }
+  const kCorner = ((c.mass - 4 * c.unsprungMass) * (2 * Math.PI * c.rideFreq) ** 2) / 4;
+  const hopHz = Math.sqrt((c.tyreRate + kCorner) / c.unsprungMass) / (2 * Math.PI);
+  if (!(hopHz >= 6 && hopHz <= 16)) {
+    problems.push(`wheel-hop ${hopHz.toFixed(1)} Hz outside 6-16 -- retune unsprungMass/tyreRate together`);
+  }
 
   if (isEV) {
     // EV: clutchless single-speed -> no engine braking / clutch / shift points, but it DOES need a reduction.

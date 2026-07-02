@@ -90,6 +90,11 @@ function dctScript(f) {
 const SCENARIOS = [
   { name: "default",   file: "golden.json",           setup: () => {} },
   { name: "compliant", file: "golden-compliant.json", setup: (v) => v.setChassis("compliant") },
+  // The compliant chassis became the DEFAULT, so the sprung + rigid load models lost
+  // all coverage from the default-scenario traces. Pin each explicitly -- refactors
+  // to the shared chassis algebra (transferScalars / buildLoads) stay golden-gated.
+  { name: "sprung",    file: "golden-sprung.json",    setup: (v) => v.setChassis("sprung") },
+  { name: "rigid",     file: "golden-rigid.json",     setup: (v) => v.setChassis("rigid") },
   // Hard landing: slam the 6-DOF body down so the suspension drives ~4.5 cm into the progressive
   // BUMP-STOP, then drives the normal script. Guards that the bump-stop stays smooth + stable + bounded
   // (no discontinuous re-contact spike) -- the regime the normal scenarios never reach. (2.2 m/s keeps
@@ -98,6 +103,22 @@ const SCENARIOS = [
   { name: "landing",   file: "golden-landing.json",    setup: (v) => { v.setChassis("compliant"); v.chassis.vz = -2.2; } },
   { name: "slope",     file: "golden-slope.json",     setup: (v) => v.setTerrain("slope") },
   { name: "ice",       file: "golden-ice.json",       setup: (v) => v.setTerrain("ice") },
+  // Quarter-car (7-DOF ride) chassis: unsprung mass + vertical tyre spring per corner.
+  { name: "quarter",   file: "golden-quarter.json",   setup: (v) => v.setChassis("quarter") },
+  // Hard landing on the quarter chassis: body AND wheels slammed down together (a real
+  // drop arrives as one falling assembly), driving the suspension into the bump-stop's
+  // linear (solid-rate) range -- the deep-penetration path the normal script never hits.
+  { name: "quarter_landing", file: "golden-quarter-landing.json", setup: (v) => {
+      v.setChassis("quarter"); v.chassis.vz = -2.2; v.chassis.vzw.fill(-2.2); } },
+  // Slope on the quarter chassis: exercises the road-height feed AND the road-rate
+  // (zrDot) finite-difference path in the tyre damper -- no other scenario touches it.
+  { name: "quarter_slope", file: "golden-quarter-slope.json", setup: (v) => {
+      v.setChassis("quarter"); v.setTerrain("slope"); } },
+  // The bus on the quarter chassis, sitting at idle then pulling away: the heavy-preset
+  // path (300 kg corners, 1.8 MN/m tyres -- where an explicit damper would diverge) plus
+  // the idle/creep drive cycle on the new load model.
+  { name: "quarter_bus", file: "golden-quarter-bus.json", setup: (v) => {
+      applyPreset("volvo_bus", v); v.setChassis("quarter"); }, script: slushIdleScript },
   { name: "fwd",       file: "golden-fwd.json",        setup: (v) => v.setLayout("FWD") },
   { name: "awd",       file: "golden-awd.json",        setup: (v) => v.setLayout("AWD") },
   // Aids ON: the cornering + handbrake phases provoke ESC (and TC/ABS), so the

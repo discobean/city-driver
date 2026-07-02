@@ -79,6 +79,11 @@ function buildLoads(staticF, staticR, longShift, latShift, kappaF, scaleF, scale
 class Chassis {
   computeLoads() { return [0, 0, 0, 0]; }
   reset() {}
+  // The world's road height jumped discontinuously under the car (terrain swap,
+  // teleport). A chassis that differentiates road height (quarter) must drop its
+  // stored sample or the finite difference turns the jump into a one-substep
+  // force bomb. No-op for chassis that don't carry road state.
+  invalidateRoad() {}
   get rollAngle() { return 0; }
   get pitchAngle() { return 0; }
   get controls() { return []; }
@@ -269,12 +274,288 @@ export class SuspendedChassis extends Chassis {
   get controls() { return SUSPENDED_CONTROLS; }
 }
 
+const QUARTER_CONTROLS = [
+  ...SUSPENDED_CONTROLS,
+  { key: "unsprungMass", label: "Unsprung mass", min: 20, max: 350, step: 5, fmt: (v) => `${Math.round(v)} kg` },
+  { key: "tyreRate", label: "Tyre rate", min: 100e3, max: 2000e3, step: 10e3, fmt: (v) => `${Math.round(v / 1000)} kN/m` },
+  { key: "tyreZeta", label: "Tyre damping", min: 0, max: 0.2, step: 0.01, fmt: (v) => v.toFixed(2) },
+  { key: "reboundRatio", label: "Rebound ratio", min: 1, max: 3, step: 0.1, fmt: (v) => `${v.toFixed(1)}x` },
+];
+
+// QUARTER-CAR: the compliant body PLUS a real unsprung mass and vertical tyre
+// spring at each corner -- the classic quarter-car stack, four of them coupled
+// through the rigid body (a "7-DOF full-car ride model": z, phi, theta + 4 wheel
+// heaves). Two springs in series with a mass between them is what makes a BUMP a
+// real event: the tyre (stiff, ~250 kN/m) swallows the first edge of a step in
+// road height, the wheel (light, ~45 kg) hops on it at ~12 Hz, and the body
+// (soft springs, ~1.5 Hz) leans/dives after it -- three separated time scales,
+// all emergent. Wheel-lift and touchdown come from the tyre force flooring at 0
+// (a patch pushes, never pulls); grip fluctuation over rough road falls out of
+// the contact load feeding the tyre model.
+//
+// The load the grip model receives is the TYRE spring/damper force -- the actual
+// contact patch force -- not the suspension force (they differ by the wheel's
+// own dynamics, which is the entire point of carrying the unsprung mass).
+//
+// DOMAIN LIMIT (rollover onset): the quasi-static lean is valid through wheel
+// lift, and TRANSIENT lift (bumps, kerbs, flicks) is bounded and recovers
+// exactly. But under SUSTAINED lateral acceleration past both-inner-wheel lift
+// (~1.45 g default car; needs slick-grade grip), a small-angle spring model has
+// no roll equilibrium left -- the outer corner's roll authority is capped by the
+// heave balance, so phi runs away: that IS rollover beginning (~5% below the
+// geometric tip threshold g*t/2h). Holding the steady two-wheel lean a real car
+// exhibits between lift and tip needs the roll pivot to MIGRATE to the outer
+// contact line -- large-angle geometry, the tip-over stage, not patched here.
+export class QuarterCarChassis extends Chassis {
+  constructor(cfg, layout) {
+    super();
+    this.cfg = cfg;
+    this.layout = layout;
+    this.pos = layout.wheels.map((w) => w.pos);
+    this._Fz = new Array(layout.wheelCount); // persistent output buffer
+    this._sig = null;
+    this.reset();
+  }
+  reset() {
+    const n = this.layout.wheelCount;
+    this.z = 0; this.vz = 0;    // sprung-body heave deviation (m, m/s), + up
+    this.phi = 0; this.p = 0;   // roll angle + rate; +phi raises the left side
+    this.theta = 0; this.q = 0; // pitch angle + rate; +theta raises the nose
+    this.zw = new Array(n).fill(0);  // wheel-hub heave deviation from ride height (m)
+    this.vzw = new Array(n).fill(0); // wheel-hub vertical velocity (m/s)
+    this._prevRoadZ = null; // last substep's road heights (for the road-rate term)
+    this._reseat = true; // seat the wheels on the road at the next step (spawn placement)
+  }
+  invalidateRoad() { this._prevRoadZ = null; this._reseat = true; }
+  // Seat the car ON the road: wheels at their contact height, body on the plane
+  // through the contact points (least-squares; exact for any planar road), wheel
+  // velocities carried by the body so no stroke-rate transient. This is spawn /
+  // placement semantics -- a car SELECTED onto a slope is parked on it, not
+  // materialised at flat-earth height and dropped through a 20 cm tyre
+  // compression (with the stiff tyre spring that "arrival" is a 7x-mg load
+  // spike). Runs after reset() and invalidateRoad() -- exactly the events where
+  // the road height under the car is allowed to be discontinuous.
+  _seat(roadZ) {
+    const N = this.layout.wheelCount;
+    let sz = 0, szy = 0, szx = 0, sy2 = 0, sx2 = 0, sx = 0;
+    for (let i = 0; i < N; i++) {
+      const zr = roadZ ? roadZ[i] : 0;
+      const py = this.pos[i][1], pxp = this._pxp[i];
+      sz += zr; szy += zr * py; szx += zr * pxp;
+      sy2 += py * py; sx2 += pxp * pxp; sx += pxp;
+    }
+    // Roll decouples (left/right symmetric layout); heave and pitch share a 2x2
+    // normal system because the sprung-CG lever arms need not sum to zero.
+    const det = N * sx2 - sx * sx;
+    this.z = (sz * sx2 - sx * szx) / det;
+    this.theta = (N * szx - sx * sz) / det;
+    this.phi = szy / sy2;
+    for (let i = 0; i < N; i++) {
+      this.zw[i] = roadZ ? roadZ[i] : 0;
+      this.vzw[i] = this.vz + this.p * this.pos[i][1] + this.q * this._pxp[i];
+    }
+  }
+  // Step-invariant constants, re-derived only when cfg/layout actually change
+  // (same signature-guard pattern as the compliant chassis).
+  _ensureConstants() {
+    const c = this.cfg, N = this.layout.wheelCount, m = c.mass;
+    const L = this.layout.wheelBase, W = (c.frontTrack + c.rearTrack) / 2;
+    const sig = `${m},${c.rideFreq},${c.rideZeta},${c.reboundRatio},${c.unsprungMass},${c.tyreRate},${c.tyreZeta},${c.cgHeight},${W},${c.cgToRearAxle},${c.cgToFrontAxle},${L}`;
+    if (sig === this._sig) return;
+    this._sig = sig;
+    // Mass split. The unsprung mass (hub + brake + wheel + tyre) leaves the springs;
+    // what rides on them is the sprung mass. The guard CONSERVES total mass: the
+    // effective per-corner unsprung mass is capped so the corners can never claim
+    // more than 80% of the car -- flooring the sprung remainder instead would
+    // FABRICATE weight (preloads summing past m*g = free grip, and a negative
+    // sprung-CG height leaning the body INTO turns). Presets are lint-gated far
+    // from this envelope; only silly slider combos reach the cap.
+    const mus = Math.min(c.unsprungMass, (0.8 * m) / N);
+    const ms = m - N * mus;
+    this._mus = mus;
+    this._ms = ms;
+    // Sprung CG plan position. The unsprung masses sit AT the axles, so unless the
+    // car is 50/50 their removal shifts the sprung CG off the total CG by x_s. All
+    // body lever arms use px' = px - x_s (moments about the SPRUNG CG) -- with the
+    // preloads below, the parked car is then an EXACT fixed point: no residual
+    // pitch moment, frame-0 loads are the static weights to machine precision.
+    let sumPx = 0, sumRw = 0;
+    for (const w of this.layout.wheels) { sumPx += w.pos[0]; sumRw += w.radius; }
+    const xs = (-mus * sumPx) / ms;
+    this._pxp = this.layout.wheels.map((w) => w.pos[0] - xs);
+    // Sprung CG height from the static moment split m*h_cg = ms*hs + sum(mus*r_w):
+    // the unsprung CG sits at wheel-centre height, so the sprung CG is slightly
+    // ABOVE the total CG. This is what makes the steady-state transfer exact.
+    // Floored at 0: the sprung CG cannot sit below the road (only reachable with
+    // an extreme unsprung fraction on a very low-CG cfg).
+    const hs = Math.max((m * c.cgHeight - mus * sumRw) / ms, 0);
+    this._hs = hs;
+    // Suspension spring/damper per corner, from the SPRUNG mass (so rideFreq is the
+    // suspension's own natural frequency; the body-on-series-stack rides slightly
+    // lower, ~x0.95 at defaults -- the honest two-spring physics, not corrected away).
+    const w0 = 2 * Math.PI * c.rideFreq;
+    this._ks = (ms * w0 * w0) / N;
+    this._cs = (2 * c.rideZeta * ms * w0) / N;
+    // Tyre vertical spring; light damping quoted on the wheel-hop mode.
+    this._kt = c.tyreRate;
+    this._ct = 2 * c.tyreZeta * Math.sqrt(c.tyreRate * mus);
+    // Preloads. The SPRUNG static corner loads solve the sprung body's own statics
+    // (force + pitch moment about x_s); the tyre then carries that plus the wheel's
+    // weight. Summed they reproduce the whole-car static corner weights exactly
+    // (both distributions have the same total and the same moment about the origin).
+    const a = c.cgToFrontAxle, b = c.cgToRearAxle;
+    const sF = (ms * GRAVITY * (b + xs)) / L / 2; // per front wheel
+    const sR = (ms * GRAVITY * (a - xs)) / L / 2; // per rear wheel
+    this._preS = this.layout.wheels.map((w) => (w.axle === 0 ? sF : sR));
+    this._preT = this._preS.map((p) => p + mus * GRAVITY);
+    this._sdefl = this._preS.map((p) => p / this._ks); // static suspension deflection
+    // Unsprung load transfer: each axle's unsprung inertial couple (m_us pair at
+    // hub height r_w) is reacted through the rigid links as a vertical force pair
+    // on the WHEEL HUBS -- the couple pushes the outer hub DOWN into its tyre and
+    // lifts the inner, instant and zero-sum per axle. Routing it into the wheel
+    // EOM (not the output) keeps sum(N) = sum(F_tyre) identically, lets
+    // wheel-lift emerge from the tyre floor, and preserves the exact whole-car
+    // m*a*h/t steady transfer (ms*hs + unsprung couples = m*h_cg by construction).
+    // Signs: at the wheel's static balance F_t = F_s + mus*g - fu, so the hub
+    // force fu must be NEGATIVE (downward) on the side that gains contact load.
+    // Lateral: fu = coefLat*ay with coefLat = mus*r_w/py -- negative on the right
+    // (py < 0), which is the gaining side under +ay (leftward accel, left turn,
+    // centrifugal load rightward). The axle couple 2*mus*ay*r_w is reacted across
+    // its own track t = 2|py|. Longitudinal: fu = coefLong*ax, front hubs pushed
+    // up under +ax (front unloads), couple N*mus*ax*r_w over the wheelbase.
+    this._coefLat = this.layout.wheels.map((w) => (mus * w.radius) / w.pos[1]);
+    this._coefLong = this.layout.wheels.map((w) => ((w.axle === 0 ? 1 : -1) * (N / 2) * mus * w.radius) / L);
+    const box = boxInertia(ms, L, W, 2 * hs);
+    this._Ixx = box.Ixx;
+    this._Iyy = box.Iyy;
+  }
+  computeLoads(ax, ay, h, roadZ) {
+    this._ensureConstants();
+    if (this._reseat) { this._seat(roadZ); this._reseat = false; }
+    const N = this.layout.wheelCount;
+    const mus = this._mus, ms = this._ms;
+    const ks = this._ks, kt = this._kt, ct = this._ct, Fz = this._Fz;
+    const prev = this._prevRoadZ;
+    let sumF = 0, mRoll = 0, mPitch = 0;
+    for (let i = 0; i < N; i++) {
+      const py = this.pos[i][1], pxp = this._pxp[i];
+      const zr = roadZ ? roadZ[i] : 0;
+      // Road height rate under this corner -- the sampled material derivative as
+      // the car moves over the field (matters: 4.5 m/s on a 15% grade at 120 km/h;
+      // the tyre damper must see it or slopes get a phantom damping force).
+      const zrDot = prev ? (zr - prev[i]) / h : 0;
+      // Body corner and wheel kinematics (deviation form; u > 0 = extension).
+      const zb = this.z + this.phi * py + this.theta * pxp;
+      const vzb = this.vz + this.p * py + this.q * pxp;
+      const us = zb - this.zw[i]; // suspension stroke deviation
+      // Suspension spring + progressive bump-stop. Quadratic rising rate through
+      // the rubber's working range; past pen = staticDefl the rubber is at its
+      // solid rate and the curve continues LINEAR (C1) -- same peak tangent
+      // stiffness (16*ks), so deep crash penetration cannot stack unbounded
+      // stiffness onto the integrator (that was a real NaN at panel extremes).
+      const sd = this._sdefl[i];
+      const q8 = (8 * this._preS[i]) / (sd * sd);
+      const pen = -us - BUMP_GAP_FRAC * sd;
+      let fStop = 0;
+      if (pen > 0) {
+        fStop = pen <= sd ? q8 * pen * pen : q8 * sd * (2 * pen - sd);
+      }
+      // Droop stop: the bump-stop's mirror on the EXTENSION side. The strut tops
+      // out past the droop gap and loads at its solid rate, so a hanging wheel
+      // stops ~9 cm below ride height (not the spring-only 13+ cm) and a lifted
+      // corner can't stretch the model apart. Same normalised quadratic->linear
+      // (C1) shape and the same 16*ks tangent cap => same stability bound.
+      const dpen = us - BUMP_GAP_FRAC * sd;
+      if (dpen > 0) {
+        fStop -= dpen <= sd ? q8 * dpen * dpen : q8 * sd * (2 * dpen - sd);
+      }
+      const fSpringS = this._preS[i] - ks * us + fStop; // non-damper suspension force
+      // Tyre spring: in contact only while compressed past its preload deflection
+      // (fSpring > 0); an airborne tyre makes no force and damps nothing.
+      const fSpringT = this._preT[i] - kt * (this.zw[i] - zr);
+      const contact = fSpringT > 0;
+      // Damper coefficients this substep. Rebound -- the suspension EXTENDING,
+      // u_dot = vzb - vzw > 0, the wheel dropping away from the body -- can run
+      // stiffer than bump via reboundRatio (real dampers are, 2-3x); the default
+      // 1.0 is symmetric. Selection is by current stroke direction; the MAGNITUDE
+      // is integrated implicitly below, so any setting is stable.
+      const csi = vzb - this.vzw[i] > 0 ? this._cs * this.cfg.reboundRatio : this._cs;
+      const cti = contact ? ct : 0;
+      // Unsprung inertial transfer force (state-independent; see _ensureConstants).
+      const fu = this._coefLat[i] * ay + this._coefLong[i] * ax;
+      // Wheel velocity update, dampers IMPLICIT in the wheel's own velocity:
+      //   m*v' = m*v + h*(F_explicit + cs*(vzb - v') + ct*(zrDot - v'))
+      // -> v' = (v + (h/m)*(F_explicit + cs*vzb + ct*zrDot)) / (1 + h*(cs+ct)/m).
+      // Unconditionally stable in the damper coefficients -- an explicit damper
+      // here diverges on heavy presets (cs scales with vehicle mass, m_us doesn't;
+      // the bus breaks the explicit bound at its stock settings). The SPRING side
+      // stays symplectic-explicit: the worst in-range stack (2 MN/m tyre + the
+      // 16*ks stop tangent + a 20 kg wheel) sits at omega*h ~ 2.2, past the
+      // undamped bound of 2 -- it is the implicit damper at the panel's rideZeta
+      // floor (0.1) that holds it (bound ~ sqrt(4 + 2*h*c/m)). Do not lower the
+      // rideZeta panel floor without re-deriving that margin.
+      const fExpl = (contact ? fSpringT : 0) - fSpringS - mus * GRAVITY + fu;
+      let vzwNew =
+        (this.vzw[i] + (h / mus) * (fExpl + csi * vzb + cti * zrDot)) /
+        (1 + (h * (csi + cti)) / mus);
+      // Forces consistent with the solved wheel velocity. The suspension damper
+      // reaction on the body uses the SAME force (Newton's third law); the tyre
+      // force is the OUTPUT load, floored at 0 (a patch never pulls -- if a hard
+      // rebound out-runs the spring the tyre simply leaves the road).
+      let fT = 0;
+      if (contact) {
+        fT = fSpringT - cti * (vzwNew - zrDot);
+        if (fT < 0) {
+          // The damper out-ran the spring: contact broke WITHIN the substep. The
+          // patch cannot pull, so re-solve the wheel with the tyre force absent
+          // entirely -- the dynamics see the same zero the output reports (no
+          // phantom adhesion impulse decelerating a separating wheel).
+          fT = 0;
+          vzwNew =
+            (this.vzw[i] + (h / mus) * (-fSpringS - mus * GRAVITY + fu + csi * vzb)) /
+            (1 + (h * csi) / mus);
+        }
+      }
+      const fS = fSpringS - csi * (vzb - vzwNew);
+      Fz[i] = fT;
+      this.vzw[i] = vzwNew;
+      sumF += fS; mRoll += fS * py; mPitch += fS * pxp;
+    }
+    // Sprung-body dynamics: suspension forces + the sprung inertial roll/pitch
+    // couples (about the sprung CG, at the sprung CG height).
+    const zdd = (sumF - ms * GRAVITY) / ms;
+    const phidd = (mRoll + ms * ay * this._hs) / this._Ixx;
+    const thetadd = (mPitch + ms * ax * this._hs) / this._Iyy;
+    // Semi-implicit (symplectic) update: rates, then positions -- wheels included.
+    this.vz += h * zdd; this.z += h * this.vz;
+    this.p += h * phidd; this.phi += h * this.p;
+    this.q += h * thetadd; this.theta += h * this.q;
+    for (let i = 0; i < N; i++) this.zw[i] += h * this.vzw[i];
+    // Remember this substep's road heights for the next road-rate estimate.
+    if (roadZ) {
+      if (!this._prevRoadZ) this._prevRoadZ = new Array(N);
+      for (let i = 0; i < N; i++) this._prevRoadZ[i] = roadZ[i];
+    } else if (prev) {
+      this._prevRoadZ = null; // terrain went flat: drop the stale samples
+    }
+    return Fz;
+  }
+  get rollAngle() { return this.phi; }
+  get pitchAngle() { return this.theta; }
+  get name() { return "quarter"; }
+  get label() { return "Quarter-car (ride)"; }
+  get controls() { return QUARTER_CONTROLS; }
+}
+
 // Available chassis for the UI. COMPLIANT FIRST = default: the full 6-DOF body on
-// four corner springs (emergent load transfer + wheel-lift). Sprung is the lighter
+// four corner springs (emergent load transfer + wheel-lift). Quarter-car adds the
+// unsprung mass + vertical tyre spring per corner (real bumps, wheel hop, kerb
+// loads) -- burning in before it takes the default. Sprung is the lighter
 // roll/pitch-lag model (reduces to the rigid quasi-static loads at steady state);
-// Rigid is the instant quasi-static algebra. Both stay available.
+// Rigid is the instant quasi-static algebra. All stay available.
 export const CHASSIS = [
   { name: "compliant", label: "Compliant (springs)", make: (cfg, layout) => new SuspendedChassis(cfg, layout) },
+  { name: "quarter", label: "Quarter-car (ride)", make: (cfg, layout) => new QuarterCarChassis(cfg, layout) },
   { name: "sprung", label: "Sprung (roll/pitch)", make: (cfg) => new SprungChassis(cfg) },
   { name: "rigid", label: "Rigid (quasi-static)", make: (cfg) => new RigidChassis(cfg) },
 ];
