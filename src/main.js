@@ -37,6 +37,7 @@ const input = new Input();
 // Crash banner + timer: shown for a beat when the chassis reports its domain
 // exceeded (tipped / body into the ground), then the car resets like R.
 let crashAt = null;
+let airTime = 0; // seconds since all four tyres unloaded (the HUD's hang-time readout)
 const crashEl = document.createElement("div");
 crashEl.textContent = "CRASHED";
 crashEl.style.cssText =
@@ -653,14 +654,21 @@ function updateHud(dt = 1 / 60) {
     dctBtn.childNodes[1].textContent = tx.autoMode ? "Auto" : "Sport"; // childNodes: [dot, label-text, kbd]
   }
 
-  // Physics telemetry, handy while tuning.
+  // Physics telemetry, handy while tuning. The air line (height + hang time)
+  // appears while all four tyres are unloaded -- a live readout of the jump
+  // that doubles as a manual oracle for the flight physics.
+  const airborne = vehicle.wheels.every((w) => w.load === 0);
+  airTime = airborne ? airTime + dt : 0;
+  const airLine = airborne
+    ? `<br>air <b>${Math.max(0, vehicle.chassis.heightAboveGround).toFixed(1)}</b> m  <b>${airTime.toFixed(1)}</b> s`
+    : "";
   telemetryEl.innerHTML =
     `gear <b>${vehicle.gearLabel}</b>  rpm <b>${Math.round(vehicle.rpm)}</b><br>` +
     `fwd <b>${vehicle.localVx.toFixed(1)}</b> m/s<br>` +
     `lat <b>${vehicle.localVy.toFixed(1)}</b> m/s<br>` +
     `slip F <b>${(vehicle.slipFront * DEG).toFixed(0)}°</b> R <b>${(vehicle.slipRear * DEG).toFixed(0)}°</b><br>` +
     `rear spin <b>${vehicle.rearSlipRatio.toFixed(2)}</b><br>` +
-    `yaw <b>${(vehicle.yawRate * DEG).toFixed(0)}°/s</b>`;
+    `yaw <b>${(vehicle.yawRate * DEG).toFixed(0)}°/s</b>` + airLine;
 }
 
 // ---- fixed-timestep loop --------------------------------------------------

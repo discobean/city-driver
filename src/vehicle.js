@@ -304,11 +304,15 @@ export class Vehicle {
     // live by relayout() when a dimension changes. mass / dynamicIndex are read live.
     this.wheelBase = this.layout.wheelBase;
     this._wpos = this.layout.wheels.map((w) => w.pos); // [px forward, py left]
-    // Inertia tensor (diagonal, principal axes). Ixx (roll) and Iyy (pitch) come from
-    // a box model of the body (mean track, wheelbase, CG height); Iyy > Ixx because the
-    // wheelbase exceeds the track (a car pitches lazier than it rolls).
-    const L = this.wheelBase, W = (c.frontTrack + c.rearTrack) / 2, H = 2 * c.cgHeight;
-    const box = boxInertia(c.mass, L, W, H); // shared box model (single source); W = mean track
+    // Inertia tensor (diagonal, principal axes). Ixx (roll) and Iyy (pitch) come
+    // from a box model of the BODY -- body length (cgToFront + cgToRear), not the
+    // wheelbase: the body overhangs the axles, and the wheelbase box under-read
+    // Iyy ~2.4x (the R4 defect; this site was a missed copy of the old formula).
+    // These are the WHOLE-CAR reference values; the sprung-mass chassis variants
+    // (compliant/quarter) derive their own boxes from the sprung share -- there
+    // is deliberately no shared instance, just the shared boxInertia() formula.
+    const W = (c.frontTrack + c.rearTrack) / 2, H = 2 * c.cgHeight;
+    const box = boxInertia(c.mass, c.cgToFront + c.cgToRear, W, H);
     this.inertiaT = {
       Ixx: box.Ixx, // roll
       Iyy: box.Iyy, // pitch

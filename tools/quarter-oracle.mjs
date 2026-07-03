@@ -525,10 +525,26 @@ function measureFreq(samples, dt, tStart, tEnd) {
     for (let i = 0; i < 480 * 3; i++) ch.computeLoads(0, 0, H, null);
     return ch.domainExceeded;
   };
+  // Sustained DOWNHILL driving: descending passes the velocity qualifier by
+  // design (the body genuinely sinks), so the corner clause leans entirely on
+  // reading the ground under the CORNER correctly -- the plane-fit ground
+  // sample (a long overhang on a grade misread by grade*overhang before it,
+  // holding the bus "below ground" through every descent).
+  const downhill = (preset, V) => {
+    const v = new Vehicle(0, 0, 0);
+    if (preset) applyPreset(preset, v);
+    v.setChassis("quarter");
+    v.heading = Math.PI; // facing down the +x-rising grade
+    v.setTerrain("slope");
+    v.vx = -V; v.localVx = V; for (const w of v.wheels) w.omega = V / w.radius;
+    for (let f = 0; f < 120 * 6; f++) v.update(PHYSICS_DT, C0({ throttle: 0.2 }));
+    return v.chassis.domainExceeded;
+  };
   const parkFF = ["volvo_bus", "g63", "carrera_s_997"].filter((p) => parkedSlope(p));
   const rampFF = [["carrera_s_997", 20], ["volvo_bus", 25], [null, 30]].filter(([p, V]) => rampJump(p, V));
-  check("crash-no-false-fire-presets", parkFF.length === 0 && rampFF.length === 0 && !softDrop(),
-    `parked-on-slope + ramp-jump across bus/g63/911 + soft(rideFreq0.8) drop: ${parkFF.length + rampFF.length} false-fires (must be 0) -- the downward-velocity qualifier`);
+  const dhFF = [["volvo_bus", 8], ["volvo_bus", 25], ["carrera_s_997", 25], [null, 15]].filter(([p, V]) => downhill(p, V));
+  check("crash-no-false-fire-presets", parkFF.length === 0 && rampFF.length === 0 && dhFF.length === 0 && !softDrop(),
+    `parked-on-slope + ramp-jump + DOWNHILL drive across bus/g63/911 + soft drop: ${parkFF.length + rampFF.length + dhFF.length} false-fires (must be 0) -- velocity qualifier + corner-plane ground`);
 }
 
 process.exit(failed ? 1 : 0);

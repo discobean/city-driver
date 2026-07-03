@@ -639,10 +639,30 @@ export class QuarterCarChassis extends Chassis {
       const sph = Math.sin(this.phi), cph = Math.cos(this.phi);
       const sth = Math.sin(this.theta), cth = Math.cos(this.theta);
       const floorDrop = (this._hs - this._zClear) * cph * cth;
+      // Ground under each CORNER, not under its nearest wheel: the bumpers
+      // overhang the axles (2.7 m on the bus), so on a grade the wheel's sample
+      // is off by grade*overhang -- enough to hold a long body "below ground"
+      // through a whole downhill drive (probed: the bus false-crashed on every
+      // descent). Fit the local road PLANE through the four wheel samples
+      // (least squares; the first-order Taylor of the height field -- exact on
+      // any planar grade, the case that was failing) and evaluate it at the
+      // corner's own plan position.
+      let g0 = 0, gx = 0, gy = 0;
+      if (roadZ) {
+        let sz = 0, szx = 0, szy = 0, sx = 0, sx2 = 0, sy2 = 0;
+        for (let i = 0; i < N; i++) {
+          const px = this.pos[i][0], py = this.pos[i][1];
+          sz += roadZ[i]; szx += roadZ[i] * px; szy += roadZ[i] * py;
+          sx += px; sx2 += px * px; sy2 += py * py;
+        }
+        const det = N * sx2 - sx * sx; // py's are L/R symmetric: gy decouples
+        g0 = (sz * sx2 - sx * szx) / det;
+        gx = (N * szx - sx * sz) / det;
+        gy = szy / sy2;
+      }
       let cornerMin = Infinity, cornerVel = 0;
       for (const [px, py] of this._crashCorners) {
-        const wi = (px > 0 ? 0 : 2) + (py < 0 ? 1 : 0); // nearest wheel = local ground under the corner
-        const zr = roadZ ? roadZ[wi] : 0;
+        const zr = g0 + gx * px + gy * py; // road plane at the corner itself
         const hc = this._hs + this.z + sph * py + sth * px - floorDrop - zr;
         if (hc < cornerMin) { cornerMin = hc; cornerVel = this.vz + this.p * py + this.q * px; }
       }

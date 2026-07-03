@@ -144,12 +144,21 @@ export class RampTerrain extends Terrain {
     // is where the tyres UNLOAD and the car launches; convex never bombs.)
     this.backSlope = 0.6;
     this.R2 = 3;                                    // back-face runout arc radius
-    const xArc2 = this.R2 * this.backSlope;         // arc length (slope backSlope -> 0)
-    const arcDrop = (this.R2 * this.backSlope * this.backSlope) / 2; // height the arc absorbs
-    const xStraight = Math.max(0, (this.H - arcDrop) / this.backSlope); // straight part of the back face
+    // CLOSED construction for any H: the face enters its runout arc at slope
+    // backEntry = min(backSlope, sqrt(2H/R2)). Tall ramps get the full straight
+    // face at backSlope; a short ramp (H below what the arc alone absorbs,
+    // R2*backSlope^2/2) gets NO straight segment and a shallower arc that spans
+    // exactly H -- height and slope both reach 0 at sBottom for every H > 0.
+    // (The earlier Math.max(0,...) guard silently shipped a height STEP at the
+    // base when H < arcDrop -- the exact step-up bomb the back face exists to
+    // avoid. Derive the geometry; don't clamp it.)
+    this.backEntry = Math.min(this.backSlope, Math.sqrt((2 * this.H) / this.R2));
+    const xArc2 = this.R2 * this.backEntry;         // runout arc length (slope backEntry -> 0)
+    const arcDrop = (this.R2 * this.backEntry * this.backEntry) / 2; // height the arc absorbs
+    const xStraight = (this.H - arcDrop) / this.backEntry; // 0 exactly when the arc spans H
     this.sStraightEnd = this.sLip + xStraight;
     this.sBottom = this.sStraightEnd + xArc2;
-    this.hStraightEnd = this.H - this.backSlope * xStraight; // height where the runout arc begins
+    this.hStraightEnd = this.H - this.backEntry * xStraight; // height where the runout arc begins
     this.ox = ox; this.oy = oy;
   }
   _profile(s) {
@@ -165,11 +174,10 @@ export class RampTerrain extends Terrain {
     }
     if (s < this.sStraightEnd) {
       const x = s - this.sLip;
-      return [this.H - this.backSlope * x, -this.backSlope]; // steep straight back face
+      return [this.H - this.backEntry * x, -this.backEntry]; // steep straight back face
     }
-    const u = s - this.sStraightEnd;               // runout arc: slope eases backSlope -> 0
-    const slope = -this.backSlope + (this.backSlope / (this.R2 * this.backSlope)) * u;
-    return [this.hStraightEnd - this.backSlope * u + (u * u) / (2 * this.R2), slope];
+    const u = s - this.sStraightEnd;               // runout arc: slope eases backEntry -> 0
+    return [this.hStraightEnd - this.backEntry * u + (u * u) / (2 * this.R2), -this.backEntry + u / this.R2];
   }
   sample(x, y) {
     const s = (x - this.ox) * this.dx + (y - this.oy) * this.dy;

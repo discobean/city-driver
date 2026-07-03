@@ -112,15 +112,21 @@ check("brake-nose-down", brake.touchdownPitch < coast.touchdownPitch - 0.01,
 // bounded (no artifact spike).
 {
   const t = new RampTerrain({ x: 0, y: 0, heading: 0 });
-  let maxJump = 0, jumpAt = 0, prev = null;
+  let maxJump = 0, jumpAt = 0, prev = null, prevH = null, maxStep = 0;
   for (let s = t.sBase - 1; s < t.sBottom + 1; s += 0.01) {
-    const g = t._profile(s)[1];
-    if (prev !== null) { const j = Math.abs(g - prev); if (j > maxJump) { maxJump = j; jumpAt = s; } }
-    prev = g;
+    const [hgt, g] = t._profile(s);
+    if (prev !== null) {
+      const j = Math.abs(g - prev); if (j > maxJump) { maxJump = j; jumpAt = s; }
+      // A height STEP hides from the reported-slope sweep (both sides can report
+      // matching slopes across a discontinuity) -- finite-difference the height
+      // and bound it by the steepest reported slope over the sample distance.
+      maxStep = Math.max(maxStep, Math.abs(hgt - prevH) - Math.max(Math.abs(g), Math.abs(prev)) * 0.011);
+    }
+    prev = g; prevH = hgt;
   }
   const onlyLip = Math.abs(jumpAt - t.sLip) < 0.05;
-  check("ramp-c1-except-lip", onlyLip,
-    `only slope discontinuity is the launch lip at s=${t.sLip.toFixed(2)} (found the max jump ${maxJump.toFixed(2)} at s=${jumpAt.toFixed(2)}); the back-face base is now C1 (was a concave load bomb)`);
+  check("ramp-c1-except-lip", onlyLip && maxStep <= 0,
+    `only slope discontinuity is the launch lip at s=${t.sLip.toFixed(2)} (max slope jump ${maxJump.toFixed(2)} at s=${jumpAt.toFixed(2)}); no height step anywhere (worst excess ${maxStep.toExponential(1)} m)`);
 
   // Low-speed reverse into the back-face base: bounded, no artifact spike.
   const stat = 1300 * G / 4;
