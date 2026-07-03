@@ -169,11 +169,11 @@ const STEER_FLOOR = 0.4; // road-wheel never drops below 40% of the commanded lo
 const GYRO_GAIN = 0.35;
 const GYRO_VMIN = 1.0; // m/s -- below this there's no meaningful yaw to stabilise
 
-// Combined-slip tire curve (simplified Pacejka). Force rises to a peak at
-// normalized slip = 1, then falls toward a sliding plateau (~0.75 of peak).
-// That falloff past the peak is what lets the tires break away and slide.
-const TIRE_B = 1.83;
-const TIRE_C = 1.46;
+// Combined-slip tyre curve: per-tyre Magic-Formula shape derived from lockGrip
+// (see tyre.js `get curve`). Force rises to a peak at normalized slip = 1, then
+// falls to the tyre's own sliding plateau (= lockGrip). The legacy global
+// B=1.83/C=1.46 pair lives on as the preserved linear-range slope (CURVE_SLOPE
+// in tyre.js), so below-limit stiffness is unchanged for every compound.
 
 // Wheel layout indices.
 const FL = 0, FR = 1, RL = 2, RR = 3;
@@ -887,7 +887,10 @@ export class Vehicle {
         Fy += bsy;
         Mz += px * bsy - py * bsx;
       }
-      if (i >= RL && this.ebrakePedal > 0) mu *= 1 - this.ebrakePedal * (1 - tyre.lockGrip);
+      // (No handbrake grip cut here any more: a locked wheel's slide to its
+      // SLIDING friction level now emerges from slip state -- the deflection
+      // saturates at the curve's full-sliding slip and the per-tyre plateau
+      // (lockGrip) does the rest. One mechanism for any locked wheel.)
 
       // Peak slip points (where grip maxes out) come from the tyre's stiffness.
       // Hoisted above the deflection update so the anti-windup clamp can use them.
@@ -912,38 +915,80 @@ export class Vehicle {
       const sigY = tyre.relaxLat;
       const Vsx = w.omega * r - vFwd; // longitudinal slip speed (m/s)
       const Vsy = vLatW; // lateral slip speed (m/s)
-      // sigma*du/dt = -|V|*u + sigma*Vs  ->  u = (sigma*u + h*sigma*Vs)/(sigma+h|V|)
-      // NO PATCH, NO SHEAR: an unloaded tyre has no contact patch to wind up, so
-      // the carcass deflection releases instead of integrating slip speed -- else
-      // an airborne wheel spun by throttle stores metres of phantom deflection
-      // and fires it as a force spike at touchdown. Force-continuous: mu*N is
-      // zero on both sides of the transition.
+      // ELASTOPLASTIC carcass state (Dupont-Hayward-Armstrong return map -- the
+      // literature-standard cure for presliding drift of Dahl/LuGre-class
+      // states). The deflection u is ELASTIC STRAIN ONLY, bounded by
+      // construction on the breakaway ellipse (the deflection at the force
+      // peak); everything beyond breakaway is interface SLIP, which stores no
+      // strain and does no work on release.
+      //   1. Elastic predictor (refresh kernel):
+      //        u* = (sigma*u + h*sigma*Vs) / (sigma + h*Vref)
+      //      Vref = max(|vFwd|, |omega*r|): new rubber enters the print at the
+      //      tread speed OR the ground speed, whichever moves it. Steady states
+      //      are the TRUE slips (locked kappa = -1, spun +1, 45-deg slide = 45).
+      //   2. Regime, on the COMBINED ellipse rhoP = hypot(ux*/bx, uy*/by) -- the
+      //      patch is ONE contact carrying ONE vector friction limit (per-axis
+      //      selection would be a square yield surface with unphysical corners):
+      //      STICK (rhoP <= 1): accept the predictor; force from the state.
+      //      SLIP  (rhoP > 1): radial return -- pin the state ON the ellipse
+      //      (its direction keeps evolving continuously); force from the
+      //      INSTANTANEOUS slip: the adhesion region that carries the
+      //      relaxation length has vanished in full slide, so kinetic force
+      //      follows the current slip velocity with no lag -- and regrip is
+      //      instant, the state already sitting at breakaway.
+      //      Restick = the predictor re-entering the ellipse: the same single
+      //      test, no flags, no velocity band; it cannot chatter because the
+      //      predictor drifts inward iff the instantaneous slip is sub-peak.
+      //   3. Dead stop (Vs = 0, Vref = 0): a pure spring that holds a parked
+      //      car; a SUSTAINED shove winds through breakaway into kinetic creep.
+      //   NO PATCH, NO SHEAR: an unloaded tyre has no print to wind -- release.
+      const bx = srPeak * sigX, by = saPeak * sigY; // breakaway (peak-force) deflections
+      const uxPrev = w.ux, uyPrev = w.uy; // state rates feed the carcass hysteresis below
+      const Vref = Math.max(Vabs, Math.abs(w.omega * r));
+      let slipping = false;
       if (load === 0) {
         w.ux = 0;
         w.uy = 0;
       } else {
-        w.ux = (sigX * w.ux + h * sigX * Vsx) / (sigX + h * Vabs);
-        w.uy = (sigY * w.uy + h * sigY * Vsy) / (sigY + h * Vabs);
+        const uxp = (sigX * w.ux + h * sigX * Vsx) / (sigX + h * Vref);
+        const uyp = (sigY * w.uy + h * sigY * Vsy) / (sigY + h * Vref);
+        const rhoP = Math.hypot(uxp / bx, uyp / by);
+        if (rhoP <= 1) {
+          w.ux = uxp;
+          w.uy = uyp;
+        } else {
+          slipping = true;
+          w.ux = uxp / rhoP;
+          w.uy = uyp / rhoP;
+        }
       }
-      // Anti-windup: cap the deflection at the force the patch can hold before it
-      // fully slides (brush-model breakaway), so a held/forced stopped wheel can't
-      // wind the spring without bound.
-      const uxMax = 3 * srPeak * sigX;
-      const uyMax = 3 * saPeak * sigY;
-      w.ux = clamp(w.ux, -uxMax, uxMax);
-      w.uy = clamp(w.uy, -uyMax, uyMax);
-      // Transient slips feeding the (unchanged) force model. Steady state ->
-      // kappa = (omega*r - vFwd)/|V|, slipAngle = atan2(vLatW,|V|): identical to
-      // the old instantaneous slips, so high-speed feel is unchanged.
-      const slipAngle = Math.atan2(w.uy, sigY);
-      const kappa = w.ux / sigX;
-      w.slipAngle = slipAngle;
-      w.slipRatio = kappa;
-
-      // Normalized slip components + the combined slip magnitude rho.
-      const sx = kappa / srPeak;
-      const sy = Math.tan(slipAngle) / saPeak;
-      const rho = Math.hypot(sx, sy);
+      // Slips + normalized components, branch-consistent. STICK: from the state
+      // (steady rolling identical to the old model -- high-speed feel unchanged).
+      // SLIP: the instantaneous slips; kappa = Vsx/Vref is the classic ratio and
+      // bounded (|Vsx| <= 2*Vref by construction); slipAngle saturates at +-90
+      // deg in a non-rotating slide. rho may be Infinity there -- the curve is
+      // written Inf-safe and returns the analytic kinetic limit (= lockGrip).
+      let sx, sy, rho, dirX, dirY;
+      if (!slipping) {
+        w.slipRatio = w.ux / sigX;
+        w.slipAngle = Math.atan2(w.uy, sigY);
+        sx = w.slipRatio / srPeak;
+        sy = Math.tan(w.slipAngle) / saPeak;
+        rho = Math.hypot(sx, sy);
+        const inv = rho > 1e-5 ? 1 / rho : 0;
+        dirX = sx * inv;
+        dirY = sy * inv;
+      } else {
+        w.slipRatio = Vref > 0 ? Vsx / Vref : 0;
+        w.slipAngle = Math.atan2(Vsy, Vref);
+        const gx = Vsx / srPeak, gy = Vsy / saPeak;
+        const g = Math.hypot(gx, gy); // > 0: a zero-slip predictor cannot leave the ellipse
+        dirX = gx / g;
+        dirY = gy / g;
+        rho = Vref > 0 ? g / Vref : Infinity;
+        sx = dirX * Math.min(rho, 1e9); // finite stand-ins for downstream sign/size consumers
+        sy = dirY * Math.min(rho, 1e9);
+      }
 
       // Camber, computed BEFORE the force so helpful camber can WIDEN lateral grip
       // (raise the coefficient), not merely re-budget it. Static camber is mirrored
@@ -971,18 +1016,23 @@ export class Vehicle {
       let fLong = 0;
       let fLat = 0;
       if (rho > 1e-5) {
-        const Fmag = mu * N * Math.sin(TIRE_C * Math.atan(TIRE_B * rho));
-        fLong = ((Fmag * sx) / rho) * tyre.muLongScale;
-        fLat = ((-Fmag * sy) / rho) * muLatEff;
+        const Fmag = mu * N * tyre.curve.f(rho); // Inf-safe: f(Infinity) = lockGrip exactly
+        fLong = Fmag * dirX * tyre.muLongScale;
+        fLat = -Fmag * dirY * muLatEff;
       }
       fLat += fCam; // camber thrust
 
-      // Lateral carcass damping (hysteresis): the relaxation carcass is an UNDAMPED
-      // spring when the tyre isn't rolling, so a slide-to-stop oscillates on it.
-      // Oppose the lateral slip velocity, but only at low ROLLING speed (cornering /
-      // drifts at speed untouched). Longitudinal is left alone.
-      const dampBlend = clamp(1 - Vabs / 2, 0, 1); // full when not rolling -> 0 by 2 m/s
-      if (dampBlend > 0) fLat -= tyre.damp * N * dampBlend * Vsy;
+      // Carcass hysteresis (Kelvin-Voigt: damper parallel to the carcass spring,
+      // acting on the STATE rate). The state is elastic-only by construction now
+      // (pinned on the breakaway ellipse in full slide, where its rate ~ 0), so
+      // the damper is automatically silent in slides and live in the stick
+      // regime -- the slide-to-stop ring and parked settle it exists for.
+      // SIGNS follow each axis's spring: fLong = +k*ux -> +c*dux; fLat = -k*uy
+      // -> -c*duy (a copied minus on the longitudinal axis made an ANTI-damper
+      // that pumped the free-wheel spin mode and ate ~20% of steady lateral
+      // force through the ellipse clamp).
+      fLong += (tyre.damp * N * (w.ux - uxPrev)) / h;
+      fLat -= (tyre.damp * N * (w.uy - uyPrev)) / h;
 
       // ONE friction-envelope clamp (elliptical), against the same axes the base
       // force uses: long = muLongScale, lateral = muLatEff. Replaces the two earlier
