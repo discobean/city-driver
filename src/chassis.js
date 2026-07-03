@@ -92,6 +92,11 @@ class Chassis {
   // a future flight chassis returns real jump height.
   get heightAboveGround() { return 0; }
   wheelZ() { return 0; }
+  // TRUE when the driving model's domain has been exceeded (body into the
+  // ground / tipped past the static rollover angle) -- the GAME decides what
+  // to do (crash-reset); no physics reads this. Only chassis with vertical
+  // state can tell; the default never trips.
+  get domainExceeded() { return false; }
   get controls() { return []; }
   get name() { return ""; }
   get label() { return ""; }
@@ -180,6 +185,12 @@ const SUSPENDED_CONTROLS = [
 // are normalised to the spring, so they scale with any vehicle without per-car tuning.
 const BUMP_GAP_FRAC = 0.7;
 const BUMP_RATE = 8;
+// How long a body-box corner may sit below the local ground before it stops
+// being a scrape and becomes a wreck. A clean hard landing legitimately dips
+// the floor pan under for one bump-stop stroke (~0.15 s at 1.5 m drops); a car
+// digging a corner in while rolled, or resting on its sill, stays under.
+const CRASH_DWELL = 0.35; // s
+
 // Viscous-equivalent damping ratio of an ENGAGED bump/droop stop, on the stop's
 // own tangent stiffness. Modern stops are microcellular urethane (MCU) -- VERY
 // lossy rubber, loss factor ~0.5-0.7 => zeta ~ 0.3. This matters because a deep
@@ -342,6 +353,8 @@ export class QuarterCarChassis extends Chassis {
     this.vzw = new Array(n).fill(0); // wheel-hub vertical velocity (m/s)
     this._prevRoadZ = null; // last substep's road heights (for the road-rate term)
     this._reseat = true; // seat the wheels on the road at the next step (spawn placement)
+    this._cornerBelowT = 0; // how long a body corner has been under the local ground (s)
+    this._crashed = false; // the driving model's domain has been exceeded (game resets)
   }
   invalidateRoad() { this._prevRoadZ = null; this._reseat = true; }
   // Seat the car ON the road: wheels at their contact height, body on the plane
@@ -456,6 +469,18 @@ export class QuarterCarChassis extends Chassis {
     this._Iyy = box.Iyy;
     // Mean driven radius for the wheel-spin bookkeeping (renderer-independent).
     this._meanRw = sumRw / N;
+    // Crash-domain geometry (see the domainExceeded block in computeLoads):
+    // body-box bottom corners in the sprung-CG frame, the floor-pan height, and
+    // the per-axis quasi-static tip angles -- roll tips over the half-TRACK,
+    // pitch over the shorter CG->axle distance, both from the WHOLE-car CG
+    // height (the tip criterion is about the whole car, not the sprung body).
+    this._zClear = 0.35 * c.cgHeight; // floor-pan ground clearance (renderer's box floor)
+    this._crashCorners = [
+      [c.cgToFront - xs, c.halfWidth], [c.cgToFront - xs, -c.halfWidth],
+      [-c.cgToRear - xs, c.halfWidth], [-c.cgToRear - xs, -c.halfWidth],
+    ];
+    this._tipRoll = Math.atan(W / 2 / c.cgHeight) * 1.05; // +5% margin past the derived angle
+    this._tipPitch = Math.atan(Math.min(c.cgToFrontAxle, c.cgToRearAxle) / c.cgHeight) * 1.05;
   }
   // ax/ay: the CONTACT-force specific acceleration (per-wheel planar tyre forces
   // summed / m) -- NOT total coordinate accel. Contact forces act at ground level,
@@ -592,8 +617,42 @@ export class QuarterCarChassis extends Chassis {
     } else if (prev) {
       this._prevRoadZ = null; // terrain went flat: drop the stale samples
     }
+    // ---- Crash-domain detection (a read-only report; NO physics consumes it).
+    // The driving model's domain ends when the BODY meets the ground -- that
+    // contact regime (scraping steel, no suspension behind it) is a crash, not
+    // a fifth tyre. Two clauses:
+    //  * CORNER: any body-box bottom corner below its LOCAL ground (nearest
+    //    wheel's road sample -- never the z=0 datum, which false-fires downhill
+    //    on a slope) for longer than a clean bottoming stroke (CRASH_DWELL).
+    //    A flat hard landing dips under briefly = a scrape; a corner dug in
+    //    while rolled stays under = a wreck.
+    //  * TIP: attitude past the per-axis static tip angle WHILE any tyre still
+    //    touches -- it is a contact-line moment criterion; an airborne car at
+    //    60 deg is just rotated, nothing irreversible until contact.
+    // sin/cos (not small-angle): a boundary detector must stay honest at the
+    // angles where the linearised dynamics are already fiction.
+    {
+      const sph = Math.sin(this.phi), cph = Math.cos(this.phi);
+      const sth = Math.sin(this.theta), cth = Math.cos(this.theta);
+      const floorDrop = (this._hs - this._zClear) * cph * cth;
+      let cornerMin = Infinity;
+      for (const [px, py] of this._crashCorners) {
+        const wi = (px > 0 ? 0 : 2) + (py < 0 ? 1 : 0); // nearest wheel = local ground proxy
+        const zr = roadZ ? roadZ[wi] : 0;
+        const hc = this._hs + this.z + sph * py + sth * px - floorDrop - zr;
+        if (hc < cornerMin) cornerMin = hc;
+      }
+      this._cornerBelowT = cornerMin < 0 ? this._cornerBelowT + h : 0;
+      let anyContact = false;
+      for (let i = 0; i < N; i++) if (Fz[i] > 0) { anyContact = true; break; }
+      const tipped = anyContact &&
+        (Math.abs(this.phi) > this._tipRoll || Math.abs(this.theta) > this._tipPitch);
+      if (tipped || this._cornerBelowT > CRASH_DWELL) this._crashed = true;
+    }
     return Fz;
   }
+  // Latched until reset(): the wreck happened even if the state wanders on.
+  get domainExceeded() { return this._crashed; }
   get rollAngle() { return this.phi; }
   get pitchAngle() { return this.theta; }
   // Heights for the renderer, measured against the LOCAL ground (last road

@@ -422,4 +422,41 @@ function measureFreq(samples, dt, tStart, tEnd) {
     `0.4 m drop: car ${d04.reLeft ? "RE-LAUNCHED (trampoline)" : "stays on the ground"} after first touchdown`);
 }
 
+// ---- 12. Crash-domain boundary: fires on wrecks, never on survivable landings --
+// The domainExceeded report ends the driving model where its physics ends: body
+// into the LOCAL ground (dwell-qualified: a clean bottoming is a scrape) or
+// tipped past the per-axis static angle while in contact. Calibration: clean
+// 2 m flat drops dip a corner under for <= 0.11 s vs the 0.35 s dwell.
+{
+  const flatDrop = (hgt) => {
+    const { ch } = quarterChassis();
+    ch.computeLoads(0, 0, H, null);
+    const v0 = -Math.sqrt(2 * G * hgt);
+    ch.vz = v0; ch.vzw.fill(v0);
+    for (let i = 0; i < 480 * 5; i++) ch.computeLoads(0, 0, H, null);
+    return ch.domainExceeded;
+  };
+  check("crash-no-false-fire", !flatDrop(1.0) && !flatDrop(2.0),
+    "clean flat drops (1 m, 2 m) never trip the crash boundary (deep bottoming is a scrape, not a wreck)");
+
+  const { ch: tip } = quarterChassis();
+  tip.computeLoads(0, 0, H, null);
+  let tipAt = -1;
+  for (let i = 0; i < 480 * 4; i++) { tip.computeLoads(0, 16, H, null); if (tip.domainExceeded && tipAt < 0) tipAt = i / 480; }
+  check("crash-fires-tip", tipAt > 0 && tipAt < 2,
+    `sustained supercritical cornering trips the TIP clause at t=${tipAt.toFixed(2)} s (rollover onset now has a boundary, not a runaway)`);
+
+  const { ch: dig } = quarterChassis();
+  dig.computeLoads(0, 0, H, null);
+  dig.phi = 0.7; dig.vz = -3; dig.vzw.fill(-3); // 40 deg rolled, falling: corner digs in
+  let digAt = -1;
+  for (let i = 0; i < 480 * 4; i++) { dig.computeLoads(0, 0, H, null); if (dig.domainExceeded && digAt < 0) digAt = i / 480; }
+  check("crash-fires-dig", digAt > 0,
+    `a 40-deg rolled landing digs a body corner in -> CORNER clause fires at t=${digAt.toFixed(2)} s`);
+
+  dig.reset();
+  dig.computeLoads(0, 0, H, null);
+  check("crash-reset-clears", !dig.domainExceeded, "reset() clears the latched crash state");
+}
+
 process.exit(failed ? 1 : 0);

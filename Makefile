@@ -28,10 +28,11 @@ server: ## Run the multiplayer WebRTC server (Go, listens on :8080)
 	cd server && go run .
 
 .PHONY: test
-test: ## Replay goldens + quarter-car physics oracle + speed-bump response test
+test: ## Replay goldens + quarter physics oracle + bump response + canonical jump
 	node tools/replay.mjs
 	node tools/quarter-oracle.mjs
 	node tools/bump-test.mjs
+	node tools/jump-test.mjs
 
 .PHONY: check
 check: ## Physics invariants + preset lint on every scenario

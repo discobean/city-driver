@@ -109,11 +109,84 @@ export class BumpsTerrain extends Terrain {
   get label() { return "Speed bumps"; }
 }
 
+// A LAUNCH RAMP laid ahead of the placement pose. Panel-derived geometry: the
+// base transition is a circular arc sized by the design speed (R >= v^2/a_max,
+// 2.5 g at 20 m/s -> 18 m -- a shorter base is a multi-g bump-stop strike that
+// pitches the car into a front flip off the lip), then a straight face at a
+// modest slope (0.14: launch pitch rate ~ slope*v/L must leave the car landing
+// on its WHEELS at design speed), to H = 0.7 m. Past the lip the face drops at
+// a steep FINITE 60% grade -- NOT a height step: at speed the tyres cannot
+// track it (the launch is identical to a cliff) but crossed backwards at low
+// speed it is just a steep climb, so there is no reachable step-UP detonation
+// (a step up under a loaded wheel is a ~18x-mg physics bomb, probed).
+export class RampTerrain extends Terrain {
+  constructor(pose = {}) {
+    super();
+    const ox = pose.x ?? 0, oy = pose.y ?? 0, hdg = pose.heading ?? 0;
+    this.dx = Math.cos(hdg); this.dy = Math.sin(hdg);
+    this.halfWidth = 6;
+    this.H = 0.7;        // lip height (m)
+    this.slope = 0.14;   // face slope (launch angle ~8 deg)
+    this.R = 18;         // base-arc radius (m) -- rated 20 m/s at 2.5 g
+    this.lead = 14;      // flat approach before the base (m)
+    const xArc = this.R * this.slope;              // arc length to reach the face slope
+    const hArc = (xArc * xArc) / (2 * this.R);     // height gained by the arc
+    const xFace = (this.H - hArc) / this.slope;    // straight face length
+    this.sBase = this.lead;                        // arc starts here (along-track s)
+    this.sFace = this.sBase + xArc;
+    this.sLip = this.sFace + xFace;
+    this.sBottom = this.sLip + this.H / 0.6;       // 60% down-face back to ground
+    this.ox = ox; this.oy = oy;
+  }
+  _profile(s) {
+    // height + slope along the travel axis (piecewise C1 up to the lip)
+    if (s <= this.sBase || s >= this.sBottom) return [0, 0];
+    if (s < this.sFace) {
+      const x = s - this.sBase;
+      return [(x * x) / (2 * this.R), x / this.R]; // parabolic ~ circular base arc
+    }
+    if (s < this.sLip) {
+      const x = s - this.sFace;
+      const hArc = ((this.sFace - this.sBase) ** 2) / (2 * this.R);
+      return [hArc + this.slope * x, this.slope];
+    }
+    return [this.H - 0.6 * (s - this.sLip), -0.6]; // steep finite back face
+  }
+  sample(x, y) {
+    const s = (x - this.ox) * this.dx + (y - this.oy) * this.dy;
+    const perp = -(x - this.ox) * this.dy + (y - this.oy) * this.dx;
+    if (Math.abs(perp) >= this.halfWidth) return { height: 0, normal: UP, mu: 1 };
+    const [height, g] = this._profile(s);
+    if (g === 0) return { height, normal: UP, mu: 1 };
+    const nx = -g * this.dx, ny = -g * this.dy, nz = 1;
+    const inv = 1 / Math.hypot(nx, ny, nz);
+    return { height, normal: [nx * inv, ny * inv, nz * inv], mu: 1 };
+  }
+  // Rendered as sampled strips (reuses the bump renderer contract: a strip per
+  // profile segment, crest brightness from height; the lip gets the yellow line).
+  get visualBumps() {
+    const strips = [];
+    const step = 1.2;
+    for (let s = this.sBase; s < this.sBottom; s += step) {
+      const [h] = this._profile(s + step / 2);
+      if (h <= 0.005) continue;
+      strips.push({
+        cx: this.ox + (s + step / 2) * this.dx, cy: this.oy + (s + step / 2) * this.dy,
+        H: h, dx: this.dx, dy: this.dy, halfLen: step / 2 + 0.05, halfWidth: this.halfWidth,
+      });
+    }
+    return strips;
+  }
+  get name() { return "ramp"; }
+  get label() { return "Launch ramp"; }
+}
+
 export const TERRAINS = [
   { name: "flat", label: "Flat", make: () => new FlatTerrain() },
   { name: "slope", label: "Slope", make: () => new SlopeTerrain() },
   { name: "ice", label: "Ice patch", make: () => new IcePatchTerrain() },
   { name: "bumps", label: "Speed bumps", make: (pose) => new BumpsTerrain(pose) },
+  { name: "ramp", label: "Launch ramp", make: (pose) => new RampTerrain(pose) },
 ];
 
 // pose = { x, y, heading } places pose-relative terrain (the bumps) ahead of the

@@ -33,6 +33,17 @@ const helpEl = document.getElementById("help");
 const vehicle = new Vehicle(start.x, start.y, start.heading);
 const camera = new Camera();
 const input = new Input();
+
+// Crash banner + timer: shown for a beat when the chassis reports its domain
+// exceeded (tipped / body into the ground), then the car resets like R.
+let crashAt = null;
+const crashEl = document.createElement("div");
+crashEl.textContent = "CRASHED";
+crashEl.style.cssText =
+  "display:none;position:fixed;top:38%;left:50%;transform:translate(-50%,-50%);" +
+  "font:700 42px/1 system-ui,sans-serif;letter-spacing:0.18em;color:#ff5a48;" +
+  "text-shadow:0 2px 18px rgba(0,0,0,0.6);z-index:40;pointer-events:none;";
+document.body.appendChild(crashEl);
 const renderer = new Renderer();
 const engineAudio = new EngineAudio();
 
@@ -678,11 +689,34 @@ function frame(now) {
     vehicle.reset(start.x, start.y, start.heading);
     skids.length = 0;
     prevWheel.fill(null);
+    crashAt = null;
+    crashEl.style.display = "none";
   }
 
+  // Crash-reset: the chassis reports when the DRIVING model's domain ended --
+  // body into the ground, or tipped past the static rollover angle while in
+  // contact. Show the wreck for a beat (the player should see what happened),
+  // then reset exactly like the R key.
+  if (vehicle.chassis.domainExceeded && crashAt === null) {
+    crashAt = now;
+    crashEl.style.display = "block";
+  }
+  if (crashAt !== null && now - crashAt > 900) {
+    vehicle.reset(start.x, start.y, start.heading);
+    skids.length = 0;
+    prevWheel.fill(null);
+    crashAt = null;
+    crashEl.style.display = "none";
+  }
+
+  // During the crash beat the physics is FROZEN: the chassis has declared its
+  // own domain exceeded, so integrating further only produces garbage -- the
+  // roll/heave runaway keeps running and the body visibly sails away from its
+  // wheels. Freeze-frame the wreck at the moment the model stopped being true,
+  // show it for the beat, then reset.
   let steps = 0;
   while (acc >= PHYSICS_DT && steps < 8) {
-    vehicle.update(PHYSICS_DT, controls);
+    if (crashAt === null) vehicle.update(PHYSICS_DT, controls);
     acc -= PHYSICS_DT;
     steps++;
   }

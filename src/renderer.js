@@ -241,9 +241,15 @@ export class Renderer {
     const lift = ch.heightAboveGround || 0;
     const cosH = Math.cos(v.heading), sinH = Math.sin(v.heading);
     // Box proportions from the CG height (data-driven: a bus is tall, a car low).
-    const hRot = cfg.cgHeight;            // rotate about the CG height
     const zRoof = 2.4 * cfg.cgHeight;     // roof line
     const zClear = 0.35 * cfg.cgHeight;   // floor pan / ground clearance
+    // Rotation pivot = the FLOOR plane, not the CG: in the physics, roll/pitch
+    // only redistribute corner HEIGHTS -- the body's plan position never shifts.
+    // Pivoting at CG height made the floor swing sideways off the wheels as the
+    // car leaned (worst on tall vehicles); pivoting at the floor tilts the box
+    // from the ground up, floor glued over the wheelbase, roof leaning out --
+    // which is exactly what the model's corner heights describe.
+    const hRot = zClear;
     const cph = Math.cos(roll), sph = Math.sin(roll);
     const cth = Math.cos(pitch), sth = Math.sin(pitch);
     // Body point (bx forward, by left, bz up-from-ground) -> screen (world) xy.

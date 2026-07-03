@@ -119,6 +119,12 @@ const SCENARIOS = [
   // corner roadZ -> tyre-load spike + wheel-lift) into a byte-identical trace.
   { name: "quarter_bumps", file: "golden-quarter-bumps.json", setup: (v) => {
       v.setChassis("quarter"); v.setTerrain("bumps"); } },
+  // The launch ramp: the WOT launch phase reaches the ramp at ~14 m/s and hops it
+  // -- bakes launch, flight (rolling-resistance-free coast, spin conservation)
+  // and the wheel landing into a byte-identical trace. The precise 20 m/s
+  // canonical gates live in tools/jump-test.mjs.
+  { name: "quarter_ramp", file: "golden-quarter-ramp.json", setup: (v) => {
+      v.setChassis("quarter"); v.setTerrain("ramp"); } },
   // The bus on the quarter chassis, sitting at idle then pulling away: the heavy-preset
   // path (300 kg corners, 1.8 MN/m tyres -- where an explicit damper would diverge) plus
   // the idle/creep drive cycle on the new load model.
