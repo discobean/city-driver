@@ -130,16 +130,30 @@ export class RampTerrain extends Terrain {
     this.R = 18;         // base-arc radius (m) -- rated 20 m/s at 2.5 g
     this.lead = 14;      // flat approach before the base (m)
     const xArc = this.R * this.slope;              // arc length to reach the face slope
-    const hArc = (xArc * xArc) / (2 * this.R);     // height gained by the arc
-    const xFace = (this.H - hArc) / this.slope;    // straight face length
-    this.sBase = this.lead;                        // arc starts here (along-track s)
+    this.hArc = (xArc * xArc) / (2 * this.R);      // height gained by the base arc
+    const xFace = (this.H - this.hArc) / this.slope; // straight launch-face length
+    this.sBase = this.lead;                        // base arc starts here (along-track s)
     this.sFace = this.sBase + xArc;
-    this.sLip = this.sFace + xFace;
-    this.sBottom = this.sLip + this.H / 0.6;       // 60% down-face back to ground
+    this.sLip = this.sFace + xFace;                // launch lip (kept sharp/convex: the jump)
+    // Back face: a steep drop that RUNS OUT smoothly to the ground. The base of
+    // the back face was a concave slope KINK (-0.6 -> 0 in one step) -- crossing
+    // it (reversing into the ramp, or a low-speed creep down the face) demanded
+    // an instant V*0.6 downward tyre velocity -> a peak load spike scaling with
+    // speed (22x at 20 m/s, probed). Arc the base like the launch base so the
+    // slope is C1 at the ground too. (The lip stays a sharp convex kink -- that
+    // is where the tyres UNLOAD and the car launches; convex never bombs.)
+    this.backSlope = 0.6;
+    this.R2 = 3;                                    // back-face runout arc radius
+    const xArc2 = this.R2 * this.backSlope;         // arc length (slope backSlope -> 0)
+    const arcDrop = (this.R2 * this.backSlope * this.backSlope) / 2; // height the arc absorbs
+    const xStraight = Math.max(0, (this.H - arcDrop) / this.backSlope); // straight part of the back face
+    this.sStraightEnd = this.sLip + xStraight;
+    this.sBottom = this.sStraightEnd + xArc2;
+    this.hStraightEnd = this.H - this.backSlope * xStraight; // height where the runout arc begins
     this.ox = ox; this.oy = oy;
   }
   _profile(s) {
-    // height + slope along the travel axis (piecewise C1 up to the lip)
+    // height + slope along the travel axis (C1 everywhere except the sharp launch lip)
     if (s <= this.sBase || s >= this.sBottom) return [0, 0];
     if (s < this.sFace) {
       const x = s - this.sBase;
@@ -147,10 +161,15 @@ export class RampTerrain extends Terrain {
     }
     if (s < this.sLip) {
       const x = s - this.sFace;
-      const hArc = ((this.sFace - this.sBase) ** 2) / (2 * this.R);
-      return [hArc + this.slope * x, this.slope];
+      return [this.hArc + this.slope * x, this.slope]; // straight launch face
     }
-    return [this.H - 0.6 * (s - this.sLip), -0.6]; // steep finite back face
+    if (s < this.sStraightEnd) {
+      const x = s - this.sLip;
+      return [this.H - this.backSlope * x, -this.backSlope]; // steep straight back face
+    }
+    const u = s - this.sStraightEnd;               // runout arc: slope eases backSlope -> 0
+    const slope = -this.backSlope + (this.backSlope / (this.R2 * this.backSlope)) * u;
+    return [this.hStraightEnd - this.backSlope * u + (u * u) / (2 * this.R2), slope];
   }
   sample(x, y) {
     const s = (x - this.ox) * this.dx + (y - this.oy) * this.dy;
@@ -162,17 +181,21 @@ export class RampTerrain extends Terrain {
     const inv = 1 / Math.hypot(nx, ny, nz);
     return { height, normal: [nx * inv, ny * inv, nz * inv], mu: 1 };
   }
-  // Rendered as sampled strips (reuses the bump renderer contract: a strip per
-  // profile segment, crest brightness from height; the lip gets the yellow line).
+  // Rendered as sampled strips (reuses the bump renderer contract). Height alone
+  // saturates the crest brightness near the top, so the LAUNCH face and the DROP
+  // read the same -- each strip carries `face` ('up' | 'lip' | 'down') so the
+  // renderer can brighten the climb, mark the lip, and darken the drop.
   get visualBumps() {
     const strips = [];
     const step = 1.2;
     for (let s = this.sBase; s < this.sBottom; s += step) {
-      const [h] = this._profile(s + step / 2);
+      const mid = s + step / 2;
+      const [h] = this._profile(mid);
       if (h <= 0.005) continue;
+      const face = mid < this.sLip - step / 2 ? "up" : mid < this.sLip + step / 2 ? "lip" : "down";
       strips.push({
-        cx: this.ox + (s + step / 2) * this.dx, cy: this.oy + (s + step / 2) * this.dy,
-        H: h, dx: this.dx, dy: this.dy, halfLen: step / 2 + 0.05, halfWidth: this.halfWidth,
+        cx: this.ox + mid * this.dx, cy: this.oy + mid * this.dy,
+        H: h, dx: this.dx, dy: this.dy, halfLen: step / 2 + 0.05, halfWidth: this.halfWidth, face,
       });
     }
     return strips;

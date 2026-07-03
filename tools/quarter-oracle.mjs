@@ -14,6 +14,7 @@
 
 import { Vehicle } from "../src/vehicle.js";
 import { PHYSICS_DT } from "../src/config.js";
+import { applyPreset } from "../src/presets.js";
 
 const H = PHYSICS_DT / 4; // the integrator substep the Vehicle actually uses
 const G = 9.81;
@@ -379,6 +380,29 @@ function measureFreq(samples, dt, tStart, tEnd) {
   // carries nose-up squat from the on-ground launch that preceded the fall).
   check("brake-nose-down", dBody < 0 && v.pitchAngle - pitchBefore < -1e-3,
     `in-air brake pulse rotates the nose DOWN: d(pitch)=${((v.pitchAngle - pitchBefore) * 57.3).toFixed(2)} deg over 0.5 s, d(body L)=${dBody.toFixed(1)} (rally jump control, correct sign)`);
+
+  // DOCUMENTED CEILING (verification-panel finding): at real jump speed the
+  // closure degrades from ~9% to ~30% because a brake pulse also PUMPS the wheels
+  // vertically through the droop-stop coupling, and that wheel vertical angular
+  // momentum about the CG is untracked. The SIGN is always right and the rotation
+  // stays bounded -- it is a fidelity limit, not a leak: recorded so nobody reads
+  // the single low-speed 9% as the whole story. Max in-air pitch authority is
+  // L_wheel/Iyy ~ 13 deg/s (dumping all spin), honestly modest for rally control.
+  {
+    const v2 = new Vehicle(0, 0, 0); v2.setChassis("quarter");
+    const shallow = { flat: false, name: "hole", label: "hole", sample: () => ({ height: -30, normal: [0, 0, 1], mu: 1 }) };
+    for (let f = 0; f < 600; f++) v2.update(PHYSICS_DT, C({ throttle: 1 })); // build to ~20+ m/s, spin wheels
+    v2.terrain = shallow;
+    for (let f = 0; f < 48; f++) v2.update(PHYSICS_DT, C());
+    const q0b = v2.chassis.q ?? 0, spin0b = v2.wheels.reduce((s, w, i) => s + v2.tyres[i].inertia * w.omega, 0);
+    const pB = v2.pitchAngle;
+    for (let f = 0; f < 60; f++) v2.update(PHYSICS_DT, C({ brake: 1 }));
+    const dB = v2.chassis._Iyy * ((v2.chassis.q ?? 0) - q0b);
+    const dW = v2.wheels.reduce((s, w, i) => s + v2.tyres[i].inertia * w.omega, 0) - spin0b;
+    const closure = Math.abs(dB - dW) / Math.abs(dW);
+    check("air-momentum-ceiling", v2.speed > 18 && v2.pitchAngle - pB < 0 && closure < 0.45,
+      `@${v2.speed.toFixed(0)} m/s: brake still pitches nose down (sign OK), closure ${(closure * 100).toFixed(0)}% (degrades from ~9% via untracked wheel-vertical L -- bounded fidelity limit, on record)`);
+  }
 }
 
 // ---- 11. Landing does not trampoline: stop hysteresis eats the stroke ----------
@@ -420,6 +444,21 @@ function measureFreq(samples, dt, tStart, tEnd) {
     `1 m drop: first hop apex ${(d1.apex * 100).toFixed(1)} cm (e^2 ${(d1.apex / 1.0).toFixed(3)} < 0.25), second ${(d1.apex2 * 100).toFixed(1)} cm (< 5 cm: no trampoline; elastic stops gave 36 cm repeated)`);
   check("landing-stays-down", !d04.reLeft,
     `0.4 m drop: car ${d04.reLeft ? "RE-LAUNCHED (trampoline)" : "stays on the ground"} after first touchdown`);
+
+  // DOCUMENTED CEILING (verification-panel finding): restitution rises with drop
+  // severity -- the deep-stroke tyre spring is nearly lossless in this model, so
+  // hard landings bounce more, not less (the physically wrong sign, un-modelled
+  // tyre carcass hysteresis). It is a bounded, CONVERGING single/double hop, not
+  // an instability or a limit cycle -- what must hold: the bounce always DECAYS
+  // (each flight lower than the last) and the drop energy is mostly absorbed
+  // (e^2 < 0.5) even at a 3 m slam. Beyond ~1.5 m drops / ~25 m/s jumps the car
+  // hops twice before settling; that is the honest ceiling of the no-trampoline
+  // guarantee, recorded here rather than papered over.
+  const heights = [1.5, 2.0, 3.0];
+  const sweep = heights.map((h) => ({ h, ...drop(h) }));
+  const converges = sweep.every((d) => d.apex2 < d.apex && d.apex / d.h < 0.5);
+  check("landing-ceiling", converges,
+    `hard drops converge (each hop < the last, e^2 < 0.5): ${sweep.map((d) => `${d.h}m e^2=${(d.apex / d.h).toFixed(2)}/${d.hops}hop`).join(", ")} -- above ~1.5 m the car hops twice then settles (documented tyre-hysteresis ceiling)`);
 }
 
 // ---- 12. Crash-domain boundary: fires on wrecks, never on survivable landings --
@@ -457,6 +496,39 @@ function measureFreq(samples, dt, tStart, tEnd) {
   dig.reset();
   dig.computeLoads(0, 0, H, null);
   check("crash-reset-clears", !dig.domainExceeded, "reset() clears the latched crash state");
+
+  // FULL-VEHICLE sweep across presets + the SOFT/HEAVY suspension ends -- the
+  // regime that false-fired before the downward-velocity qualifier: a long body
+  // parked on a slope dips its overhang below the wheel's road sample though it
+  // is not moving, and a soft/heavy car bottoms deep-but-clean on a hard landing.
+  // Neither is a wreck; the boundary must stay silent through both.
+  const C0 = (o = {}) => ({ throttle: 0, brake: 0, steer: 0, ebrake: false, clutch: false, shiftUp: false, shiftDown: false, ...o });
+  const parkedSlope = (preset) => {
+    const v = new Vehicle(0, 0, 0);
+    if (preset) applyPreset(preset, v);
+    v.setChassis("quarter"); v.setTerrain("slope");
+    for (let f = 0; f < 120 * 4; f++) v.update(PHYSICS_DT, C0({ ebrake: true }));
+    return v.chassis.domainExceeded;
+  };
+  const rampJump = (preset, V) => {
+    const v = new Vehicle(0, 0, 0);
+    if (preset) applyPreset(preset, v);
+    v.setChassis("quarter"); v.setTerrain("ramp");
+    v.vx = V; v.localVx = V; for (const w of v.wheels) w.omega = V / w.radius;
+    for (let f = 0; f < 120 * 5; f++) v.update(PHYSICS_DT, C0({ throttle: 0.3 }));
+    return v.chassis.domainExceeded;
+  };
+  const softDrop = () => {
+    const v = new Vehicle(0, 0, 0); v.cfg.rideFreq = 0.8; v.setChassis("quarter");
+    const ch = v.chassis; ch.computeLoads(0, 0, H, null);
+    const v0 = -Math.sqrt(2 * G * 1.0); ch.vz = v0; ch.vzw.fill(v0);
+    for (let i = 0; i < 480 * 3; i++) ch.computeLoads(0, 0, H, null);
+    return ch.domainExceeded;
+  };
+  const parkFF = ["volvo_bus", "g63", "carrera_s_997"].filter((p) => parkedSlope(p));
+  const rampFF = [["carrera_s_997", 20], ["volvo_bus", 25], [null, 30]].filter(([p, V]) => rampJump(p, V));
+  check("crash-no-false-fire-presets", parkFF.length === 0 && rampFF.length === 0 && !softDrop(),
+    `parked-on-slope + ramp-jump across bus/g63/911 + soft(rideFreq0.8) drop: ${parkFF.length + rampFF.length} false-fires (must be 0) -- the downward-velocity qualifier`);
 }
 
 process.exit(failed ? 1 : 0);

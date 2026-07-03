@@ -190,6 +190,10 @@ const BUMP_RATE = 8;
 // the floor pan under for one bump-stop stroke (~0.15 s at 1.5 m drops); a car
 // digging a corner in while rolled, or resting on its sill, stays under.
 const CRASH_DWELL = 0.35; // s
+// A corner must be sinking at least this fast (m/s, down) for its time-below to
+// count toward a wreck -- a parked or rebounding corner that is merely low is a
+// scrape, not a crash (see the domainExceeded block).
+const CRASH_SINK = -0.4; // m/s
 
 // Viscous-equivalent damping ratio of an ENGAGED bump/droop stop, on the stop's
 // own tangent stiffness. Modern stops are microcellular urethane (MCU) -- VERY
@@ -635,14 +639,23 @@ export class QuarterCarChassis extends Chassis {
       const sph = Math.sin(this.phi), cph = Math.cos(this.phi);
       const sth = Math.sin(this.theta), cth = Math.cos(this.theta);
       const floorDrop = (this._hs - this._zClear) * cph * cth;
-      let cornerMin = Infinity;
+      let cornerMin = Infinity, cornerVel = 0;
       for (const [px, py] of this._crashCorners) {
-        const wi = (px > 0 ? 0 : 2) + (py < 0 ? 1 : 0); // nearest wheel = local ground proxy
+        const wi = (px > 0 ? 0 : 2) + (py < 0 ? 1 : 0); // nearest wheel = local ground under the corner
         const zr = roadZ ? roadZ[wi] : 0;
         const hc = this._hs + this.z + sph * py + sth * px - floorDrop - zr;
-        if (hc < cornerMin) cornerMin = hc;
+        if (hc < cornerMin) { cornerMin = hc; cornerVel = this.vz + this.p * py + this.q * px; }
       }
-      this._cornerBelowT = cornerMin < 0 ? this._cornerBelowT + h : 0;
+      // A corner being DRIVEN into the ground is a wreck; a corner that is merely
+      // LOW is a scrape. Two non-wreck ways to sit low that must NOT count (both
+      // probed as false-fires): a long body PARKED on a slope (its overhang dips
+      // below the wheel's road sample though the ground under the corner is
+      // higher -- but it isn't moving), and a soft/heavy car momentarily bottoming
+      // a hard-but-clean landing (deep, but rebounding). Both are distinguished
+      // from a dig by the corner's DOWNWARD velocity: only accumulate the dwell
+      // while the lowest corner is genuinely sinking. This is R5's specified
+      // qualifier (dwell + downward velocity); the first cut shipped dwell only.
+      this._cornerBelowT = (cornerMin < 0 && cornerVel < CRASH_SINK) ? this._cornerBelowT + h : 0;
       let anyContact = false;
       for (let i = 0; i < N; i++) if (Fz[i] > 0) { anyContact = true; break; }
       const tipped = anyContact &&

@@ -54,17 +54,28 @@ export class Renderer {
       ctx.translate(b.cx, b.cy);
       ctx.rotate(Math.atan2(b.dy, b.dx)); // local +x = along travel, crest at x=0
       // Raised band: fades in from the ground at the flanks, brightest at the crest;
-      // crest brightness tracks height (3 cm -> subtle, 12 cm -> bold).
+      // crest brightness tracks height (3 cm -> subtle, 12 cm -> bold). A ramp's
+      // DROP side (face='down') is shaded dark (a face in shadow) and its climb is
+      // lightened, so the launch face, the lip, and the drop read distinctly
+      // instead of saturating to one flat band; plain bumps have no `face`.
       const crest = Math.min(0.82, 0.22 + b.H * 4.8);
+      const down = b.face === "down";
+      const light = down ? "70,76,86" : b.face === "up" ? "220,224,232" : "206,210,218";
       const g = ctx.createLinearGradient(-L, 0, L, 0);
       g.addColorStop(0.0, "rgba(120,128,138,0)");
-      g.addColorStop(0.5, `rgba(206,210,218,${crest})`);
+      g.addColorStop(0.5, `rgba(${light},${down ? Math.min(0.7, 0.3 + b.H * 3) : crest})`);
       g.addColorStop(1.0, "rgba(120,128,138,0)");
       ctx.fillStyle = g;
       ctx.fillRect(-L, -W, 2 * L, 2 * W);
-      // Yellow crest stripe (also height-scaled), the "aim here" line.
-      ctx.fillStyle = `rgba(245,225,120,${Math.min(0.9, 0.35 + b.H * 4)})`;
-      ctx.fillRect(-0.07, -W, 0.14, 2 * W);
+      // Yellow line: a bold "launch here" bar at the lip, a thin crest line on a
+      // plain bump, nothing on the ramp's climb/drop bands (they're not aim lines).
+      if (b.face === "lip") {
+        ctx.fillStyle = "rgba(255,214,90,0.95)";
+        ctx.fillRect(-0.14, -W, 0.28, 2 * W);
+      } else if (!b.face) {
+        ctx.fillStyle = `rgba(245,225,120,${Math.min(0.9, 0.35 + b.H * 4)})`;
+        ctx.fillRect(-0.07, -W, 0.14, 2 * W);
+      }
       ctx.restore();
     }
   }

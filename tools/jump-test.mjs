@@ -9,6 +9,7 @@
 //   node tools/jump-test.mjs        exit 1 on any failed gate
 
 import { Vehicle } from "../src/vehicle.js";
+import { RampTerrain } from "../src/terrain.js";
 import { PHYSICS_DT } from "../src/config.js";
 
 const G = 9.81;
@@ -101,6 +102,39 @@ check("brake-nose-down", brake.touchdownPitch < coast.touchdownPitch - 0.01,
   }
   check("cg-ballistic", samples.length > 30 && worst < 0.05,
     `system CG falls at g during flight: worst |accel+g| = ${worst.toExponential(1)} m/s^2 over ${samples.length} frames`);
+}
+
+// The ramp profile must be C1 everywhere EXCEPT the launch lip -- the base of the
+// back face was a concave slope KINK that bombed the tyre with a V-scaling load
+// spike (a math discontinuity, not real physics) when crossed. Assert the only
+// slope discontinuity is the convex lip (where tyres unload = the launch, which
+// never bombs), and that a low-speed reverse crossing of the back-face base is
+// bounded (no artifact spike).
+{
+  const t = new RampTerrain({ x: 0, y: 0, heading: 0 });
+  let maxJump = 0, jumpAt = 0, prev = null;
+  for (let s = t.sBase - 1; s < t.sBottom + 1; s += 0.01) {
+    const g = t._profile(s)[1];
+    if (prev !== null) { const j = Math.abs(g - prev); if (j > maxJump) { maxJump = j; jumpAt = s; } }
+    prev = g;
+  }
+  const onlyLip = Math.abs(jumpAt - t.sLip) < 0.05;
+  check("ramp-c1-except-lip", onlyLip,
+    `only slope discontinuity is the launch lip at s=${t.sLip.toFixed(2)} (found the max jump ${maxJump.toFixed(2)} at s=${jumpAt.toFixed(2)}); the back-face base is now C1 (was a concave load bomb)`);
+
+  // Low-speed reverse into the back-face base: bounded, no artifact spike.
+  const stat = 1300 * G / 4;
+  const revPeak = (V) => {
+    const v = new Vehicle(0, 0, 0); v.setChassis("quarter"); v.terrain = t;
+    v.x = t.sBottom + 3; v.heading = Math.PI; v.vx = -V; v.localVx = V;
+    for (const w of v.wheels) w.omega = V / w.radius;
+    let peak = 0;
+    for (let f = 0; f < 480; f++) { v.update(PHYSICS_DT, C({ throttle: 0.2 })); for (const w of v.wheels) peak = Math.max(peak, w.load); if (v.x < t.sBottom - 1) break; }
+    return peak / stat;
+  };
+  const p5 = revPeak(5);
+  check("ramp-backface-base-sane", p5 < 6,
+    `reverse into the back-face base at 5 m/s peaks ${p5.toFixed(1)}x static (< 6x -- the concave-kink artifact is gone; a fast reverse into the steep face is real physics the crash boundary catches)`);
 }
 
 process.exit(failed ? 1 : 0);
