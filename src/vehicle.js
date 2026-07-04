@@ -513,7 +513,7 @@ export class Vehicle {
     this.chassis.reset();
     for (const w of this.wheels) {
       w.omega = w.slipRatio = w.slipAngle = w.spin = 0;
-      w.slipSpeed = w.fLong = w.fLat = 0;
+      w.slipSpeed = w.slidePower = w.fLong = w.fLat = 0;
       w.ux = w.uy = 0;
       w.mAlign = 0;
     }
@@ -1071,6 +1071,11 @@ export class Vehicle {
 
       // Contact-patch sliding speed drives skid darkness; rho drives wheel tint.
       w.slipSpeed = Math.hypot(w.omega * r - vFwd, vLatW);
+      // Rubber deposition rate = frictional power dissipated by a SLIDING patch
+      // (|F|*Vs, watts). Zero in stick -- a rolling patch carries force
+      // elastically and abrades nothing -- and zero at zero load, because the
+      // force is: an airborne wheel can spin freely without painting the road.
+      w.slidePower = slipping ? Math.hypot(fLong, fLat) * w.slipSpeed : 0;
       w.spin = Math.min(1, rho);
       w.fLong = fLong;
       w.fLat = fLat;

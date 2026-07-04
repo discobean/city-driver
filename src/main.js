@@ -522,11 +522,14 @@ const tweaks = createTweakPanel(vehicle, engineAudio);
 // Exposed for debugging / tuning in the console.
 window.__game = { vehicle, camera, input, tweaks, inputDisplay, rpmGauge, engineAudio, ctx, renderer, mp, get skids() { return skids; } };
 
-// Skid marks: ring buffer of segments. Each wheel lays rubber whenever its
-// contact patch is actually sliding; the faster the slide, the darker the mark.
+// Skid marks: ring buffer of segments. The tyre model decides when rubber is
+// laid: marks come from the frictional power a SLIDING contact patch dissipates
+// (w.slidePower = |F|*Vs), normalised by the car's static corner load so the
+// thresholds read as m/s-of-slide at nominal load in every car. A gripping
+// (stick) patch or an unloaded (airborne) wheel dissipates nothing -> no mark.
 const SKID_MAX = 2600;
-const SKID_MIN_SLIP = 2.0; // m/s of contact sliding before a mark appears
-const SKID_FULL_SLIP = 14; // m/s for a full-darkness mark
+const SKID_MIN_SLIP = 2.0; // load-weighted slide m/s before a mark appears
+const SKID_FULL_SLIP = 14; // load-weighted slide m/s for a full-darkness mark
 const skids = [];
 const prevWheel = [null, null, null, null];
 
@@ -560,12 +563,14 @@ canvas.addEventListener(
 );
 
 // ---- skid marks -----------------------------------------------------------
-// Lay a mark under any wheel whose contact patch is sliding; darkness scales
-// with how fast it slides (spin, lockup, or lateral slide all count).
+// Lay a mark under any wheel whose contact patch is actually sliding (spin,
+// lockup, or lateral slide); darkness scales with the frictional power the
+// slide dissipates, so light wheels fade the mark and airborne wheels lay none.
 function updateSkids() {
   const fresh = []; // segments laid this frame (also handed to multiplayer to relay)
+  const N0 = (vehicle.cfg.mass * 9.81) / 4; // static corner load (N)
   for (let i = 0; i < 4; i++) {
-    const ss = vehicle.wheels[i].slipSpeed;
+    const ss = vehicle.wheels[i].slidePower / N0; // load-weighted slide speed (m/s)
     const pos = vehicle.wheelWorldPos(i);
     if (ss > SKID_MIN_SLIP && prevWheel[i]) {
       const a = Math.max(
