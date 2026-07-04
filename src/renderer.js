@@ -374,24 +374,37 @@ export class Renderer {
     ctx.fill();
 
     // ---- Per-wheel force vectors (ground plane, car-rotated frame).
-    if (showForces) {
-      ctx.save();
-      ctx.translate(v.x, v.y);
-      ctx.rotate(v.heading);
-      const SCALE = 0.0013; // metres of arrow per newton
-      for (const lw of v.layout.wheels) {
-        const w = v.wheels[lw.index];
-        if (!w) continue;
-        const [px, py] = lw.pos;
-        const cd = Math.cos(w.steer);
-        const sd = Math.sin(w.steer);
-        // longitudinal (drive/brake) force along the wheel heading
-        this._forceArrow(ctx, px, py, w.fLong * cd * SCALE, w.fLong * sd * SCALE, COLORS.forceLong);
-        // lateral (cornering) force perpendicular to the wheel
-        this._forceArrow(ctx, px, py, -w.fLat * sd * SCALE, w.fLat * cd * SCALE, COLORS.forceLat);
-      }
-      ctx.restore();
+    if (showForces) this._drawForces(ctx, v);
+  }
+
+  // Per-wheel tyre-force arrows (ground plane). Public via drawOverlays so the
+  // WebGL scene path can reuse them on the transparent 2D overlay.
+  _drawForces(ctx, v) {
+    ctx.save();
+    ctx.translate(v.x, v.y);
+    ctx.rotate(v.heading);
+    const SCALE = 0.0013; // metres of arrow per newton
+    for (const lw of v.layout.wheels) {
+      const w = v.wheels[lw.index];
+      if (!w) continue;
+      const [px, py] = lw.pos;
+      const cd = Math.cos(w.steer);
+      const sd = Math.sin(w.steer);
+      // longitudinal (drive/brake) force along the wheel heading
+      this._forceArrow(ctx, px, py, w.fLong * cd * SCALE, w.fLong * sd * SCALE, COLORS.forceLong);
+      // lateral (cornering) force perpendicular to the wheel
+      this._forceArrow(ctx, px, py, -w.fLat * sd * SCALE, w.fLat * cd * SCALE, COLORS.forceLat);
     }
+    ctx.restore();
+  }
+
+  // Debug overlays only (no car): velocity vector + per-wheel force arrows.
+  // Used when the WebGL renderer draws the scene and the 2D canvas is just a
+  // transparent overlay -- both are ground-plane, so the overlay's camera
+  // transform keeps them registered with the GL scene.
+  drawOverlays(ctx, vehicle, showForces = false, showVelocity = true) {
+    if (showVelocity) this._drawVelocity(ctx, vehicle);
+    if (showForces) this._drawForces(ctx, vehicle);
   }
 
   _quad(ctx, pts) {

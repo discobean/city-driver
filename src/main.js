@@ -10,6 +10,7 @@ import { createTweakPanel } from "./tweaks.js";
 import { EngineAudio } from "./engineAudio.js";
 import monzaTrack from "./tracks/monza.json";
 import { Multiplayer } from "./mp/index.js";
+import { GLRenderer } from "./gl/renderer.js";
 
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
@@ -47,6 +48,20 @@ crashEl.style.cssText =
 document.body.appendChild(crashEl);
 const renderer = new Renderer();
 const engineAudio = new EngineAudio();
+
+// WebGL scene renderer (true 3D, per-pixel z-buffer occlusion). The 2D canvas
+// stays on top as a transparent overlay (debug vectors, edge arrows, input).
+// `?r2d` forces the legacy all-canvas path; construction failure falls back.
+let gl = null;
+if (!new URLSearchParams(location.search).has("r2d")) {
+  try {
+    gl = new GLRenderer(document.getElementById("game"), canvas);
+    gl.setTrack(track);
+  } catch (e) {
+    console.warn("WebGL unavailable -- falling back to the 2D canvas renderer", e);
+    gl = null;
+  }
+}
 
 input.onFirstKey = () => {
   helpEl.classList.add("hidden");
@@ -544,6 +559,7 @@ function resize() {
   canvas.style.height = h + "px";
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   camera.resize(w, h);
+  if (gl) gl.resize(w, h);
 }
 window.addEventListener("resize", resize);
 
@@ -794,17 +810,28 @@ function frame(now) {
   camera.update(dt, vehicle);
   if (overlays.overview && track) fitCameraToTrack(); // "O" -- pull back to see the whole circuit
 
-  ctx.save();
-  camera.applyTransform(ctx);
-  // Explicit layer order (bottom -> top): ground/grid/track, then ALL skids
-  // (local + remote), then remote cars, then the owner's car on top.
-  renderer.drawGround(ctx, camera, track);
-  renderer.drawTerrain(ctx, vehicle.terrain); // speed bumps etc. (on the ground)
-  renderer.drawSkids(ctx, camera, skids); // local rubber
-  mp.drawSkids(ctx);                       // remote rubber
-  mp.drawCars(ctx);                        // other players' cars
-  renderer.drawCar(ctx, vehicle, overlays.forces, overlays.velocity, mp.self?.color, { skew: camera.heightSkew }); // owner on top
-  ctx.restore();
+  if (gl) {
+    // WebGL draws the whole scene (z-buffer handles occlusion); the 2D canvas
+    // above it carries only the transparent ground-plane debug overlays.
+    ctx.clearRect(0, 0, camera.viewW, camera.viewH);
+    ctx.save();
+    camera.applyTransform(ctx);
+    renderer.drawOverlays(ctx, vehicle, overlays.forces, overlays.velocity);
+    ctx.restore();
+    gl.render({ camera, vehicle, skids, world: mp.world, bodyColor: mp.self?.color });
+  } else {
+    ctx.save();
+    camera.applyTransform(ctx);
+    // Explicit layer order (bottom -> top): ground/grid/track, then ALL skids
+    // (local + remote), then remote cars, then the owner's car on top.
+    renderer.drawGround(ctx, camera, track);
+    renderer.drawTerrain(ctx, vehicle.terrain); // speed bumps etc. (on the ground)
+    renderer.drawSkids(ctx, camera, skids); // local rubber
+    mp.drawSkids(ctx);                       // remote rubber
+    mp.drawCars(ctx);                        // other players' cars
+    renderer.drawCar(ctx, vehicle, overlays.forces, overlays.velocity, mp.self?.color, { skew: camera.heightSkew }); // owner on top
+    ctx.restore();
+  }
 
   // Off-screen player arrows live in screen space (no camera transform).
   mp.drawEdgeArrows(ctx, camera);
