@@ -46,13 +46,19 @@ export class GLRenderer {
   constructor(container, overlayCanvas) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    // Layering with NO explicit z-indexes, so the page's natural stacking is
+    // preserved: the GL canvas sits in-flow as the bottom layer; the 2D canvas
+    // floats above it (positioned, z-index auto); and every HUD panel -- all
+    // LATER siblings or later-appended nodes -- stacks above the canvas by DOM
+    // order, exactly as before the GL renderer existed. (An explicit z-index on
+    // the transparent 2D canvas would lift it over the HUD: everything stays
+    // visible through it but real clicks hit-test to the canvas -- menus look
+    // fine yet nothing is clickable.)
     const el = this.renderer.domElement;
-    el.style.cssText = "position:absolute;inset:0;z-index:0;display:block;";
+    el.style.cssText = "display:block;width:100%;height:100%;";
     container.insertBefore(el, container.firstChild);
-    // The 2D canvas becomes a transparent overlay ABOVE the scene (it keeps the
-    // input listeners and the screen-space HUD arrows).
-    overlayCanvas.style.position = "relative";
-    overlayCanvas.style.zIndex = "1";
+    overlayCanvas.style.position = "absolute";
+    overlayCanvas.style.inset = "0";
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(COL.ground);
