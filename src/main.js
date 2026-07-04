@@ -562,6 +562,49 @@ canvas.addEventListener(
   { passive: false }
 );
 
+// ---- orbit camera (right-mouse drag) --------------------------------------
+// Hold the right mouse button and drag to swing the view around the car, like
+// the orbit control in a 3D modeller. Horizontal drag = yaw; vertical drag
+// lowers/raises the camera between straight-down and a low, oblique angle (the
+// camera clamps so there's always ground on screen -- the ortho projection
+// never shows a horizon gap). Double right-click snaps back to straight-down.
+const ORBIT_SENS = 0.006; // rad of yaw per pixel of horizontal drag
+const TILT_SENS = 0.006; // rad of tilt per pixel of vertical drag (~200 px = full range)
+let orbiting = false;
+let orbitX = 0, orbitY = 0;
+let lastRightDown = 0;
+
+canvas.addEventListener("contextmenu", (e) => e.preventDefault()); // no menu on right-click
+canvas.addEventListener("mousedown", (e) => {
+  if (e.button !== 2) return; // right button only
+  e.preventDefault();
+  const t = performance.now();
+  if (t - lastRightDown < 300) { // double right-click -> reset the view
+    camera.resetView();
+    orbiting = false;
+    lastRightDown = 0;
+    return;
+  }
+  lastRightDown = t;
+  orbiting = true;
+  orbitX = e.clientX;
+  orbitY = e.clientY;
+});
+window.addEventListener("mousemove", (e) => {
+  if (!orbiting) return;
+  const dx = e.clientX - orbitX;
+  const dy = e.clientY - orbitY;
+  orbitX = e.clientX;
+  orbitY = e.clientY;
+  camera.orbitBy(dx * ORBIT_SENS);
+  // Drag DOWN to tip the world up into a low, oblique view; drag up to return
+  // overhead. (dy>0 is downward, and lowering the camera decreases the tilt.)
+  camera.tiltBy(-dy * TILT_SENS);
+});
+const endOrbit = (e) => { if (!e || e.button === 2) orbiting = false; };
+window.addEventListener("mouseup", endOrbit);
+window.addEventListener("blur", () => (orbiting = false));
+
 // ---- skid marks -----------------------------------------------------------
 // Lay a mark under any wheel whose contact patch is actually sliding (spin,
 // lockup, or lateral slide); darkness scales with the frictional power the
@@ -760,7 +803,7 @@ function frame(now) {
   renderer.drawSkids(ctx, camera, skids); // local rubber
   mp.drawSkids(ctx);                       // remote rubber
   mp.drawCars(ctx);                        // other players' cars
-  renderer.drawCar(ctx, vehicle, overlays.forces, overlays.velocity, mp.self?.color); // owner on top
+  renderer.drawCar(ctx, vehicle, overlays.forces, overlays.velocity, mp.self?.color, camera.heightSkew); // owner on top
   ctx.restore();
 
   // Off-screen player arrows live in screen space (no camera transform).

@@ -109,9 +109,9 @@ export function drawEdgeArrows(ctx, world, camera) {
   const halfH = H / 2 - margin;
 
   for (const p of world.players.values()) {
-    // World -> screen.
-    const sx = cx + (p.x - camera.x) * camera.scale;
-    const sy = cy + (p.y - camera.y) * camera.scale;
+    // World -> screen (via the camera so the arrow tracks the orbited view).
+    const s = camera.worldToScreen(p.x, p.y);
+    const sx = s.x, sy = s.y;
 
     const onScreen = sx >= margin && sx <= W - margin && sy >= margin && sy <= H - margin;
     if (onScreen) continue; // the car itself is visible; no arrow needed

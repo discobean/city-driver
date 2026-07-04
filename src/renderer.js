@@ -1,14 +1,18 @@
 // Minimal renderer for the physics test bed: an infinite reference grid, a box
 // car, skid marks, and a velocity vector to make slip/drift visible.
 
-import { GRID } from "./config.js";
+import { GRID, OBLIQUE_SKEW } from "./config.js";
 
 // Oblique-projection skew: a point at world height z draws displaced by SKEW*z
-// (metres per metre of height), in a FIXED world direction -- the pseudo-3D
-// "camera slant" that lets a top-down view read height. Up-left, opposite the
-// shadow's sun (which falls down-right).
-const SKEW_X = -0.32;
-const SKEW_Y = -0.32;
+// (metres per metre of height) -- the pseudo-3D "camera slant" that lets a
+// near-top-down view read height. Up-left, opposite the shadow's sun (which
+// falls down-right). This is the STRAIGHT-DOWN default; the live view passes in
+// its own orbited/tilted skew (see Camera.heightSkew) so the box leans a fixed
+// way on screen at any orbit angle. Kept as the default here so the render
+// oracle (which calls carDrawGeometry with no view) matches the top-down look.
+const SKEW_X = OBLIQUE_SKEW.x;
+const SKEW_Y = OBLIQUE_SKEW.y;
+const DEFAULT_SKEW = [SKEW_X, SKEW_Y];
 
 const COLORS = {
   ground: "#363b42",
@@ -49,8 +53,12 @@ const COLORS = {
 // ramp lip the two references differ by metres and the wheels visibly tore
 // away from the body.)
 //
+// `skew` is the world-space displacement added per metre of height (the view's
+// height projection); it defaults to the straight-down slant so the oracle and
+// any no-view caller reproduce the legacy geometry exactly.
+//
 // Exported for tools/render-oracle.mjs, which gates that invariant.
-export function carDrawGeometry(v) {
+export function carDrawGeometry(v, skew = DEFAULT_SKEW) {
   const cfg = v.cfg;
   const ch = v.chassis;
   const roll = v.rollAngle, pitch = v.pitchAngle;
@@ -69,7 +77,7 @@ export function carDrawGeometry(v) {
     const y2 = by * cph - z1 * sph;
     const z2 = by * sph + z1 * cph;
     const wz = hRot + lift + z2;
-    return [v.x + cosH * x1 - sinH * y2 + SKEW_X * wz, v.y + sinH * x1 + cosH * y2 + SKEW_Y * wz];
+    return [v.x + cosH * x1 - sinH * y2 + skew[0] * wz, v.y + sinH * x1 + cosH * y2 + skew[1] * wz];
   };
   const wheels = v.layout.wheels.map((lw) => {
     const w = v.wheels[lw.index];
@@ -140,10 +148,11 @@ export class Renderer {
   }
 
   // The owner's car + its debug overlays -- drawn LAST so it sits on top of the
-  // skids and of every remote car.
-  drawCar(ctx, vehicle, showForces = false, showVelocity = true, bodyColor = null) {
+  // skids and of every remote car. `skew` is the live view's world-space
+  // height projection (Camera.heightSkew); omit it for the straight-down look.
+  drawCar(ctx, vehicle, showForces = false, showVelocity = true, bodyColor = null, skew = DEFAULT_SKEW) {
     if (showVelocity) this._drawVelocity(ctx, vehicle);
-    this._drawVehicle(ctx, vehicle, showForces, bodyColor);
+    this._drawVehicle(ctx, vehicle, showForces, bodyColor, skew);
   }
 
   // ---- real circuit (baked from OpenStreetMap, in world metres) -----------
@@ -297,11 +306,11 @@ export class Renderer {
   // Reads only public chassis state (rollAngle/pitchAngle/heightAboveGround/
   // strokeZ -- all 0 on chassis without vertical state, which reproduces a
   // flat box). Render-only: no physics reads anything here.
-  _drawVehicle(ctx, v, showForces = false, bodyColor = null) {
+  _drawVehicle(ctx, v, showForces = false, bodyColor = null, skew = DEFAULT_SKEW) {
     const cfg = v.cfg;
     const len = cfg.cgToFront + cfg.cgToRear;
     const wid = cfg.halfWidth * 2;
-    const { P, wheels, lift, zClear, zRoof } = carDrawGeometry(v);
+    const { P, wheels, lift, zClear, zRoof } = carDrawGeometry(v, skew);
 
     // ---- Shadow: the true ground footprint. Sun-consistent: offset grows and
     // the blob fades as the body rises -- the "how high am I" readout.
@@ -342,7 +351,10 @@ export class Renderer {
     for (const s of sides) {
       const nwx = cosH * s.n[0] - sinH * s.n[1];
       const nwy = sinH * s.n[0] + cosH * s.n[1];
-      s.depth = nwx * SKEW_X + nwy * SKEW_Y; // >0 faces the skew -> drawn first (hidden)
+      // Painter order in SCREEN space: worldNormal . heightSkew equals the
+      // face's screen-normal . screen-slant, so this stays correct as the view
+      // orbits (heightSkew rotates with it). >0 faces the slant -> drawn first.
+      s.depth = nwx * skew[0] + nwy * skew[1];
       // Fixed up-left "sun": faces toward it lighter, away darker.
       s.shade = Math.min(0.55, Math.max(0.06, 0.3 - 0.24 * ((nwx * -0.707) + (nwy * -0.707))));
     }
