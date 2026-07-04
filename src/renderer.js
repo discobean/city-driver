@@ -83,7 +83,16 @@ export function carDrawGeometry(v, skew = DEFAULT_SKEW) {
     const w = v.wheels[lw.index];
     const r = w ? w.radius : 0.32;
     const stroke = ch.strokeZ ? ch.strokeZ(lw.index) || 0 : 0; // + = extension
-    return { pos: P(lw.pos[0], lw.pos[1], r - stroke), r, w };
+    const bz = r - stroke; // hub-centre height (body frame): centre sits a radius up, dropped by stroke
+    // Tyre carcass geometry for the 3D wheel (baseline, render-only). `.pos`/`.r`
+    // are left exactly as before so the render-oracle's hub check is unchanged.
+    const ty = v.tyres ? v.tyres[lw.index] : null;
+    const width = ty ? ty.width : 0.225;
+    const rimR = ty ? ty.rimRadius : Math.max(0.05, r - 0.225 * 0.45);
+    return {
+      pos: P(lw.pos[0], lw.pos[1], bz), r, w,
+      bx: lw.pos[0], by: lw.pos[1], bz, width, rimR, steer: w ? w.steer : 0,
+    };
   });
   return { P, wheels, lift, zClear, zRoof };
 }
@@ -150,7 +159,8 @@ export class Renderer {
   // The owner's car + its debug overlays -- drawn LAST so it sits on top of the
   // skids and of every remote car. `skew` is the live view's world-space
   // height projection (Camera.heightSkew); omit it for the straight-down look.
-  drawCar(ctx, vehicle, showForces = false, showVelocity = true, bodyColor = null, skew = DEFAULT_SKEW) {
+  drawCar(ctx, vehicle, showForces = false, showVelocity = true, bodyColor = null, view = null) {
+    const skew = view?.skew || DEFAULT_SKEW;
     if (showVelocity) this._drawVelocity(ctx, vehicle);
     this._drawVehicle(ctx, vehicle, showForces, bodyColor, skew);
   }
@@ -324,24 +334,19 @@ export class Renderer {
     ctx.fill();
     ctx.restore();
 
-    // ---- Wheels (under the body): each hub is hung from the body projection
-    // (see carDrawGeometry), so wheels lean, pitch and lift WITH the box and
-    // can never draw farther from it than the suspension stroke allows.
-    const wW = 0.5;
-    for (const { pos, r, w } of wheels) {
-      ctx.fillStyle = this._wheelColor(w ? w.spin : 0);
-      this._wheel(ctx, pos[0], pos[1], r * 2.0, wW, v.heading + (w ? w.steer : 0));
-    }
+    // ---- Wheels, then the body box on top. Plain fixed paint order -- NO
+    // camera-based depth sorting (that's deferred; see the tyre-rendering notes).
+    // Correct occlusion of the wheels against the body is a known TODO.
+    for (const wd of wheels) this._drawWheel(ctx, P, wd);
 
-    // ---- Body box: bottom ring + top ring, 4 side faces painter-sorted (the
-    // ones facing the skew are behind the roof), then the roof, then the nose.
+    // ---- Body box: 4 side faces painter-sorted by the view slant (the box's own
+    // self-occlusion -- near faces last), then the roof, then the nose marker.
+    const cosH = Math.cos(v.heading), sinH = Math.sin(v.heading);
     const xF = cfg.cgToFront, xR = -cfg.cgToRear, yL = cfg.halfWidth, yR = -cfg.halfWidth;
     const ring = [ [xF, yL], [xF, yR], [xR, yR], [xR, yL] ]; // FL, FR, RR, RL (plan)
     const bot = ring.map(([bx, by]) => P(bx, by, zClear));
     const top = ring.map(([bx, by]) => P(bx, by, zRoof));
     const base = bodyColor || COLORS.carBody;
-    // Side faces with outward plan normals (for paint order + shading).
-    const cosH = Math.cos(v.heading), sinH = Math.sin(v.heading);
     const sides = [
       { q: [bot[0], bot[1], top[1], top[0]], n: [1, 0] },   // front
       { q: [bot[1], bot[2], top[2], top[1]], n: [0, -1] },  // right
@@ -351,27 +356,16 @@ export class Renderer {
     for (const s of sides) {
       const nwx = cosH * s.n[0] - sinH * s.n[1];
       const nwy = sinH * s.n[0] + cosH * s.n[1];
-      // Painter order in SCREEN space: worldNormal . heightSkew equals the
-      // face's screen-normal . screen-slant, so this stays correct as the view
-      // orbits (heightSkew rotates with it). >0 faces the slant -> drawn first.
-      s.depth = nwx * skew[0] + nwy * skew[1];
-      // Fixed up-left "sun": faces toward it lighter, away darker.
+      s.depth = nwx * skew[0] + nwy * skew[1]; // >0 faces the slant -> drawn first (hidden)
       s.shade = Math.min(0.55, Math.max(0.06, 0.3 - 0.24 * ((nwx * -0.707) + (nwy * -0.707))));
     }
     sides.sort((a, b) => b.depth - a.depth);
     for (const s of sides) {
-      ctx.fillStyle = base;
-      this._quad(ctx, s.q);
-      ctx.fill();
-      ctx.fillStyle = `rgba(0,0,0,${s.shade.toFixed(3)})`;
-      this._quad(ctx, s.q);
-      ctx.fill();
+      ctx.fillStyle = base; this._quad(ctx, s.q); ctx.fill();
+      ctx.fillStyle = `rgba(0,0,0,${s.shade.toFixed(3)})`; this._quad(ctx, s.q); ctx.fill();
     }
-    // Roof (brightest -- it faces the sky).
-    ctx.fillStyle = base;
-    this._quad(ctx, top);
-    ctx.fill();
-    // Nose marker on the roof so heading stays obvious.
+    // Roof + nose marker.
+    ctx.fillStyle = base; this._quad(ctx, top); ctx.fill();
     ctx.fillStyle = COLORS.carNose;
     this._quad(ctx, [
       P(xF - 0.9, yR + 0.25, zRoof), P(xF - 0.2, yR + 0.25, zRoof),
@@ -441,13 +435,62 @@ export class Renderer {
     return `rgb(${r},${g},${b})`;
   }
 
-  _wheel(ctx, x, y, len, w, angle) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(angle);
-    this._rect(ctx, -len / 2, -w / 2, len, w, 0.18);
+  // Alloy grey, warming a touch when the tyre spins (a brake/hub glow hint).
+  _rimColor(spin) {
+    const s = Math.min(1, spin);
+    return `rgb(${Math.round(124 + s * 60)},${Math.round(130 + s * 8)},${Math.round(140 - s * 24)})`;
+  }
+
+  // One wheel as a projected tyre CYLINDER + alloy rim. Geometry is built in the
+  // body frame (rolling axis at the wheel's steer angle, axle across it) and run
+  // through the SAME P as the box, so the wheel stands, leans and tilts with the
+  // car. The rubber is a single colour, so far-face + tread band + near-face just
+  // fill the cylinder's silhouette (overdraw is invisible, so no camera-dependent
+  // face ordering is needed). The alloy rim is drawn CONCENTRIC at the wheel's
+  // centre plane -- NOT offset onto whichever sidewall faces the camera. That
+  // offset was the bug: it made the shiny disc track the view and read as "aimed
+  // at the camera" from either side. A centred rim is symmetric, so the wheel can
+  // only ever look like it points where it is actually oriented (round from the
+  // side, thin edge-on down the car's length). Nothing here reads the camera.
+  _drawWheel(ctx, P, wd) {
+    const { bx, by, bz, r, rimR, width, steer, w } = wd;
+    const spin = w ? w.spin : 0;
+    const rd = [Math.cos(steer), Math.sin(steer)]; // rolling direction (body frame)
+    const ax = [-Math.sin(steer), Math.cos(steer)]; // axle direction (body frame)
+    const hw = width / 2;
+    const N = 16;
+    const faceA = [], faceB = [], rim = [];
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * Math.PI * 2;
+      const cq = Math.cos(a), sq = Math.sin(a);
+      const ox = r * cq, gx = rimR * cq, oz = r * sq, gz = rimR * sq;
+      faceA.push(P(bx + hw * ax[0] + ox * rd[0], by + hw * ax[1] + ox * rd[1], bz + oz));
+      faceB.push(P(bx - hw * ax[0] + ox * rd[0], by - hw * ax[1] + ox * rd[1], bz + oz));
+      rim.push(P(bx + gx * rd[0], by + gx * rd[1], bz + gz)); // centre plane (no axle offset)
+    }
+    // Rubber shell: both sidewalls + the tread band, all one colour -> the union
+    // is the projected silhouette (round face-on, a thin sliver edge-on).
+    ctx.fillStyle = this._wheelColor(spin);
+    this._quad(ctx, faceA); ctx.fill();
+    this._quad(ctx, faceB); ctx.fill();
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      ctx.beginPath();
+      ctx.moveTo(faceA[i][0], faceA[i][1]);
+      ctx.lineTo(faceA[j][0], faceA[j][1]);
+      ctx.lineTo(faceB[j][0], faceB[j][1]);
+      ctx.lineTo(faceB[i][0], faceB[i][1]);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // Alloy rim + hub, concentric at the centre plane.
+    ctx.fillStyle = this._rimColor(spin);
+    this._quad(ctx, rim); ctx.fill();
+    const c = P(bx, by, bz);
+    ctx.fillStyle = "rgba(0,0,0,0.42)";
+    ctx.beginPath();
+    ctx.arc(c[0], c[1], Math.max(0.04, rimR * 0.34), 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
   }
 
   _rect(ctx, x, y, w, h, r) {

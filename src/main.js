@@ -803,7 +803,7 @@ function frame(now) {
   renderer.drawSkids(ctx, camera, skids); // local rubber
   mp.drawSkids(ctx);                       // remote rubber
   mp.drawCars(ctx);                        // other players' cars
-  renderer.drawCar(ctx, vehicle, overlays.forces, overlays.velocity, mp.self?.color, camera.heightSkew); // owner on top
+  renderer.drawCar(ctx, vehicle, overlays.forces, overlays.velocity, mp.self?.color, { skew: camera.heightSkew }); // owner on top
   ctx.restore();
 
   // Off-screen player arrows live in screen space (no camera transform).

@@ -69,12 +69,22 @@ const TYRE_CONTROLS = [
   { key: "muLatScale", label: "Lat grip ×", min: 0.7, max: 1.3, step: 0.01, fmt: (v) => v.toFixed(2) },
   { key: "peakSlipLoadGain", label: "Peak-slip load gain", min: 0, max: 0.6, step: 0.05, fmt: (v) => (v === 0 ? "off" : v.toFixed(2)) },
   { key: "radius", label: "Diameter", min: 0.26, max: 0.42, step: 0.005, fmt: (v) => `${Math.round(v * 200)} cm` },
+  { key: "width", label: "Tyre width", min: 0.135, max: 0.36, step: 0.005, fmt: (v) => `${Math.round(v * 1000)} mm` },
+  { key: "aspectRatio", label: "Aspect ratio", min: 0.25, max: 0.75, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
 ];
 
 export class Tyre {
   constructor(typeName = "sport", radius = BASE_RADIUS) {
     this.applyType(typeName);
     this.radius = radius;
+    // Carcass geometry (BASELINE, rendering-only for now -- no physics reads it
+    // yet). Honest dimensions chosen so a 225/45R17 lands at the reference 0.32 m
+    // radius: outer radius = rim radius + sidewall = 0.216 + 0.225*0.45 = 0.317.
+    // `width` is the section width (m); `aspectRatio` is sidewall/width, which
+    // fixes the rim (alloy) radius via `rimRadius`. These are the hooks the later
+    // patch/pressure/temperature physics will consume (see the roadmap).
+    this.width = 0.225; // section width (m)
+    this.aspectRatio = 0.45; // sidewall height / section width
     // Rated load (N): the vertical load this tyre's grip (mu) is quoted at. Load
     // sensitivity is measured RELATIVE to it. A tyre property -- independent of
     // the car's CG -- so the Vehicle seeds it per corner at build time, after
@@ -118,6 +128,14 @@ export class Tyre {
   get inertia() {
     const k = this.radius / BASE_RADIUS;
     return BASE_INERTIA * k * k;
+  }
+
+  // Rim (alloy) radius: the outer radius less the sidewall (width * aspect).
+  // Floored so a fat/low-profile combination can't invert the rim. Baseline
+  // geometry for rendering; the eventual sidewall-stiffness / pressure model
+  // will read the same numbers.
+  get rimRadius() {
+    return Math.max(0.05, this.radius - this.width * this.aspectRatio);
   }
 
   // Combined-slip curve shape, PER TYRE, derived from lockGrip (the rubber's
@@ -173,7 +191,8 @@ export class Tyre {
   // Persist / restore the full tuned state (type + any slider overrides + size).
   serialize() {
     return {
-      type: this.type, radius: this.radius, grip: this.grip, lockGrip: this.lockGrip,
+      type: this.type, radius: this.radius, width: this.width, aspectRatio: this.aspectRatio,
+      grip: this.grip, lockGrip: this.lockGrip,
       cornering: this.cornering, longitudinal: this.longitudinal,
       relaxLat: this.relaxLat, relaxLong: this.relaxLong, damp: this.damp,
       loadSens: this.loadSens, trail: this.trail, ratedLoad: this.ratedLoad,
@@ -185,7 +204,7 @@ export class Tyre {
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens", "trail", "ratedLoad", "camberStiff", "camberGain", "staticCamber", "camberGripGain", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
+    for (const k of ["radius", "width", "aspectRatio", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens", "trail", "ratedLoad", "camberStiff", "camberGain", "staticCamber", "camberGripGain", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
   }
