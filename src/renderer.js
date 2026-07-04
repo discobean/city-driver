@@ -26,6 +26,60 @@ const COLORS = {
   forceLong: "#ffce4a", // longitudinal (drive/brake) force -- amber
 };
 
+// Pure draw geometry for one vehicle -- every drawn height goes through ONE
+// projection (the body's), so the box and the wheels share a single ground
+// datum and a single roll/pitch rotation.
+//
+// P(bx, by, bz): body point (bx forward, by left, bz up-from-ground-at-rest)
+// -> drawn world xy. Pitch (+nose up), then roll (+left side up), then yaw to
+// world; the oblique skew displaces by the point's world height. Rotation
+// pivot = the FLOOR plane, not the CG: in the physics, roll/pitch only
+// redistribute corner HEIGHTS -- the body's plan position never shifts.
+// Pivoting at CG height made the floor swing sideways off the wheels as the
+// car leaned (worst on tall vehicles); pivoting at the floor tilts the box
+// from the ground up, floor glued over the wheelbase, roof leaning out --
+// which is exactly what the model's corner heights describe.
+//
+// Wheels ride the SAME projection: each hub hangs below its body attach
+// station by the physical suspension stroke (chassis.strokeZ, bounded by the
+// bump/droop stops). No per-wheel road reference, no second height datum --
+// so at ANY attitude or terrain the drawn wheel stays within real suspension
+// travel of its corner of the box. (The old form skewed each wheel against
+// the road sample under it while the body used the mean road height; over a
+// ramp lip the two references differ by metres and the wheels visibly tore
+// away from the body.)
+//
+// Exported for tools/render-oracle.mjs, which gates that invariant.
+export function carDrawGeometry(v) {
+  const cfg = v.cfg;
+  const ch = v.chassis;
+  const roll = v.rollAngle, pitch = v.pitchAngle;
+  const lift = ch.heightAboveGround || 0;
+  const cosH = Math.cos(v.heading), sinH = Math.sin(v.heading);
+  // Box proportions from the CG height (data-driven: a bus is tall, a car low).
+  const zRoof = 2.4 * cfg.cgHeight;   // roof line
+  const zClear = 0.35 * cfg.cgHeight; // floor pan / ground clearance
+  const hRot = zClear; // rotation pivot at the floor plane (see note above)
+  const cph = Math.cos(roll), sph = Math.sin(roll);
+  const cth = Math.cos(pitch), sth = Math.sin(pitch);
+  const P = (bx, by, bz) => {
+    const pz = bz - hRot;
+    const x1 = bx * cth - pz * sth;
+    const z1 = bx * sth + pz * cth;
+    const y2 = by * cph - z1 * sph;
+    const z2 = by * sph + z1 * cph;
+    const wz = hRot + lift + z2;
+    return [v.x + cosH * x1 - sinH * y2 + SKEW_X * wz, v.y + sinH * x1 + cosH * y2 + SKEW_Y * wz];
+  };
+  const wheels = v.layout.wheels.map((lw) => {
+    const w = v.wheels[lw.index];
+    const r = w ? w.radius : 0.32;
+    const stroke = ch.strokeZ ? ch.strokeZ(lw.index) || 0 : 0; // + = extension
+    return { pos: P(lw.pos[0], lw.pos[1], r - stroke), r, w };
+  });
+  return { P, wheels, lift, zClear, zRoof };
+}
+
 export class Renderer {
   // Rendering is split into explicit layers so main.js can interleave the
   // multiplayer layers at the right depth. Global paint order (bottom -> top):
@@ -241,40 +295,13 @@ export class Renderer {
   // shadow and box IS the height cue when the car leaves the ground (jumps),
   // and the box visibly leans with the chassis's roll/pitch every corner.
   // Reads only public chassis state (rollAngle/pitchAngle/heightAboveGround/
-  // wheelZ -- all 0 on chassis without vertical state, which reproduces a flat
-  // box). Render-only: no physics reads anything here.
+  // strokeZ -- all 0 on chassis without vertical state, which reproduces a
+  // flat box). Render-only: no physics reads anything here.
   _drawVehicle(ctx, v, showForces = false, bodyColor = null) {
     const cfg = v.cfg;
     const len = cfg.cgToFront + cfg.cgToRear;
     const wid = cfg.halfWidth * 2;
-    const ch = v.chassis;
-    const roll = v.rollAngle, pitch = v.pitchAngle;
-    const lift = ch.heightAboveGround || 0;
-    const cosH = Math.cos(v.heading), sinH = Math.sin(v.heading);
-    // Box proportions from the CG height (data-driven: a bus is tall, a car low).
-    const zRoof = 2.4 * cfg.cgHeight;     // roof line
-    const zClear = 0.35 * cfg.cgHeight;   // floor pan / ground clearance
-    // Rotation pivot = the FLOOR plane, not the CG: in the physics, roll/pitch
-    // only redistribute corner HEIGHTS -- the body's plan position never shifts.
-    // Pivoting at CG height made the floor swing sideways off the wheels as the
-    // car leaned (worst on tall vehicles); pivoting at the floor tilts the box
-    // from the ground up, floor glued over the wheelbase, roof leaning out --
-    // which is exactly what the model's corner heights describe.
-    const hRot = zClear;
-    const cph = Math.cos(roll), sph = Math.sin(roll);
-    const cth = Math.cos(pitch), sth = Math.sin(pitch);
-    // Body point (bx forward, by left, bz up-from-ground) -> screen (world) xy.
-    // Pitch (+nose up), then roll (+left side up), about the CG; then yaw to
-    // world; then the oblique skew displaces by height.
-    const P = (bx, by, bz) => {
-      const pz = bz - hRot;
-      const x1 = bx * cth - pz * sth;
-      const z1 = bx * sth + pz * cth;
-      const y2 = by * cph - z1 * sph;
-      const z2 = by * sph + z1 * cph;
-      const wz = hRot + lift + z2;
-      return [v.x + cosH * x1 - sinH * y2 + SKEW_X * wz, v.y + sinH * x1 + cosH * y2 + SKEW_Y * wz];
-    };
+    const { P, wheels, lift, zClear, zRoof } = carDrawGeometry(v);
 
     // ---- Shadow: the true ground footprint. Sun-consistent: offset grows and
     // the blob fades as the body rises -- the "how high am I" readout.
@@ -288,24 +315,14 @@ export class Renderer {
     ctx.fill();
     ctx.restore();
 
-    // ---- Wheels (under the body), each at its own height: skew by the hub's
-    // world height so drooping/hopping wheels visibly hang or tuck.
+    // ---- Wheels (under the body): each hub is hung from the body projection
+    // (see carDrawGeometry), so wheels lean, pitch and lift WITH the box and
+    // can never draw farther from it than the suspension stroke allows.
     const wW = 0.5;
-    const wheelDraw = v.layout.wheels.map((lw) => [lw.pos[0], lw.pos[1], v.wheels[lw.index], lw.index]);
-    // The wheel pass draws in the car-rotated frame, so the world-fixed skew
-    // must be counter-rotated into it once.
-    const klx = cosH * SKEW_X + sinH * SKEW_Y;
-    const kly = -sinH * SKEW_X + cosH * SKEW_Y;
-    ctx.save();
-    ctx.translate(v.x, v.y);
-    ctx.rotate(v.heading);
-    for (const [px, py, w, i] of wheelDraw) {
-      const r = w ? w.radius : 0.32;
-      const wz = r + (ch.wheelZ(i) || 0); // hub height above ground (wheelZ = dev from rest)
+    for (const { pos, r, w } of wheels) {
       ctx.fillStyle = this._wheelColor(w ? w.spin : 0);
-      this._wheel(ctx, px + klx * wz, py + kly * wz, r * 2.0, wW, w ? w.steer : 0);
+      this._wheel(ctx, pos[0], pos[1], r * 2.0, wW, v.heading + (w ? w.steer : 0));
     }
-    ctx.restore();
 
     // ---- Body box: bottom ring + top ring, 4 side faces painter-sorted (the
     // ones facing the skew are behind the roof), then the roof, then the nose.
@@ -315,6 +332,7 @@ export class Renderer {
     const top = ring.map(([bx, by]) => P(bx, by, zRoof));
     const base = bodyColor || COLORS.carBody;
     // Side faces with outward plan normals (for paint order + shading).
+    const cosH = Math.cos(v.heading), sinH = Math.sin(v.heading);
     const sides = [
       { q: [bot[0], bot[1], top[1], top[0]], n: [1, 0] },   // front
       { q: [bot[1], bot[2], top[2], top[1]], n: [0, -1] },  // right
@@ -355,8 +373,10 @@ export class Renderer {
       ctx.translate(v.x, v.y);
       ctx.rotate(v.heading);
       const SCALE = 0.0013; // metres of arrow per newton
-      for (const [px, py, w] of wheelDraw) {
+      for (const lw of v.layout.wheels) {
+        const w = v.wheels[lw.index];
         if (!w) continue;
+        const [px, py] = lw.pos;
         const cd = Math.cos(w.steer);
         const sd = Math.sin(w.steer);
         // longitudinal (drive/brake) force along the wheel heading

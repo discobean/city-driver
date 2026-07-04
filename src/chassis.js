@@ -86,12 +86,15 @@ class Chassis {
   invalidateRoad() {}
   get rollAngle() { return 0; }
   get pitchAngle() { return 0; }
-  // Body CG height above its rest ride height (m, + up) and per-wheel hub height
-  // deviation -- read by the 3D-box renderer (shadow gap, wheel droop). 0 for
-  // chassis that don't carry vertical state; the quarter chassis breathes cm;
-  // a future flight chassis returns real jump height.
+  // Body CG height above its rest ride height (m, + up) -- read by the 3D-box
+  // renderer (shadow gap, box lift). 0 for chassis that don't carry vertical
+  // state; the quarter chassis breathes cm and returns real jump height.
   get heightAboveGround() { return 0; }
-  wheelZ() { return 0; }
+  // Suspension stroke deviation at corner i (m, + = extension, 0 at rest):
+  // how far the hub hangs below its body attach point. The renderer hangs the
+  // drawn wheel off the body by exactly this, so wheel-to-body separation on
+  // screen is bounded by real travel. 0 for chassis without stroke state.
+  strokeZ() { return 0; }
   // TRUE when the driving model's domain has been exceeded (body into the
   // ground / tipped past the static rollover angle) -- the GAME decides what
   // to do (crash-reset); no physics reads this. Only chassis with vertical
@@ -221,6 +224,7 @@ export class SuspendedChassis extends Chassis {
     this.layout = layout;
     this.pos = layout.wheels.map((w) => w.pos); // [px forward, py left] per corner
     this._Fz = new Array(layout.wheelCount); // persistent output buffer (no per-substep alloc)
+    this._stroke = new Array(layout.wheelCount).fill(0); // per-corner stroke (renderer readout)
     this._sig = null; // signature of the cached step-invariant constants
     this.reset();
   }
@@ -228,6 +232,7 @@ export class SuspendedChassis extends Chassis {
     this.z = 0; this.vz = 0;    // heave (m, m/s), + up
     this.phi = 0; this.p = 0;   // roll angle + rate; +phi raises the left side
     this.theta = 0; this.q = 0; // pitch angle + rate; +theta raises the nose
+    if (this._stroke) this._stroke.fill(0);
   }
   // (Re)compute the spring/inertia/preload constants only when an input actually
   // changes. computeLoads runs at ~480 Hz; these depend solely on cfg + layout, so
@@ -277,6 +282,10 @@ export class SuspendedChassis extends Chassis {
       // grid-dependent spike. (It replaced an arbitrary "4*preload" cap that sat ~34 cm deep and only
       // ever masked a number; the real stop lives at a physical ~70% of the static deflection.)
       const staticDefl = preload / k;                            // ride-height spring deflection (m)
+      // Massless road-follower wheel: the hub tracks the road while the spring
+      // can reach it, so the visual stroke is the spring deviation clamped at
+      // free length (u = staticDefl is exactly where contact force reaches 0).
+      this._stroke[i] = Math.min(u, staticDefl);
       const pen = Math.max(0, -u - BUMP_GAP_FRAC * staticDefl);  // penetration into the bump-stop (m, 0 until it touches)
       const fBump = (BUMP_RATE * preload * pen * pen) / (staticDefl * staticDefl); // quadratic rising rate
       const fSpring = preload - k * u + fBump;
@@ -301,6 +310,7 @@ export class SuspendedChassis extends Chassis {
   }
   get rollAngle() { return this.phi; }
   get pitchAngle() { return this.theta; }
+  strokeZ(i) { return this._stroke[i]; }
   get name() { return "compliant"; }
   get label() { return "Compliant (springs)"; }
   get controls() { return SUSPENDED_CONTROLS; }
@@ -697,8 +707,13 @@ export class QuarterCarChassis extends Chassis {
     for (const zr of this._prevRoadZ) m += zr;
     return this.z - m / this._prevRoadZ.length;
   }
-  wheelZ(i) { return this.zw[i] - (this._prevRoadZ ? this._prevRoadZ[i] : 0); }
-  get name() { return "quarter"; }
+  // Stroke deviation (+ = extension): body corner attach minus hub, both in
+  // the shared heave datum -- bounded by the bump/droop stops, never metres.
+  // (_pxp exists after the first computeLoads; before that everything is 0.)
+  strokeZ(i) {
+    if (!this._pxp) return 0;
+    return this.z + this.phi * this.pos[i][1] + this.theta * this._pxp[i] - this.zw[i];
+  }
   get label() { return "Quarter-car (ride)"; }
   get controls() { return QUARTER_CONTROLS; }
 }
