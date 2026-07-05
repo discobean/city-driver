@@ -300,7 +300,11 @@ function measureFreq(samples, dt, tStart, tEnd) {
     if (mutate) mutate(v.cfg);
     v.setChassis(name);
     const pos = [];
-    for (let f = 0; f < 600; f++) { v.update(PHYSICS_DT, drive(f)); pos.push([v.x, v.y, v.heading]); }
+    for (let f = 0; f < 600; f++) {
+      const c = drive(f); // vehicle takes steering-wheel degrees; convert fraction-of-lock like a gamepad
+      c.steerDeg = c.steer * ((v.cfg.maxSteer * 180) / Math.PI) * v.cfg.steeringRatio;
+      v.update(PHYSICS_DT, c); pos.push([v.x, v.y, v.heading]);
+    }
     return pos;
   };
   const pa = run("compliant");

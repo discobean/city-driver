@@ -88,7 +88,12 @@ export const CONTROLLER_DEFAULTS = {
     steerAxis: 0,
     steerDeadzone: 0.0,  // a wheel has a real centre -- no deadzone needed by default
     steerExpo: 0.0,      // linear: the wheel angle IS the driver's intent
-    sensitivity: 1.0,    // multiply the axis before clamping (>1 = less rotation for full lock)
+    // Physical lock-to-lock rotation the wheel is set to in Logitech G HUB. The controller maps this
+    // 1:1 onto the CAR's steering-wheel travel (2 * maxSteer * steeringRatio), so turning the wheel N
+    // degrees turns the in-game wheel N degrees -- and full lock lands wherever the car's ratio puts it.
+    // If the car needs MORE rotation than this, you run out of lock (raise it in G HUB); if less, full
+    // lock arrives before the physical stop. 900 = the G29 default.
+    wheelRangeDeg: 900,
     pedals: {
       throttle: { axis: 2, rest: 1, full: -1 }, // axis rests at +1 (up), swings to -1 (floored)
       brake: { axis: 5, rest: 1, full: -1 },
@@ -106,6 +111,27 @@ export const CONTROLLER_DEFAULTS = {
     buttons: { ebrake: 0, reset: 3 }, // triangle
   },
 };
+
+// ---- G29 calibration persistence ----------------------------------------------------------------
+// The wheel's physical rotation range can't be read from the browser (no G HUB on macOS), so it's a
+// user-calibrated value saved here and shared by the game + the /controller page. Only the tuned keys
+// are stored; everything else falls back to the defaults above.
+const G29_KEY = "cd_g29";
+export function loadG29() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(G29_KEY) || "null") || {};
+    return { ...CONTROLLER_DEFAULTS.g29, ...saved };
+  } catch {
+    return { ...CONTROLLER_DEFAULTS.g29 };
+  }
+}
+export function saveG29(key, value) {
+  try {
+    const cur = JSON.parse(localStorage.getItem(G29_KEY) || "null") || {};
+    cur[key] = value;
+    localStorage.setItem(G29_KEY, JSON.stringify(cur));
+  } catch {}
+}
 
 // Shape a raw analog steering input: deadzone around centre, then expo for finer control near centre.
 // x in [-1,1] -> [-1,1].
@@ -152,7 +178,7 @@ export function settingsSummary(id) {
   }
   const p = d.pedals, sh = d.shifter; // g29
   return [
-    ["Steer", `axis ${d.steerAxis} · sens ${d.sensitivity} · expo ${d.steerExpo}`],
+    ["Steer", `axis ${d.steerAxis} · ${loadG29().wheelRangeDeg}° range (calibrate on /controller)`],
     ["Pedals (T / B / C)", `axis ${p.throttle.axis} / ${p.brake.axis} / ${p.clutch.axis}`],
     ["H-shifter gears", `btn ${sh.gears.join(",")}`],
     ["Reverse gate", `btn ${sh.reverse}`],
@@ -162,10 +188,11 @@ export function settingsSummary(id) {
 }
 
 // A neutral driver-intent state -- the shape every controller module returns, all inputs at rest.
+// `steerDeg` is the requested STEERING-WHEEL angle in degrees (the car clamps it to its own lock).
 // `gear: null` means "no H-gate selection", which every gearbox reads as "leave my gear alone".
 export function neutralState() {
   return {
-    throttle: 0, brake: 0, steer: 0, clutch: 0, ebrake: 0,
+    throttle: 0, brake: 0, steerDeg: 0, clutch: 0, ebrake: 0,
     shiftUp: false, shiftDown: false, gear: null, reset: false,
   };
 }

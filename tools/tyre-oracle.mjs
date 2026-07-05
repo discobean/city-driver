@@ -17,6 +17,9 @@ function check(name, ok, detail) {
   if (!ok) failed = true;
 }
 const C = (o = {}) => ({ throttle: 0, brake: 0, steer: 0, ebrake: false, clutch: false, shiftUp: false, shiftDown: false, ...o });
+// The vehicle takes a steering-WHEEL angle in degrees; these scripts speak fraction-of-lock. Convert at
+// the boundary like a gamepad does (frac * car full-lock degrees).
+const sd = (v, c) => ({ ...c, steerDeg: (c.steer ?? 0) * ((v.cfg.maxSteer * 180) / Math.PI) * v.cfg.steeringRatio });
 
 // ---- 1. Curve well-formedness across the whole lockGrip domain -----------------
 {
@@ -91,7 +94,7 @@ const C = (o = {}) => ({ throttle: 0, brake: 0, steer: 0, ebrake: false, clutch:
     for (const w of v.wheels) w.omega = locked ? 0 : 20 / w.radius;
     let sum = 0, n = 0;
     for (let f = 0; f < 60; f++) {
-      v.update(PHYSICS_DT, C({ steer: 0.5, brake: locked ? 1 : 0 }));
+      v.update(PHYSICS_DT, sd(v, C({ steer: 0.5, brake: locked ? 1 : 0 })));
       sum += Math.abs(v.wheels[0].fLat) + Math.abs(v.wheels[1].fLat); n++;
     }
     return sum / n;
@@ -212,7 +215,7 @@ const C = (o = {}) => ({ throttle: 0, brake: 0, steer: 0, ebrake: false, clutch:
     ];
     for (const [n, ctrl] of phases) {
       for (let f = 0; f < n; f++) {
-        v.update(PHYSICS_DT, box === "manual" ? { ...ctrl, clutch: v.speed < 1 && ctrl.throttle > 0 } : ctrl);
+        v.update(PHYSICS_DT, sd(v, box === "manual" ? { ...ctrl, clutch: v.speed < 1 && ctrl.throttle > 0 } : ctrl));
         if (!Number.isFinite(v.x + v.vx + v.wheels[0].omega)) return `NaN in ${box}`;
       }
     }

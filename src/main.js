@@ -772,6 +772,10 @@ function frame(now) {
   if (dt > 0.1) dt = 0.1;
   acc += dt;
 
+  // Tell the controllers THIS car's full-lock steering-wheel degrees so relative devices (keyboard, stick)
+  // scale full deflection to full lock (a real wheel ignores it -- it sends absolute degrees, car clamps).
+  // maxSteer/ratio can change with a preset swap or garage tweak, so refresh it every frame (two multiplies).
+  controllers.setSteeringReference(vehicle.cfg.maxSteer, vehicle.cfg.steeringRatio);
   const controls = controllers.sample(dt);
   vehicle.cfg.gyroAmount = gyroControl.amount(); // live steering-gyro effectiveness (0 = off)
   if (controls.reset) {

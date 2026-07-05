@@ -167,12 +167,17 @@ const SCENARIOS = [
   { name: "slush_reverse", file: "golden-slush-reverse.json", setup: (v) => applyPreset("volvo_bus", v), script: slushReverseScript },
 ];
 
+// The scripts express steering as a fraction of lock (-1..1); the vehicle now takes a steering-WHEEL
+// angle in degrees. Convert at the boundary exactly as a gamepad does (frac * car full-lock degrees) so
+// the commanded road-wheel angle -- and thus the whole trace -- is byte-identical to the -1..1 era.
+const withSteerDeg = (v, c) => ({ ...c, steerDeg: (c.steer ?? 0) * ((v.cfg.maxSteer * 180) / Math.PI) * v.cfg.steeringRatio });
+
 function runTrace(setup, script = controlsAt) {
   const v = new Vehicle(0, 0, 0);
   setup(v);
   const trace = [];
   for (let f = 0; f < FRAMES; f++) {
-    v.update(PHYSICS_DT, script(f));
+    v.update(PHYSICS_DT, withSteerDeg(v, script(f)));
     // body state + every wheel's [load, omega, slipAngle, slipRatio]
     const wheels = v.wheels.map((w) => [w.load, w.omega, w.slipAngle, w.slipRatio]);
     trace.push([v.x, v.y, v.heading, v.yawRate, wheels]);

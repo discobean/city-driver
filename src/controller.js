@@ -18,7 +18,7 @@ const G29 = CONTROLLER_DEFAULTS.g29;
 const G29_MAPPING = [
   { key: "throttle", name: "Throttle", src: `Axis ${G29.pedals.throttle.axis} (pedal)`, kind: "uni" },
   { key: "brake", name: "Brake", src: `Axis ${G29.pedals.brake.axis} (pedal)`, kind: "uni" },
-  { key: "steer", name: "Steer", src: `Axis ${G29.steerAxis} (wheel)`, kind: "bi" },
+  { key: "steerDeg", name: "Steer", src: `Axis ${G29.steerAxis} · ${G29.wheelRangeDeg}° range`, kind: "deg", range: G29.wheelRangeDeg / 2 },
   { key: "clutch", name: "Clutch", src: `Axis ${G29.pedals.clutch.axis} (pedal)`, kind: "uni" },
   { key: "shiftUp", name: "Shift up", src: `Btn ${G29.paddles.up} (paddle)`, kind: "bool" },
   { key: "shiftDown", name: "Shift down", src: `Btn ${G29.paddles.down} (paddle)`, kind: "bool" },
@@ -103,6 +103,19 @@ style.textContent = `
   .prof-kv { display: grid; grid-template-columns: 170px 1fr; gap: 3px 12px; font-size: 13px; }
   .prof-kv .k { color: #8a8f98; }
   .prof-kv .v { color: #e8eaed; font-variant-numeric: tabular-nums; }
+  .calib { border: 1px solid #23262e; border-radius: 8px; background: #14171d; padding: 14px 16px; margin-top: 12px; }
+  .calib-grid { display: grid; grid-template-columns: 160px 1fr; gap: 20px; align-items: center; }
+  @media (max-width: 640px) { .calib-grid { grid-template-columns: 1fr; } }
+  .calib-wheel { width: 150px; height: 150px; display: block; margin: 0 auto; }
+  .calib-deg { font-size: 26px; color: #fff; font-variant-numeric: tabular-nums; margin-bottom: 8px; }
+  .calib-deg b { color: ${ACCENT}; }
+  .calib-ctl label { display: block; color: #8a8f98; font-size: 12px; margin: 8px 0 4px; }
+  .calib-inputs { display: flex; align-items: center; gap: 10px; }
+  .calib-inputs input[type=range] { flex: 1; accent-color: ${ACCENT}; }
+  .calib-inputs input[type=number] { width: 72px; background: #0e1116; color: #fff; border: 1px solid #2a2f39;
+    border-radius: 6px; padding: 5px 7px; font: inherit; text-align: right; }
+  .calib-hint { color: #8a8f98; font-size: 12px; margin: 10px 0 0; }
+  .calib-note { color: #e0a14a; font-size: 12px; margin-top: 6px; }
 `;
 document.head.append(style);
 
@@ -123,6 +136,36 @@ document.body.innerHTML = `
     </div>
 
     <div id="status" class="status"></div>
+
+    <div id="calib" style="display:none">
+      <h2>Wheel calibration <span class="muted">(match the on-screen wheel to your real one)</span></h2>
+      <div class="calib">
+        <div class="calib-grid">
+          <svg class="calib-wheel" viewBox="-60 -60 120 120" aria-hidden="true">
+            <g id="calib-rot">
+              <circle cx="0" cy="0" r="52" fill="none" stroke="#3a4150" stroke-width="9"/>
+              <circle cx="0" cy="0" r="12" fill="#3a4150"/>
+              <line x1="0" y1="0" x2="0" y2="-48" stroke="#3a4150" stroke-width="7"/>
+              <line x1="0" y1="0" x2="-42" y2="26" stroke="#3a4150" stroke-width="7"/>
+              <line x1="0" y1="0" x2="42" y2="26" stroke="#3a4150" stroke-width="7"/>
+              <path d="M0 -58 L-7 -47 L7 -47 Z" fill="${ACCENT}"/>
+            </g>
+          </svg>
+          <div class="calib-ctl">
+            <div class="calib-deg"><b id="calib-val">0</b>° <span class="muted" style="font-size:13px">steering-wheel angle</span></div>
+            <label>Rotation range — lock-to-lock (°)</label>
+            <div class="calib-inputs">
+              <input type="range" id="calib-range" min="90" max="1080" step="10">
+              <input type="number" id="calib-num" min="90" max="1080" step="10">
+            </div>
+            <p class="calib-hint">Turn your wheel and adjust the range until the on-screen wheel turns the
+              <b>same amount</b>. Easiest: turn to a full physical lock and set the range so the on-screen
+              wheel reaches that same position. Saved automatically — the game reuses it.</p>
+            <p class="calib-note" id="calib-clamp"></p>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <div id="body" style="display:none">
       <div class="cols">
@@ -201,7 +244,7 @@ function buildRows(gp) {
   activeMapping(gp).rows.forEach((m, i) => {
     mapEl.insertAdjacentHTML("beforeend",
       `<div class="map"><div class="mname">${m.name}</div><div class="msrc">${m.src}</div>
-       <div class="bar ${m.kind === "bi" ? "bi" : ""}"><i data-mapbar="${i}"></i></div>
+       <div class="bar ${m.kind === "bi" || m.kind === "deg" ? "bi" : ""}"><i data-mapbar="${i}"></i></div>
        <div class="val" data-mapval="${i}">0</div></div>`);
   });
 }
@@ -237,6 +280,12 @@ function update(gp) {
       if (bar) { bar.style.left = "0"; bar.style.width = "0"; }
       return;
     }
+    if (m.kind === "deg") { // steering-wheel angle in degrees: bipolar bar scaled to the wheel's range
+      const frac = Math.max(-1, Math.min(1, (raw || 0) / m.range));
+      if (valEl) valEl.textContent = `${(raw || 0).toFixed(0)}°`;
+      if (bar) { const half = Math.abs(frac) * 50; bar.style.left = frac >= 0 ? "50%" : `${50 - half}%`; bar.style.width = `${half}%`; }
+      return;
+    }
     const num = typeof raw === "boolean" ? (raw ? 1 : 0) : raw;
     if (valEl) valEl.textContent = m.kind === "bool" ? (raw ? "ON" : "—") : num.toFixed(2);
     if (bar) {
@@ -253,8 +302,34 @@ function update(gp) {
   }, null, 1);
 }
 
+// ---- G29 wheel calibration (persists wheelRangeDeg; the game reuses it) --------------------------
+const calibEl = el("calib"), calibRot = el("calib-rot"), calibVal = el("calib-val"),
+  calibRange = el("calib-range"), calibNum = el("calib-num"), calibClamp = el("calib-clamp");
+function setupCalibration() {
+  const set = (v) => {
+    v = Math.max(90, Math.min(1080, Math.round(v / 10) * 10));
+    calibRange.value = v; calibNum.value = v;
+    calibClamp.textContent = `Full lock sends ±${v / 2}° to the car (the car clamps to its own lock).`;
+    wheelCtrl.setWheelRange(v);
+  };
+  calibRange.value = calibNum.value = wheelCtrl.cfg.wheelRangeDeg;
+  calibClamp.textContent = `Full lock sends ±${wheelCtrl.cfg.wheelRangeDeg / 2}° to the car (the car clamps to its own lock).`;
+  calibRange.addEventListener("input", () => set(+calibRange.value));
+  calibNum.addEventListener("change", () => set(+calibNum.value));
+}
+setupCalibration();
+
+function updateCalibration() {
+  const st = wheelCtrl.sample(); // live wheel -> steering-wheel degrees (this is what the car receives)
+  calibRot.setAttribute("transform", `rotate(${st.steerDeg})`);
+  calibVal.textContent = st.steerDeg.toFixed(0);
+}
+
 function tick() {
   const gp = firstGamepad();
+  const wheel = gp && isWheel(gp);
+  calibEl.style.display = wheel ? "" : "none";
+  if (wheel) updateCalibration();
   if (!gp) {
     statusEl.className = "status";
     statusEl.innerHTML = `<span class="hint">No controller detected.</span>

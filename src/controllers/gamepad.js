@@ -16,7 +16,9 @@ export class GamepadController {
   isConnected() { return !!firstPad(); }
   get deviceName() { return firstPad()?.id || null; }
 
-  sample() {
+  // carHalfDeg = the car's steering-wheel degrees at full lock (fed by the manager). A stick is a RELATIVE
+  // device, so full deflection means "full lock for whatever car this is".
+  sample(_dt, carHalfDeg = 0) {
     const gp = firstPad();
     if (!gp) return neutralState();
     const b = this.cfg.buttons;
@@ -25,10 +27,11 @@ export class GamepadController {
     const dz = (v) => (v < this.cfg.triggerDeadzone ? 0 : v);
 
     const lx = gp.axes[this.cfg.steerAxis] ?? 0;
+    const frac = shapeSteer(lx, { deadzone: this.cfg.steerDeadzone, expo: this.cfg.steerExpo });
     return {
       throttle: dz(val(b.throttle)),
       brake: dz(val(b.brake)),
-      steer: shapeSteer(lx, { deadzone: this.cfg.steerDeadzone, expo: this.cfg.steerExpo }),
+      steerDeg: frac * carHalfDeg,
       clutch: on(b.clutch) ? 1 : 0,
       ebrake: on(b.ebrake) ? 1 : 0,
       shiftUp: on(b.shiftUp),

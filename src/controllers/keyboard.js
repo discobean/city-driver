@@ -52,16 +52,19 @@ export class KeyboardController {
     else if (c.gateReverse.includes(code)) this._gear = -1;
   }
 
-  sample(dt) {
+  // carHalfDeg = the car's steering-wheel degrees at full lock (fed by the manager). A keyboard is a
+  // RELATIVE device, so full deflection means "full lock for whatever car this is".
+  sample(dt, carHalfDeg = 0) {
     const k = this.cfg.keys;
     const dir = (this._has(k.right) ? 1 : 0) - (this._has(k.left) ? 1 : 0);
-    // Hand model: ramp the steer COMMAND toward the pressed direction; recentre a touch quicker.
+    // Hand model: ramp the steer COMMAND (a -1..1 fraction of lock) toward the pressed direction; recentre
+    // a touch quicker. Then express it as degrees of THIS car's lock for the physics.
     const rate = (dir === 0 ? this.cfg.steerReturn : this.cfg.steerRate) * Math.max(0, dt);
     this._steer = approach(this._steer, dir, rate);
     return {
       throttle: this._has(k.throttle) ? 1 : 0,
       brake: this._has(k.brake) ? 1 : 0,
-      steer: this._steer,
+      steerDeg: this._steer * carHalfDeg,
       clutch: this._has(k.clutch) ? 1 : 0,
       ebrake: this._has(k.ebrake) ? 1 : 0,
       shiftUp: this._has(k.shiftUp),

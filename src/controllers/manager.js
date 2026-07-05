@@ -23,6 +23,7 @@ export class ControllerManager {
     this.byId = { keyboard: this.keyboard, gamepad: this.gamepad, g29: this.wheel };
 
     this.selectedId = "auto";
+    this._carHalfDeg = 0; // car's full-lock steering-wheel degrees (set by setSteeringReference each frame)
     try { const s = localStorage.getItem(KEY); if (s) this.selectedId = s; } catch {}
 
     this.onFirstInput = null; // wired by main.js to hide the help overlay + start audio
@@ -59,6 +60,14 @@ export class ControllerManager {
 
   get active() { return this.byId[this.activeId]; }
 
+  // The car's steering-wheel angle at full lock, in degrees (maxSteer road-wheel rad * ratio). RELATIVE
+  // devices (keyboard, stick) scale their -1..1 by this so full deflection = full lock for THIS car; a
+  // real wheel ignores it (it reports absolute physical degrees and the car clamps). Refresh on car/tune
+  // change -- main.js calls it every frame.
+  setSteeringReference(maxSteerRad, steeringRatio) {
+    this._carHalfDeg = (maxSteerRad * 180) / Math.PI * steeringRatio;
+  }
+
   select(id) {
     this.selectedId = id;
     try { localStorage.setItem(KEY, id); } catch {}
@@ -73,7 +82,7 @@ export class ControllerManager {
       const gp = firstWheel() || firstPad();
       if (anyGamepadInput(gp)) this._fireFirst();
     }
-    return this.active.sample(dt) || neutralState();
+    return this.active.sample(dt, this._carHalfDeg) || neutralState();
   }
 
   // Snapshot for the in-game panel + /controller page.

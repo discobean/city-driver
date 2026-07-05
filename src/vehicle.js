@@ -574,14 +574,20 @@ export class Vehicle {
     const c = this.cfg;
 
     // ---- Steering (rate-limited, speed-sensitive ratio, with Ackermann) ----
-    // The ROAD wheels reach less lock as speed rises -- a speed-sensitive RATIO (real VGR steering + the
-    // driver self-limiting), NOT a grip clamp: full input is full lock when parking, ~0.4x by motorway
-    // speed, so a stab of steer at 100 km/h lands near the tyre's grip peak instead of burying the front
-    // in a plow. (steerSpeed still caps how FAST the rack moves.) The STEERING WHEEL the driver holds still
-    // shows the full input rotation (steerWheelAngle below) -- ratio = wheel-deg / road-wheel-deg.
-    this.steer = controls.steer;
+    // The driver commands a STEERING-WHEEL angle, in DEGREES (controls.steerDeg) -- device-neutral: a real
+    // wheel reports its physical angle (car-independent), a stick/keyboard report a fraction of THIS car's
+    // lock. The CAR owns the limit here: steeringRatio converts wheel-degrees to a road-wheel angle, then
+    // it's CLAMPED to the car's mechanical lock (maxSteer). Ask for 1000deg on a car that only turns 300
+    // and it just stops at 300 -- no scaling tricks, no wrap. (steeringRatio = wheel-deg / road-wheel-deg.)
+    const reqRoadRad = ((controls.steerDeg ?? 0) * (Math.PI / 180)) / c.steeringRatio;
+    const roadTarget = clamp(reqRoadRad, -c.maxSteer, c.maxSteer);
+    this.steer = c.maxSteer > 0 ? roadTarget / c.maxSteer : 0; // normalized road-wheel command (telemetry/HUD)
+    // The ROAD wheels then reach less lock as speed rises -- a speed-sensitive RATIO (real VGR steering +
+    // the driver self-limiting), NOT a grip clamp: full command is full lock when parking, ~0.4x by
+    // motorway speed. (steerSpeed still caps how FAST the rack moves.) The STEERING WHEEL the driver holds
+    // still shows the full commanded rotation (steerWheelAngle below).
     this._steerSpeedFac = clamp(1 - this.speed / STEER_VREF, STEER_FLOOR, 1);
-    const target = this.steer * c.maxSteer * this._steerSpeedFac;
+    const target = roadTarget * this._steerSpeedFac;
     this.steerAngle = approach(this.steerAngle, target, c.steerSpeed * h); // the DRIVER's road-wheel angle
 
     // ---- Steering gyro (RC-style stability aid) ----------------------------
