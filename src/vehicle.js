@@ -527,9 +527,8 @@ export class Vehicle {
     }
   }
 
-  // Map raw pedals into throttle/brake intent. How they map (and whether a
-  // brake press means "reverse") is the transmission's call -- it has already
-  // decided the drive direction in its update().
+  // Map raw pedals into throttle/brake intent. The transmission owns the mapping -- it has already picked
+  // the drive direction from its shift gate (reverse is a SELECTED position), so the pedals stay normal.
   _resolveIntent(controls) {
     const p = this.transmission.pedals(controls);
     this._throttleAmt = p.throttle;

@@ -65,11 +65,13 @@ function slushIdleScript(f) {
   return C({ throttle: 1 });           // then floor it and pull away cleanly
 }
 
-// Heavy converter vehicle held in REVERSE at full throttle. Brake-from-a-standstill selects reverse,
-// then the (swapped) brake pedal IS the reverse throttle. Guards the reverse runaway: a short reverse
-// gear must NOT pump itself past redline -- the converter slips, capping the engine and the speed.
+// Heavy converter vehicle SHIFTED into reverse (two down-detents D->N->R at a standstill), then throttle
+// to back up. Guards the reverse runaway: a short reverse gear must NOT pump itself past redline -- the
+// converter slips, capping the engine and the speed.
 function slushReverseScript(f) {
-  return C({ brake: 1 });
+  if (f === 0 || f === 4) return C({ shiftDown: true }); // step the gate D->N->R (fresh edges, released between)
+  if (f < 8) return C();                                  // settle in R
+  return C({ throttle: 1 });                              // gas backs it up (converter caps engine + speed)
 }
 
 // DCT script. Bakes every dual-clutch path: idle creep in gear (must not stall) -> WOT launch with

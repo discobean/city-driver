@@ -202,17 +202,17 @@ export class ManualGearbox extends Transmission {
 }
 
 // ---------------------------------------------------------------------------
-// Automated-manual: always in gear, never stalls. Shifts up/down on engine
-// speed, slips the clutch away from a stop, and reverses off the brake pedal
-// from a standstill.
+// Automated-manual: an R/N/D shift gate stepped by +/- at a stop (D auto-shifts, never stalls, slips the
+// clutch away from a stop). Reverse is a SELECTED position (step the gate to R), not a brake gesture --
+// the base gate + neutral live here; the slush box and DCT extend it (gear caps / sport).
 export class AutomatedManualGearbox extends Transmission {
   constructor(cfg) {
     super(cfg);
     this._gearIndex = 0; // 0-based into the gear ratios
-    this._mode = "forward"; // 'forward' | 'reverse'
+    this._mode = "forward"; // 'reverse' | 'neutral' | 'forward' (the shift gate; D = forward)
     this._shiftTimer = 0;
-    this._prevW = false;
-    this._prevS = false;
+    this._prevUp = false;
+    this._prevDown = false;
     this._speed = 0; // last snapshot, for the label
     this._vLong = 0;
   }
@@ -221,50 +221,62 @@ export class AutomatedManualGearbox extends Transmission {
     this._gearIndex = 0;
     this._mode = "forward";
     this._shiftTimer = 0;
-    this._prevW = this._prevS = false;
+    this._prevUp = this._prevDown = false;
     this.event = null;
   }
 
   adopt(prev, speed) {
     this._gearIndex = prev.gearIndex;
-    this._mode = prev.reverse ? "reverse" : "forward";
+    this._mode = prev.reverse ? "reverse" : prev.neutral ? "neutral" : "forward";
     this._speed = this._vLong = speed; // so the label is right before the first update
   }
 
   update(controls, s, dt) {
     this._speed = s.speed;
     this._vLong = s.vLong;
-
-    // Drive direction: from a stop, a fresh brake press reverses, a fresh
-    // throttle press goes forward again. (Don't flip on a brake-stand burnout.)
-    const W = controls.throttle > 0;
-    const S = controls.brake > 0;
-    const Wedge = W && !this._prevW;
-    const Sedge = S && !this._prevS;
-    this._prevW = W;
-    this._prevS = S;
     const stopped = s.speed < 0.8 && Math.abs(s.vLong) < 0.8;
+
+    // Shift gate via +/- edges (SPEED CONTEXT). STOPPED: step the direction gate R <-> N <-> D -- a
+    // direction change is interlocked to a stop, so you can't slam into reverse at speed (and reverse
+    // is a deliberate SELECTION, never a brake gesture). MOVING forward: the box's own moving control
+    // (base auto: none; the slush caps gears, the DCT sports -- see _movingShift overrides).
+    const upEdge = controls.shiftUp && !this._prevUp;
+    const downEdge = controls.shiftDown && !this._prevDown;
+    this._prevUp = !!controls.shiftUp;
+    this._prevDown = !!controls.shiftDown;
     if (stopped) {
-      this._gearIndex = 0; // always pull away in 1st
-      if (this._mode === "forward" && Sedge && controls.throttle < 0.02) this._mode = "reverse";
-      else if (this._mode === "reverse" && Wedge && controls.brake < 0.02) this._mode = "forward";
+      if (this._mode === "forward") this._gearIndex = 0; // pull away in 1st
+      if (upEdge) this._stepGate(+1);        // R -> N -> D
+      else if (downEdge) this._stepGate(-1); // D -> N -> R
+    } else if (this._mode === "forward") {
+      this._movingShift(upEdge, downEdge, s);
     }
 
-    // Auto up/downshift (forward gears only), on road speed (wheel-implied engine rpm). Both the AMT
-    // (rigid clutch) and the slush box (lock-up carries it through the coupling point) shift on this --
-    // ONE reference for up and down, so the box never hunts.
+    // Auto up/downshift (forward gears only), on road speed (wheel-implied engine rpm), capped at this
+    // box's top gear. ONE reference for up and down, so the box never hunts.
     this._shiftTimer -= dt;
     if (this._mode === "forward" && this._shiftTimer <= 0) {
       const groundRpm = this._groundRpm(s);
-      if (groundRpm > this.cfg.upshiftRpm && s.vLong > 0.5 && this._gearIndex < ratiosOf(this.cfg).length - 1) {
+      if (groundRpm > this.cfg.upshiftRpm && s.vLong > 0.5 && this._gearIndex < this._topGearIndex()) {
         this._gearIndex++;
         this._shiftTimer = 0.4;
-      } else if (groundRpm < this.cfg.downshiftRpm && this._gearIndex > 0) {
-        this._gearIndex--;
+      } else if ((groundRpm < this.cfg.downshiftRpm || this._gearIndex > this._topGearIndex()) && this._gearIndex > 0) {
+        this._gearIndex--; // downshift on low revs, OR to drop under a lowered gear cap (slush 3/2/1)
         this._shiftTimer = 0.4;
       }
     }
   }
+
+  // Step the direction gate one detent (+1 toward Drive, -1 toward Reverse). Only reached at a stop.
+  _stepGate(dir) {
+    const order = ["reverse", "neutral", "forward"];
+    const next = order[clamp(order.indexOf(this._mode) + dir, 0, order.length - 1)];
+    if (next !== this._mode) { this._mode = next; this._gearIndex = 0; this.event = "engaged"; }
+  }
+  _movingShift() {} // base automatic has no manual control while moving (slush/DCT override)
+  _topGearIndex() { return ratiosOf(this.cfg).length - 1; } // slush caps this
+  // Driven-wheel speed in the DRIVE direction (so the clutch-launch logic is symmetric in reverse).
+  _driveOmega(s) { return this._mode === "reverse" ? -s.omegaTI : s.omegaTI; }
 
   _groundRpm(s) {
     // Mode-aware via the ratio getter (single source of truth) -- so if this is ever called outside the
@@ -273,15 +285,17 @@ export class AutomatedManualGearbox extends Transmission {
   }
 
   get ratio() {
+    if (this._mode === "neutral") return 0;
     const g = this._mode === "reverse" ? -1 : this._gearIndex + 1;
     return gearbox(g, this.cfg) * this.cfg.finalDrive;
   }
-  get neutral() { return false; } // automated mode is always in gear
+  get neutral() { return this._mode === "neutral"; }
   get reverse() { return this._mode === "reverse"; }
   get gearIndex() { return this._gearIndex; }
   get label() {
     if (this._mode === "reverse") return "R";
-    if (this._speed < 0.4 && this._vLong < 0.4) return "N";
+    if (this._mode === "neutral") return "N";
+    if (this._speed < 0.4 && this._vLong < 0.4) return "D";
     return String(this._gearIndex + 1);
   }
   get shifting() { return false; }
@@ -315,8 +329,9 @@ export class AutomatedManualGearbox extends Transmission {
     //    wheels are clearly rolling BACKWARD (omegaTI < 0 -- a backward roll after a spin): the wheels are
     //    moving, so it bites to arrest the roll (engine revs up first, can't stall), faded out as the roll
     //    nears a stop so a handbrake-held wheel at omegaTI ~ 0 does NOT bite. The wheel ramp does the rest.
-    const wheelRamp = clamp(0.2 + 0.8 * (s.omegaTI / (3 * s.idleOmega)), 0.2, 1);
-    const back = clamp(-s.omegaTI / s.idleOmega, 0, 1); // 0 stopped/forward, 1 rolling backward >= idle speed
+    const dOmega = this._driveOmega(s); // drive-direction wheel speed (mirrors forward when in reverse)
+    const wheelRamp = clamp(0.2 + 0.8 * (dOmega / (3 * s.idleOmega)), 0.2, 1);
+    const back = clamp(-dOmega / s.idleOmega, 0, 1); // 0 stopped/going-the-drive-way, 1 rolling the WRONG way
     const revLoad = back * clamp(0.2 + 0.3 * Math.max(0, s.engineOmega / s.idleOmega - 1), 0.2, 0.7);
     return Math.max(wheelRamp, revLoad) * (1 - this.cfg.clutchSlip);
   }
@@ -344,25 +359,21 @@ export class AutomatedManualGearbox extends Transmission {
   }
 
   engagement(base, s) {
+    if (this._mode === "neutral") return 0; // gate in N -> fully disconnected
     let e = Math.min(base, this._launchCap(s));
     if (this._shiftTimer > 0) e *= clamp(1 - this._shiftTimer / 0.25, 0, 1); // dip during a shift
-    // Off throttle, open the clutch ONLY when the car is near a stop -- when the
-    // engine-side wheel speed has dropped below idle (omegaTI < idle), so that a
-    // closed clutch would drag the engine below idle and it would either creep the
-    // car (idle governor) or lug/stall. Opening lets it coast to a stop and drop to
-    // idle. ABOVE idle (any real speed) the clutch stays closed for steady ENGINE
-    // BRAKING -- gating on omegaTI (not slip, which sits at ~0 when locked and made
-    // the clutch chatter off-throttle at speed). Skipped while cranking (in-gear
-    // start lurch). The full-manual box does NOT do this -- that's what stalls it.
-    if (s.throttle < 0.02 && s.omegaTI < s.idleOmega && !s.cranking) e = 0;
+    // Off throttle, open the clutch ONLY when the car is near a stop -- when the DRIVE-direction wheel
+    // speed has dropped below idle, so that a closed clutch would drag the engine below idle (it would
+    // either creep on the idle governor or lug/stall). Opening lets it coast to a stop and drop to idle.
+    // ABOVE idle (any real speed, either direction) the clutch stays closed for steady ENGINE BRAKING.
+    // Skipped while cranking (in-gear start lurch). The full-manual box does NOT do this -- it's what stalls it.
+    if (s.throttle < 0.02 && this._driveOmega(s) < s.idleOmega && !s.cranking) e = 0;
     return this._stallGuard(e, s);
   }
 
-  pedals(controls) {
-    // In reverse the pedals swap: brake drives backward, throttle slows it.
-    if (this._mode === "reverse") return { throttle: controls.brake, brake: controls.throttle };
-    return { throttle: controls.throttle, brake: controls.brake };
-  }
+  // Normal pedals in every gate: throttle drives (the negative reverse ratio takes the car backward in R),
+  // brake stops. No swap -- reverse is a SELECTED gear now, not "hold the brake".
+  pedals(controls) { return { throttle: controls.throttle, brake: controls.brake }; }
 }
 
 // ---------------------------------------------------------------------------
@@ -389,9 +400,20 @@ export class SlushBox extends AutomatedManualGearbox {
   constructor(cfg) {
     super(cfg);
     this._lock = 0; // lock-up clutch fraction 0..1 (ramped)
+    this._cap = ratiosOf(cfg).length - 1; // max forward gear index -- D (uncapped); +/- moving = 3/2/1
   }
-  reset() { super.reset(); this._lock = 0; }
+  reset() { super.reset(); this._lock = 0; this._cap = ratiosOf(this.cfg).length - 1; }
   adopt(prev, speed) { super.adopt(prev, speed); this._lock = 0; }
+
+  // The console gate below D: while MOVING, +/- caps the top gear (D -> 3 -> 2 -> 1) for engine braking.
+  _movingShift(upEdge, downEdge) {
+    const top = ratiosOf(this.cfg).length - 1;
+    if (downEdge) this._cap = Math.max(0, this._cap - 1);
+    else if (upEdge) this._cap = Math.min(top, this._cap + 1);
+  }
+  _topGearIndex() { return this._cap; }
+  // Selecting D at the stop clears any cap (full auto again).
+  _stepGate(dir) { super._stepGate(dir); if (this._mode === "forward") this._cap = ratiosOf(this.cfg).length - 1; }
 
   update(controls, s, dt) {
     super.update(controls, s, dt); // forward/reverse selection + auto up/downshift (reused from the AMT)
@@ -522,24 +544,11 @@ export class DualClutchGearbox extends AutomatedManualGearbox {
     this._speed = s.speed;
     this._vLong = s.vLong;
     const MAXG = ratiosOf(this.cfg).length;
+    const stopped = s.speed < 0.8 && Math.abs(s.vLong) < 0.8;
 
-    // Drive direction from a stop (same rule as the AMT). At a stop, cancel any crossover.
-    const W = controls.throttle > 0, S = controls.brake > 0;
-    const Wedge = W && !this._prevW, Sedge = S && !this._prevS;
-    this._prevW = W;
-    this._prevS = S;
-    if (s.speed < 0.8 && Math.abs(s.vLong) < 0.8) {
-      this._gearIndex = 0;
-      this._fromGear = null;
-      this._xTimer = 0;
-      if (this._mode === "forward" && Sedge && controls.throttle < 0.02) this._mode = "reverse";
-      else if (this._mode === "reverse" && Wedge && controls.brake < 0.02) this._mode = "forward";
-    }
-
-    const up = !!controls.shiftUp, down = !!controls.shiftDown;
-    const upEdge = up && !this._prevUp, downEdge = down && !this._prevDown;
-    this._prevUp = up;
-    this._prevDown = down;
+    const upEdge = controls.shiftUp && !this._prevUp, downEdge = controls.shiftDown && !this._prevDown;
+    this._prevUp = !!controls.shiftUp;
+    this._prevDown = !!controls.shiftDown;
 
     // A crossover in flight: run it down, ignore new shift requests until it lands.
     if (this._xTimer > 0) {
@@ -553,7 +562,16 @@ export class DualClutchGearbox extends AutomatedManualGearbox {
     }
     this._shiftTimer = Math.max(0, this._shiftTimer - dt);
 
-    // SPORT: a paddle press drops out of AUTO and shifts (forward gears only).
+    // STOPPED: +/- steps the direction gate R <-> N <-> D (reverse is a selection, not a brake gesture).
+    if (stopped) {
+      if (this._mode === "forward") this._gearIndex = 0;
+      this._fromGear = null;
+      if (upEdge) this._stepGate(+1);
+      else if (downEdge) this._stepGate(-1);
+      return;
+    }
+
+    // MOVING, SPORT: a paddle press drops out of AUTO and shifts (forward gears only).
     if (this._mode === "forward" && (upEdge || downEdge)) {
       this._auto = false;
       if (upEdge && this._gearIndex < MAXG - 1) this._beginShift(this._gearIndex + 1);
@@ -610,12 +628,13 @@ export class DualClutchGearbox extends AutomatedManualGearbox {
   // dip -- the dual-clutch crossover (Vehicle "dct" arm) carries torque through the shift.
   engagement(base, s) {
     const c = this.cfg;
+    if (this._mode === "neutral") return 0; // gate in N -> both clutches open
     let e = Math.min(base, this._launchCap(s)); // shared launch slip (heavy from a stop / rolling wrong-way)
     // Creep: off-throttle near a stop the ECU slips a clutch to a gentle creep TORQUE (dctCreep, Nm)
     // -- NOT a fixed engagement fraction, which on a strong clutch would be a huge load. Crucially it
     // BACKS OFF as the engine is dragged below idle toward stall, so creep delivers only as much as the
     // engine's idle reserve can hold and can NEVER stall it -- exactly how a real DCT protects the engine.
-    if (s.throttle < 0.02 && s.omegaTI < s.idleOmega && !s.cranking) {
+    if (s.throttle < 0.02 && this._driveOmega(s) < s.idleOmega && !s.cranking) {
       if (s.speed < 2.5) {
         const sustain = clamp((s.engineOmega - 0.6 * s.idleOmega) / (0.4 * s.idleOmega), 0, 1); // 1 at idle -> 0 by 0.6*idle
         const creepFrac = (c.dctCreep ?? 20) / Math.max(1, c.clutchMaxTorque); // Nm target -> engagement fraction
@@ -627,9 +646,10 @@ export class DualClutchGearbox extends AutomatedManualGearbox {
     return this._stallGuard(e, s);
   }
 
-  // Never fully disengages at rest -- it creeps -- so "D" at a standstill (like the slush box).
+  // Never fully disengages in D at rest -- it creeps -- so "D" at a standstill (like the slush box).
   get label() {
     if (this._mode === "reverse") return "R";
+    if (this._mode === "neutral") return "N";
     if (this._speed < 0.4 && this._vLong < 0.4) return "D";
     return String(this._gearIndex + 1);
   }
@@ -642,9 +662,8 @@ export class DualClutchGearbox extends AutomatedManualGearbox {
 // e.g. Tesla / Leaf, use a single ~9:1 fixed reduction; the proper name is a
 // "single-speed reduction gearbox"). The motor bolts straight to it, so the drive
 // is rigid (clutchless), it can't stall, and there is no rev-matching or launch
-// slip. Reverse just runs the motor the other way -- selected from a standstill
-// off the brake pedal exactly like the automated-manual, with the pedals swapping
-// so the brake drives backward.
+// slip. Reverse just runs the motor the other way -- SELECTED via the R/N/D gate (+/- at a stop) like
+// the automated-manual, with normal pedals (gas backs it up through the negative ratio).
 //
 // The whole box is ONE tunable: the reduction ratio. (No gearbox*finalDrive split
 // -- the reduction IS the total motor->wheel ratio, which is the only thing to set.)
@@ -652,52 +671,54 @@ const REDUCTION = { key: "reductionRatio", label: "Reduction", min: 4, max: 15, 
 export class SingleSpeedReduction extends Transmission {
   constructor(cfg) {
     super(cfg);
-    this._mode = "forward"; // 'forward' | 'reverse'
-    this._prevW = false;
-    this._prevS = false;
+    this._mode = "forward"; // 'reverse' | 'neutral' | 'forward' -- the R/N/D gate
+    this._prevUp = false;
+    this._prevDown = false;
     this._speed = 0; // last snapshot, for the label
     this._vLong = 0;
   }
 
   reset() {
     this._mode = "forward";
-    this._prevW = this._prevS = false;
+    this._prevUp = this._prevDown = false;
     this.event = null;
   }
 
   adopt(prev, speed) {
-    this._mode = prev.reverse ? "reverse" : "forward";
+    this._mode = prev.reverse ? "reverse" : prev.neutral ? "neutral" : "forward";
     this._speed = this._vLong = speed; // so the label is right before the first update
   }
 
   update(controls, s) {
     this._speed = s.speed;
     this._vLong = s.vLong;
-    // Drive direction: from a stop, a fresh brake press reverses and a fresh
-    // throttle press goes forward again (don't flip on a brake-stand burnout).
-    // Same rule as the automated-manual -- there is just no gear to shift here.
-    const W = controls.throttle > 0;
-    const S = controls.brake > 0;
-    const Wedge = W && !this._prevW;
-    const Sedge = S && !this._prevS;
-    this._prevW = W;
-    this._prevS = S;
+    // R/N/D gate via +/- edges, interlocked to a stop (an EV reverses by running the motor the other
+    // way -- selected, never a brake gesture). There is no forward gear to shift, so no moving control.
+    const upEdge = controls.shiftUp && !this._prevUp;
+    const downEdge = controls.shiftDown && !this._prevDown;
+    this._prevUp = !!controls.shiftUp;
+    this._prevDown = !!controls.shiftDown;
     if (s.speed < 0.8 && Math.abs(s.vLong) < 0.8) {
-      if (this._mode === "forward" && Sedge && controls.throttle < 0.02) this._mode = "reverse";
-      else if (this._mode === "reverse" && Wedge && controls.brake < 0.02) this._mode = "forward";
+      const order = ["reverse", "neutral", "forward"];
+      const dir = upEdge ? +1 : downEdge ? -1 : 0;
+      if (dir) {
+        const next = order[clamp(order.indexOf(this._mode) + dir, 0, order.length - 1)];
+        if (next !== this._mode) { this._mode = next; this.event = "engaged"; }
+      }
     }
   }
 
   get ratio() {
+    if (this._mode === "neutral") return 0;
     const r = this.cfg.reductionRatio;
     return this._mode === "reverse" ? -r : r;
   }
-  get neutral() { return false; } // always coupled to the one reduction gear
+  get neutral() { return this._mode === "neutral"; }
   get reverse() { return this._mode === "reverse"; }
   get gearIndex() { return 0; } // only ever one forward gear
   get label() {
     if (this._mode === "reverse") return "R";
-    if (this._speed < 0.4 && this._vLong < 0.4) return "N"; // shown stopped (like the AMT)
+    if (this._mode === "neutral") return "N";
     return "D"; // a single-speed has no gear number -- it's just "drive"
   }
   get shifting() { return false; }
@@ -708,11 +729,8 @@ export class SingleSpeedReduction extends Transmission {
   get name() { return "reduction"; }
   get controls() { return [REDUCTION]; }
 
-  pedals(controls) {
-    // In reverse the pedals swap: brake drives backward, throttle slows it.
-    if (this._mode === "reverse") return { throttle: controls.brake, brake: controls.throttle };
-    return { throttle: controls.throttle, brake: controls.brake };
-  }
+  // Normal pedals: throttle drives (negative ratio in R runs the motor backward), brake stops. No swap.
+  pedals(controls) { return { throttle: controls.throttle, brake: controls.brake }; }
 }
 
 // ---------------------------------------------------------------------------
