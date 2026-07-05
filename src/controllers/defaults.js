@@ -106,7 +106,7 @@ export const CONTROLLER_DEFAULTS = {
       reverse: 18,                       // push-down + right gate
     },
     // Wheel paddles (sequential -- used by DCT-sport / AMT, ignored by a full manual).
-    paddles: { up: 5, down: 4 },
+    paddles: { up: 4, down: 5 },
     // Wheel face buttons.
     buttons: { ebrake: 0, reset: 3 }, // triangle
   },

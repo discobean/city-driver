@@ -34,7 +34,10 @@ const TILT_MIN = 0.44; // ~25 deg above the ground; below this there's no sky to
 // so the swing is smooth (and never whips around during a spin). Heading-based, not raw-velocity-based:
 // that keeps the car planted "up the screen" through a drift or reverse (velocity-following would spin
 // the view to wherever you're sliding). The car's forward maps to screen-up when yaw = -PI/2 - heading.
-const CHASE_TILT = 0.5; // ~29 deg above the ground
+const CHASE_TILT = 0.28; // ~16 deg above the ground -- low, so you see well into the distance (the GL
+//                          renderer fades the far ground into a horizon haze, since ortho has no true one)
+const CHASE_TILT_MIN = 0.12; // right-drag can push the chase view this low (near the horizon) ...
+const CHASE_TILT_MAX = 1.0; //  ... up to this high (steeper, more overhead)
 const FOLLOW_TAU = 0.22; // s -- how gently the chase view chases the heading
 const MANUAL_TAU = 0.06; // s -- top-view eases to the user's orbit/tilt near-instantly
 const FOLLOW_ZOOM = 1.6; // pull the car closer than the top view
@@ -65,6 +68,7 @@ export class Camera {
     this.viewTilt = TILT_TOPDOWN; // Tier 1 locks this straight-down
     this._manualRot = 0; // user's orbit yaw (right-drag), the top-mode target
     this._manualTilt = TILT_TOPDOWN; // user's tilt, the top-mode target
+    this._chaseTilt = CHASE_TILT; // user-adjustable chase angle (right-drag vertical in follow/velocity)
     this._chaseDir = 0; // the direction the chase cam looks (heading or velocity), reused by the offset
 
     // Derived projection basis (filled by _updateProjection):
@@ -128,22 +132,28 @@ export class Camera {
     this.zoom = clamp(this.zoom * factor, ZOOM_MIN, ZOOM_MAX);
   }
 
-  // Orbit the view around the car by dRad (right-mouse horizontal drag). Stored as the manual target;
-  // update() eases the live yaw to it (top mode) -- or ignores it while the follow cam owns the yaw.
+  // Orbit the view around the car by dRad (right-mouse horizontal drag). Only in TOP mode -- the chase
+  // cams own the yaw (it tracks the car's heading/velocity), so a horizontal drag there does nothing.
   orbitBy(dRad) {
-    this._manualRot += dRad;
+    if (this.mode === "top") this._manualRot += dRad;
   }
 
-  // Tilt the camera toward/away from the ground (right-mouse vertical drag). Clamped so there's always
-  // some sky/ground on screen.
+  // Tilt the camera (right-mouse vertical drag). In TOP mode it drives the manual overhead tilt; in a
+  // chase cam it adjusts the chase ANGLE (up/down) while the auto yaw stays put. Both clamped.
   tiltBy(dRad) {
-    this._manualTilt = clamp(this._manualTilt + dRad, TILT_MIN, TILT_TOPDOWN);
+    if (this.mode === "top") {
+      this._manualTilt = clamp(this._manualTilt + dRad, TILT_MIN, TILT_TOPDOWN);
+    } else {
+      this._chaseTilt = clamp(this._chaseTilt + dRad, CHASE_TILT_MIN, CHASE_TILT_MAX);
+    }
   }
 
-  // Snap back to the straight-down default (double right-click) -- a get-un-lost.
+  // Snap back to defaults (double right-click) -- a get-un-lost. Resets both the manual overhead view
+  // and the chase angle.
   resetView() {
     this._manualRot = 0;
     this._manualTilt = TILT_TOPDOWN;
+    this._chaseTilt = CHASE_TILT;
   }
 
   // Camera mode: "top" (overhead / manual orbit), "follow" (chase behind heading), "velocity" (chase
@@ -173,7 +183,7 @@ export class Camera {
         ? Math.atan2(vehicle.vy, vehicle.vx)
         : vehicle.heading;
       targetRot = -Math.PI / 2 - this._chaseDir; // that direction -> up the screen
-      targetTilt = CHASE_TILT;
+      targetTilt = this._chaseTilt; // user-adjustable via right-drag vertical
       tau = FOLLOW_TAU;
     }
     if (!this._initialized) {

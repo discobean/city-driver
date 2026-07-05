@@ -37,6 +37,7 @@ function loadGLTF(url) {
 
 const COL = {
   ground: 0x363b42,
+  sky: 0x8a97a8, // horizon haze the far ground fades into (see _buildGround)
   asphalt: 0x23252a,
   body: 0xd23b3b,
   nose: 0xf0e3a0,
@@ -72,7 +73,7 @@ export class GLRenderer {
     overlayCanvas.style.inset = "0";
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(COL.ground);
+    this.scene.background = new THREE.Color(COL.sky); // shows only past the ground plane's fade -> sky/haze
     // The 2D canvas convention (world +x -> screen right, +y -> screen DOWN) is
     // a LEFT-handed view of the z-up world; no camera rotation alone reproduces
     // it -- it needs one reflection. Mirror the scene's y once here (three.js
@@ -107,13 +108,25 @@ export class GLRenderer {
   // origin axes) -- one quad, AA'd lines via fwidth, no per-frame rebuilds.
   _buildGround() {
     const geo = new THREE.PlaneGeometry(200000, 200000);
+    // Faked horizon: the projection is orthographic (parallel rays -> the infinite ground fills the
+    // screen, no true horizon), so instead the ground fades to a SKY colour with world distance from the
+    // view centre (uCentre, updated each frame). Near ground reads normally; far ground -- which sits at
+    // the top of the screen in the low chase cam -- dissolves into haze, giving distance + a soft horizon.
+    // The fade starts well past what the top view shows (uFogNear), so the overhead look is unchanged.
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uGround: { value: new THREE.Color(COL.ground) } },
+      uniforms: {
+        uGround: { value: new THREE.Color(COL.ground) },
+        uSky: { value: new THREE.Color(COL.sky) },
+        uCentre: { value: new THREE.Vector2(0, 0) }, // view centre (world)
+        uFwd: { value: new THREE.Vector2(0, 0) },    // ground-forward dir; haze fades AHEAD of centre
+        uFogNear: { value: 45.0 },
+        uFogFar: { value: 175.0 },
+      },
       vertexShader: `
         varying vec2 vW;
         void main() { vW = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: `
-        uniform vec3 uGround;
+        uniform vec3 uGround; uniform vec3 uSky; uniform vec2 uCentre; uniform vec2 uFwd; uniform float uFogNear; uniform float uFogFar;
         varying vec2 vW;
         float gridLine(float c, float spacing, float halfW) {
           float d = abs(fract(c / spacing + 0.5) - 0.5) * spacing;
@@ -130,9 +143,13 @@ export class GLRenderer {
           float ay = 1.0 - smoothstep(0.06, 0.06 + fwidth(vW.x), abs(vW.x)); // y-axis (x=0)
           col = mix(col, vec3(0.91, 0.47, 0.47), ax * 0.35);
           col = mix(col, vec3(0.47, 0.78, 0.55), ay * 0.35);
+          float fwd = dot(vW - uCentre, uFwd); // metres AHEAD of the view centre (negative = behind)
+          float haze = smoothstep(uFogNear, uFogFar, fwd);
+          col = mix(col, uSky, haze);
           gl_FragColor = vec4(col, 1.0);
         }`,
     });
+    this.groundMat = mat;
     this.scene.add(new THREE.Mesh(geo, mat));
   }
 
@@ -457,6 +474,12 @@ export class GLRenderer {
     c.up.set(-dx, dy, 0);
     c.lookAt(cam.x, -cam.y, 0);
     c.updateProjectionMatrix();
+    // Horizon haze: fade the ground to sky AHEAD of the view centre. The ground-forward direction (what
+    // maps to screen-up) is (-sin az, -cos az) -- the same basis this camera projects with above.
+    if (this.groundMat) {
+      this.groundMat.uniforms.uCentre.value.set(cam.x, cam.y);
+      this.groundMat.uniforms.uFwd.value.set(-Math.sin(az), -Math.cos(az));
+    }
   }
 
   // ---- frame entry point ---------------------------------------------------
