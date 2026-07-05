@@ -12,15 +12,13 @@
 //   skids:   [{x1,y1,x2,y2,a}]           (local, from main.js)
 //   world:   mp RemoteWorld (players with x,y,h,st,color,dims,skids)
 //   track:   baked OSM json (ways of [x,y] metre points)
-// The physics never sees this module. The 2D canvas stays stacked on top as a
-// transparent overlay (HUD arrows, debug vectors, input surface); its ground-
-// plane transform (camera.applyTransform) matches this camera's projection of
-// z=0 exactly, so the two layers stay registered.
+// The physics never sees this module. The 2D canvas stays stacked on top purely as a transparent
+// overlay (HUD arrows, debug vectors, input surface); its ground-plane content is projected through
+// THIS camera (see project()), so the two layers stay registered under perspective.
 //
-// Body/wheel placement mirrors carDrawGeometry (renderer.js): same floor-pivot
-// (hRot = zClear), same pitch->roll->yaw order, wheels hung at r - strokeZ.
-// world = Rz(heading) . Rx(roll) . Ry(-pitch) . local  ->  Euler 'ZXY' with
-// (x=roll, y=-pitch, z=heading). Height is real here -- no oblique-skew fake.
+// Body/wheel placement: floor-pivot group (hRot = zClear), pitch->roll->yaw order, wheels hung at
+// r - strokeZ. world = Rz(heading) . Rx(roll) . Ry(-pitch) . local  ->  Euler 'ZXY' with
+// (x=roll, y=-pitch, z=heading). Height is real 3D geometry -- no oblique-skew fake.
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -46,7 +44,7 @@ const COL = {
   centerline: 0xf5e178,
 };
 const SKID_CAP = 6000; // quad capacity (local ring 2600 + remote players)
-const PERSP_FOV = 55; // vertical field of view (deg) for the perspective camera (?persp)
+const PERSP_FOV = 55; // vertical field of view (deg) for the perspective camera
 
 // Dark rubber warming to orange with slip -- same ramp as the 2D renderer.
 function wheelColor(spin) {
@@ -82,14 +80,9 @@ export class GLRenderer {
     // the matrixWorld determinant, so culling/lighting stay correct). Without
     // this the whole scene renders x-mirrored and steering READS reversed.
     this.scene.scale.y = -1;
-    // Projection: a true PerspectiveCamera (default) for real convergence/parallax/horizon; `?ortho` keeps
-    // the legacy orthographic camera (registers with the 2D affine overlay). Both are posed from the same
-    // azimuth/elevation in _syncCamera; only perspective derives eye DISTANCE from zoom so a flat plane
-    // frames the same. The 2D overlay projects through this camera either way (see project()).
-    this.persp = !new URLSearchParams(location.search).has("ortho");
-    this.camera = this.persp
-      ? new THREE.PerspectiveCamera(PERSP_FOV, 1, 1, 30000)
-      : new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 5000);
+    // A real PerspectiveCamera -- true convergence, parallax and horizon. Posed from the view intent in
+    // _syncCamera (near/far/aspect set there per frame). The 2D overlay projects through it (see project()).
+    this.camera = new THREE.PerspectiveCamera(PERSP_FOV, 1, 1, 30000);
 
     // Up-left "sun" (matches the 2D face shading + down-right shadows).
     // Positions are in scene space (y-flipped): +60 here lights from world -y.
@@ -205,7 +198,12 @@ export class GLRenderer {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     geo.setIndex(idx);
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, depthWrite: opacity >= 1, side: THREE.DoubleSide });
+    // polygonOffset biases the ribbon toward the camera in depth so it reliably wins over the coplanar
+    // ground grid (the 2 cm z-gap alone z-fights/flickers under perspective) -- the standard decal fix.
+    const mat = new THREE.MeshBasicMaterial({
+      color, transparent: opacity < 1, opacity, depthWrite: opacity >= 1, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    });
     return new THREE.Mesh(geo, mat);
   }
 
@@ -462,33 +460,23 @@ export class GLRenderer {
     }
   }
 
-  // ---- camera: reproduce the 2D ground mapping exactly (orthographic, azimuth
-  // = viewRot, elevation = viewTilt, scale = px/m), so the transparent 2D
-  // overlay above stays registered with the scene for ground-plane drawing.
+  // ---- camera: pose a real PerspectiveCamera from the view intent (azimuth = viewRot, elevation =
+  // viewTilt), so the world renders with true convergence/parallax and a real horizon.
   _syncCamera(cam) {
     const c = this.camera;
     const az = cam.viewRot, el = cam.viewTilt;
     const dx = Math.sin(az), dy = Math.cos(az);
     // The scene is y-MIRRORED (see constructor), so the camera works at -y. Eye on the (sin az, -cos az)
-    // side, elevation el, up = (-sin az, +cos az). For ORTHO this composes to the exact 2D-affine mapping
-    //   screen_x = cos(az)wx - sin(az)wy ;  screen_y(down) = sin(el)(sin(az)wx + cos(az)wy) - cos(el)wz
-    // (registers with the overlay). PERSPECTIVE keeps the same eye ray but derives DISTANCE from zoom so
-    // the look-at (ground) plane frames identically, and gains real convergence/foreshortening + a true
-    // horizon. up is never parallel to the view for el > 0, so top-down is safe too.
-    if (this.persp) {
-      // Distance so the vertical half-extent at the focus plane equals the ortho half-height (viewH/2/scale).
-      const dist = (cam.viewH / 2 / cam.scale) / Math.tan((PERSP_FOV * Math.PI) / 360);
-      c.fov = PERSP_FOV;
-      c.aspect = cam.viewW / cam.viewH;
-      c.near = Math.max(0.5, dist * 0.05);
-      c.far = dist + 25000; // reach past the horizon (ground plane is 200000 m)
-      c.position.set(cam.x + dist * Math.cos(el) * dx, -cam.y - dist * Math.cos(el) * dy, dist * Math.sin(el));
-    } else {
-      const hw = cam.viewW / 2 / cam.scale, hh = cam.viewH / 2 / cam.scale;
-      c.left = -hw; c.right = hw; c.top = hh; c.bottom = -hh;
-      const D = 400;
-      c.position.set(cam.x + D * Math.cos(el) * dx, -cam.y - D * Math.cos(el) * dy, D * Math.sin(el));
-    }
+    // side at elevation el, up = (-sin az, +cos az); the car's forward maps to screen-up. Eye DISTANCE is
+    // derived from zoom so the look-at (ground) plane frames the same at any scale:
+    //   dist = (viewH/2/scale) / tan(fov/2)  -> the focus-plane half-height equals viewH/2/scale.
+    const dist = (cam.viewH / 2 / cam.scale) / Math.tan((PERSP_FOV * Math.PI) / 360);
+    c.fov = PERSP_FOV;
+    c.aspect = cam.viewW / cam.viewH;
+    c.near = Math.max(1, dist * 0.08);
+    c.far = dist + 1800; // just past the fog (uFogFar ~1400) -- a tight range keeps depth precision high
+    //                      so the ground/road/decals don't z-fight (the horizon is the fog, not a clip).
+    c.position.set(cam.x + dist * Math.cos(el) * dx, -cam.y - dist * Math.cos(el) * dy, dist * Math.sin(el));
     c.up.set(-dx, dy, 0);
     c.lookAt(cam.x, -cam.y, 0);
     c.updateProjectionMatrix();

@@ -54,24 +54,23 @@ document.body.appendChild(crashEl);
 const renderer = new Renderer();
 const engineAudio = new EngineAudio();
 
-// WebGL scene renderer (true 3D, per-pixel z-buffer occlusion). The 2D canvas
-// stays on top as a transparent overlay (debug vectors, edge arrows, input).
-// `?r2d` forces the legacy all-canvas path; construction failure falls back.
-let gl = null;
-if (!new URLSearchParams(location.search).has("r2d")) {
-  try {
-    gl = new GLRenderer(document.getElementById("game"), canvas);
-    gl.setTrack(track);
-  } catch (e) {
-    console.warn("WebGL unavailable -- falling back to the 2D canvas renderer", e);
-    gl = null;
-  }
+// WebGL scene renderer (true 3D perspective, per-pixel z-buffer occlusion) -- the ONLY renderer. The 2D
+// canvas stays on top purely as a transparent overlay (debug vectors, edge arrows, input surface).
+let gl;
+try {
+  gl = new GLRenderer(document.getElementById("game"), canvas);
+  gl.setTrack(track);
+} catch (e) {
+  console.error("WebGL is required and could not start", e);
+  document.getElementById("game").innerHTML =
+    `<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;` +
+    `color:#e8eaed;font:16px system-ui,sans-serif;text-align:center;padding:24px">` +
+    `This game needs WebGL, which your browser/device didn't provide.</div>`;
+  throw e; // stop here -- there is no fallback renderer
 }
-// World->screen projector for the 2D overlay. Perspective GL needs the projective map (gl.project);
-// otherwise the affine ground map (camera.worldToScreen) is exact. Both return { x, y, visible }.
-const glProject = gl ? (x, y, z = 0) => gl.project(x, y, z) : null;
-const overlayProject = (x, y, z = 0) =>
-  gl && gl.persp ? gl.project(x, y, z) : { ...camera.worldToScreen(x, y), visible: true };
+// World->screen projector for the 2D overlay: the perspective ground mapping is projective (an affine
+// can't express it), so project each point through the GL camera. Returns { x, y, visible }.
+const glProject = (x, y, z = 0) => gl.project(x, y, z);
 
 controllers.onFirstInput = () => {
   helpEl.classList.add("hidden");
@@ -850,37 +849,14 @@ function frame(now) {
   camera.update(dt, vehicle);
   if (overlays.overview && track) fitCameraToTrack(); // "O" -- pull back to see the whole circuit
 
-  if (gl) {
-    // WebGL draws the whole scene (z-buffer handles occlusion); the 2D canvas
-    // above it carries only the transparent ground-plane debug overlays.
-    ctx.clearRect(0, 0, camera.viewW, camera.viewH);
-    gl.render({ camera, vehicle, skids, world: mp.world, bodyColor: mp.self?.color });
-    // Overlays: under PERSPECTIVE the ground mapping is projective (an affine ctx.transform can't express
-    // it), so project each point through the GL camera. Under ORTHO the affine still matches exactly.
-    if (gl.persp) {
-      renderer.drawOverlaysProjected(ctx, vehicle, overlays.forces, overlays.velocity, glProject);
-    } else {
-      ctx.save();
-      camera.applyTransform(ctx);
-      renderer.drawOverlays(ctx, vehicle, overlays.forces, overlays.velocity);
-      ctx.restore();
-    }
-  } else {
-    ctx.save();
-    camera.applyTransform(ctx);
-    // Explicit layer order (bottom -> top): ground/grid/track, then ALL skids
-    // (local + remote), then remote cars, then the owner's car on top.
-    renderer.drawGround(ctx, camera, track);
-    renderer.drawTerrain(ctx, vehicle.terrain); // speed bumps etc. (on the ground)
-    renderer.drawSkids(ctx, camera, skids); // local rubber
-    mp.drawSkids(ctx);                       // remote rubber
-    mp.drawCars(ctx);                        // other players' cars
-    renderer.drawCar(ctx, vehicle, overlays.forces, overlays.velocity, mp.self?.color, { skew: camera.heightSkew }); // owner on top
-    ctx.restore();
-  }
+  // WebGL draws the whole scene (ground/track/skids/cars, z-buffer occlusion). The 2D canvas above it
+  // carries only the transparent debug overlays, projected through the GL camera (see glProject).
+  ctx.clearRect(0, 0, camera.viewW, camera.viewH);
+  gl.render({ camera, vehicle, skids, world: mp.world, bodyColor: mp.self?.color });
+  renderer.drawOverlaysProjected(ctx, vehicle, overlays.forces, overlays.velocity, glProject);
 
   // Off-screen player arrows live in screen space (no camera transform).
-  mp.drawEdgeArrows(ctx, camera, overlayProject);
+  mp.drawEdgeArrows(ctx, camera, glProject);
 
   updateHud(dt);
   requestAnimationFrame(frame);

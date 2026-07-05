@@ -14,7 +14,7 @@
 
 import { Net } from "./net.js";
 import { RemoteWorld } from "./remotePlayers.js";
-import { drawSkids, drawCars, drawEdgeArrows } from "./remoteRender.js";
+import { drawEdgeArrows } from "./remoteRender.js";
 import { SEND_HZ, Status } from "./protocol.js";
 
 export class Multiplayer {
@@ -116,16 +116,6 @@ export class Multiplayer {
         this._skidOut = [];
       }
     }
-  }
-
-  // Remote rubber -- drawn with the local skids, below all cars.
-  drawSkids(ctx) {
-    drawSkids(ctx, this.world);
-  }
-
-  // Remote cars -- drawn below the owner's car (which main.js paints last).
-  drawCars(ctx) {
-    drawCars(ctx, this.world);
   }
 
   drawEdgeArrows(ctx, camera, project) {
