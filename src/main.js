@@ -648,9 +648,9 @@ window.addEventListener("mousemove", (e) => {
   orbitX = e.clientX;
   orbitY = e.clientY;
   camera.orbitBy(dx * ORBIT_SENS);
-  // Drag DOWN to tip the world up into a low, oblique view; drag up to return
-  // overhead. (dy>0 is downward, and lowering the camera decreases the tilt.)
-  camera.tiltBy(-dy * TILT_SENS);
+  // Drag DOWN to raise the camera (more overhead); drag UP to lower it into an oblique/chase angle.
+  // (dy>0 is downward, and raising the camera increases the tilt.)
+  camera.tiltBy(dy * TILT_SENS);
 });
 const endOrbit = (e) => { if (!e || e.button === 2) orbiting = false; };
 window.addEventListener("mouseup", endOrbit);
