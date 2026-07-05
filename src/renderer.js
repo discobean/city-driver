@@ -1,14 +1,16 @@
 // Debug-overlay drawer for the transparent 2D canvas that sits over the WebGL scene.
 //
-// The WebGL renderer (src/gl/) draws the whole 3D world; this module draws ONLY the ground-plane debug
-// vectors (the velocity vector + per-wheel tyre-force arrows) on the 2D canvas above it. Because the GL
-// camera is a real PerspectiveCamera, the ground mapping is projective -- so every point is projected
-// through the GL camera (`project`, from gl.project) and stroked in screen pixels, not via a 2D affine.
+// The WebGL renderer (src/gl/) draws the whole 3D world; this module draws ONLY the debug vectors (the
+// velocity vector + per-wheel tyre-force arrows, plus vertical load bars in world-z) on the 2D canvas
+// above it. Because the GL camera is a real PerspectiveCamera, the mapping is projective -- so every
+// point (x, y, z) is projected through the GL camera (`project`, from gl.project) and stroked in screen
+// pixels, not via a 2D affine.
 
 const COLORS = {
   velVector: "rgba(90,220,140,0.95)",
   forceLat: "#46d6ff", // lateral (cornering) force -- cyan
   forceLong: "#ffce4a", // longitudinal (drive/brake) force -- amber
+  forceVert: "#c9a2ff", // vertical tyre load (normal force) -- violet, points UP in world z
 };
 
 export class Renderer {
@@ -37,12 +39,25 @@ export class Renderer {
           toW(ex - Math.cos(a - 0.45) * hs, ey - Math.sin(a - 0.45) * hs),
           toW(ex - Math.cos(a + 0.45) * hs, ey - Math.sin(a + 0.45) * hs)], color, fill: true });
       };
+      // Vertical tyre LOAD (normal force) as an up-bar from each contact patch -- weight transfer made
+      // visible: fronts pump up under braking, outer wheels through a corner, a wheel goes light before it
+      // lifts. Real world-z, so it foreshortens correctly under perspective. Scaled so a static corner
+      // (~mg/4) stands roughly car-height.
+      const SV = 0.0004; // m per newton of vertical load
+      const latx = -sn, laty = cs; // car lateral unit (world), for the arrowhead splay
       for (const lw of v.layout.wheels) {
         const w = v.wheels[lw.index];
         if (!w) continue;
         const [px, py] = lw.pos, cd = Math.cos(w.steer), sd = Math.sin(w.steer);
         arrow(px, py, w.fLong * cd * SCALE, w.fLong * sd * SCALE, COLORS.forceLong);
         arrow(px, py, -w.fLat * sd * SCALE, w.fLat * cd * SCALE, COLORS.forceLat);
+        // Vertical load: base at the contact patch (z=0), up to z = load*SV, with a small up-chevron head.
+        const [gx, gy] = toW(px, py), zH = w.load * SV;
+        if (zH < 0.05) continue;
+        shapes.push({ pts: [[gx, gy, 0], [gx, gy, zH]], color: COLORS.forceVert });
+        shapes.push({ pts: [
+          [gx + latx * 0.22, gy + laty * 0.22, zH - 0.3], [gx, gy, zH],
+          [gx - latx * 0.22, gy - laty * 0.22, zH - 0.3]], color: COLORS.forceVert });
       }
     }
     return shapes;
@@ -55,8 +70,8 @@ export class Renderer {
     for (const s of this._overlayShapes(vehicle, showForces, showVelocity)) {
       const scr = [];
       let ok = true;
-      for (const [wx, wy] of s.pts) {
-        const p = project(wx, wy, 0);
+      for (const [wx, wy, wz = 0] of s.pts) { // pts are z=0 ground vectors, except the vertical load bars
+        const p = project(wx, wy, wz);
         if (!p.visible) { ok = false; break; }
         scr.push(p);
       }
