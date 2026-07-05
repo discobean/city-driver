@@ -101,16 +101,19 @@ function roundRect(ctx, x, y, w, h, r) {
 // ---- off-screen direction arrows (screen space) --------------------------
 // For every remote player not currently visible, draw an arrow pinned to the
 // screen edge, pointing toward them, in their colour.
-export function drawEdgeArrows(ctx, world, camera) {
+export function drawEdgeArrows(ctx, world, camera, project = null) {
   const W = camera.viewW, H = camera.viewH;
   const cx = W / 2, cy = H / 2;
   const margin = 30; // keep arrows this far inside the edge
   const halfW = W / 2 - margin;
   const halfH = H / 2 - margin;
+  // World -> screen through the active projector (perspective-aware) so arrows track the real view;
+  // fall back to the camera's affine map when none is supplied.
+  const toScreen = project || ((x, y) => ({ ...camera.worldToScreen(x, y), visible: true }));
 
   for (const p of world.players.values()) {
-    // World -> screen (via the camera so the arrow tracks the orbited view).
-    const s = camera.worldToScreen(p.x, p.y);
+    const s = toScreen(p.x, p.y, 0);
+    if (s.visible === false) continue; // behind the camera -- skip its arrow (perspective near-plane)
     const sx = s.x, sy = s.y;
 
     const onScreen = sx >= margin && sx <= W - margin && sy >= margin && sy <= H - margin;

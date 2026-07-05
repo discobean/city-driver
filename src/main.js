@@ -67,6 +67,11 @@ if (!new URLSearchParams(location.search).has("r2d")) {
     gl = null;
   }
 }
+// World->screen projector for the 2D overlay. Perspective GL needs the projective map (gl.project);
+// otherwise the affine ground map (camera.worldToScreen) is exact. Both return { x, y, visible }.
+const glProject = gl ? (x, y, z = 0) => gl.project(x, y, z) : null;
+const overlayProject = (x, y, z = 0) =>
+  gl && gl.persp ? gl.project(x, y, z) : { ...camera.worldToScreen(x, y), visible: true };
 
 controllers.onFirstInput = () => {
   helpEl.classList.add("hidden");
@@ -849,11 +854,17 @@ function frame(now) {
     // WebGL draws the whole scene (z-buffer handles occlusion); the 2D canvas
     // above it carries only the transparent ground-plane debug overlays.
     ctx.clearRect(0, 0, camera.viewW, camera.viewH);
-    ctx.save();
-    camera.applyTransform(ctx);
-    renderer.drawOverlays(ctx, vehicle, overlays.forces, overlays.velocity);
-    ctx.restore();
     gl.render({ camera, vehicle, skids, world: mp.world, bodyColor: mp.self?.color });
+    // Overlays: under PERSPECTIVE the ground mapping is projective (an affine ctx.transform can't express
+    // it), so project each point through the GL camera. Under ORTHO the affine still matches exactly.
+    if (gl.persp) {
+      renderer.drawOverlaysProjected(ctx, vehicle, overlays.forces, overlays.velocity, glProject);
+    } else {
+      ctx.save();
+      camera.applyTransform(ctx);
+      renderer.drawOverlays(ctx, vehicle, overlays.forces, overlays.velocity);
+      ctx.restore();
+    }
   } else {
     ctx.save();
     camera.applyTransform(ctx);
@@ -869,7 +880,7 @@ function frame(now) {
   }
 
   // Off-screen player arrows live in screen space (no camera transform).
-  mp.drawEdgeArrows(ctx, camera);
+  mp.drawEdgeArrows(ctx, camera, overlayProject);
 
   updateHud(dt);
   requestAnimationFrame(frame);

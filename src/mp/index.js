@@ -128,8 +128,8 @@ export class Multiplayer {
     drawCars(ctx, this.world);
   }
 
-  drawEdgeArrows(ctx, camera) {
-    drawEdgeArrows(ctx, this.world, camera);
+  drawEdgeArrows(ctx, camera, project) {
+    drawEdgeArrows(ctx, this.world, camera, project);
   }
 }
 

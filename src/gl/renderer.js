@@ -46,6 +46,7 @@ const COL = {
   centerline: 0xf5e178,
 };
 const SKID_CAP = 6000; // quad capacity (local ring 2600 + remote players)
+const PERSP_FOV = 55; // vertical field of view (deg) for the perspective camera (?persp)
 
 // Dark rubber warming to orange with slip -- same ramp as the 2D renderer.
 function wheelColor(spin) {
@@ -81,7 +82,14 @@ export class GLRenderer {
     // the matrixWorld determinant, so culling/lighting stay correct). Without
     // this the whole scene renders x-mirrored and steering READS reversed.
     this.scene.scale.y = -1;
-    this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 5000);
+    // Projection: a true PerspectiveCamera (default) for real convergence/parallax/horizon; `?ortho` keeps
+    // the legacy orthographic camera (registers with the 2D affine overlay). Both are posed from the same
+    // azimuth/elevation in _syncCamera; only perspective derives eye DISTANCE from zoom so a flat plane
+    // frames the same. The 2D overlay projects through this camera either way (see project()).
+    this.persp = !new URLSearchParams(location.search).has("ortho");
+    this.camera = this.persp
+      ? new THREE.PerspectiveCamera(PERSP_FOV, 1, 1, 30000)
+      : new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 5000);
 
     // Up-left "sun" (matches the 2D face shading + down-right shadows).
     // Positions are in scene space (y-flipped): +60 here lights from world -y.
@@ -97,6 +105,8 @@ export class GLRenderer {
     this._terrainRef = null;
     this.localCar = null; // { group, shadow, wheels[], fp }
     this.remote = new Map(); // playerId -> rig
+    this._projA = new THREE.Vector3(); this._projB = new THREE.Vector3(); // scratch for project()
+    this._vw = 1; this._vh = 1;
   }
 
   resize(w, h) {
@@ -108,25 +118,23 @@ export class GLRenderer {
   // origin axes) -- one quad, AA'd lines via fwidth, no per-frame rebuilds.
   _buildGround() {
     const geo = new THREE.PlaneGeometry(200000, 200000);
-    // Faked horizon: the projection is orthographic (parallel rays -> the infinite ground fills the
-    // screen, no true horizon), so instead the ground fades to a SKY colour with world distance from the
-    // view centre (uCentre, updated each frame). Near ground reads normally; far ground -- which sits at
-    // the top of the screen in the low chase cam -- dissolves into haze, giving distance + a soft horizon.
-    // The fade starts well past what the top view shows (uFogNear), so the overhead look is unchanged.
+    // Atmospheric horizon: perspective gives a real horizon (the ground plane recedes to a line, sky
+    // beyond), and distance fog fades the far ground into the sky colour so the horizon reads soft and
+    // natural -- true depth fog by CAMERA distance (uCam = the eye in ground/world coords + its height),
+    // symmetric, not a directional fake. Near ground is untouched; the horizon dissolves into COL.sky.
     const mat = new THREE.ShaderMaterial({
       uniforms: {
         uGround: { value: new THREE.Color(COL.ground) },
         uSky: { value: new THREE.Color(COL.sky) },
-        uCentre: { value: new THREE.Vector2(0, 0) }, // view centre (world)
-        uFwd: { value: new THREE.Vector2(0, 0) },    // ground-forward dir; haze fades AHEAD of centre
-        uFogNear: { value: 45.0 },
-        uFogFar: { value: 175.0 },
+        uCam: { value: new THREE.Vector3(0, 0, 100) }, // eye position in ground/world coords
+        uFogNear: { value: 200.0 },
+        uFogFar: { value: 1400.0 },
       },
       vertexShader: `
         varying vec2 vW;
         void main() { vW = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: `
-        uniform vec3 uGround; uniform vec3 uSky; uniform vec2 uCentre; uniform vec2 uFwd; uniform float uFogNear; uniform float uFogFar;
+        uniform vec3 uGround; uniform vec3 uSky; uniform vec3 uCam; uniform float uFogNear; uniform float uFogFar;
         varying vec2 vW;
         float gridLine(float c, float spacing, float halfW) {
           float d = abs(fract(c / spacing + 0.5) - 0.5) * spacing;
@@ -143,8 +151,8 @@ export class GLRenderer {
           float ay = 1.0 - smoothstep(0.06, 0.06 + fwidth(vW.x), abs(vW.x)); // y-axis (x=0)
           col = mix(col, vec3(0.91, 0.47, 0.47), ax * 0.35);
           col = mix(col, vec3(0.47, 0.78, 0.55), ay * 0.35);
-          float fwd = dot(vW - uCentre, uFwd); // metres AHEAD of the view centre (negative = behind)
-          float haze = smoothstep(uFogNear, uFogFar, fwd);
+          float dist = length(vec3(vW - uCam.xy, uCam.z)); // true distance from the eye to this ground point
+          float haze = smoothstep(uFogNear, uFogFar, dist);
           col = mix(col, uSky, haze);
           gl_FragColor = vec4(col, 1.0);
         }`,
@@ -458,28 +466,54 @@ export class GLRenderer {
   // = viewRot, elevation = viewTilt, scale = px/m), so the transparent 2D
   // overlay above stays registered with the scene for ground-plane drawing.
   _syncCamera(cam) {
-    const hw = cam.viewW / 2 / cam.scale, hh = cam.viewH / 2 / cam.scale;
     const c = this.camera;
-    c.left = -hw; c.right = hw; c.top = hh; c.bottom = -hh;
     const az = cam.viewRot, el = cam.viewTilt;
-    const D = 400;
     const dx = Math.sin(az), dy = Math.cos(az);
-    // The scene is y-MIRRORED (see constructor), so the camera works at -y.
-    // Eye on the (sin az, -cos az) side with up = (-sin az, +cos az) makes the
-    // composed mapping equal the 2D canvas one EXACTLY at any orbit/tilt:
-    //   screen_x = cos(az)*wx - sin(az)*wy
-    //   screen_y(down) = sin(el)*(sin(az)*wx + cos(az)*wy) - cos(el)*wz
-    // (up is never parallel to the view for el > 0, so top-down is safe too).
-    c.position.set(cam.x + D * Math.cos(el) * dx, -cam.y - D * Math.cos(el) * dy, D * Math.sin(el));
+    // The scene is y-MIRRORED (see constructor), so the camera works at -y. Eye on the (sin az, -cos az)
+    // side, elevation el, up = (-sin az, +cos az). For ORTHO this composes to the exact 2D-affine mapping
+    //   screen_x = cos(az)wx - sin(az)wy ;  screen_y(down) = sin(el)(sin(az)wx + cos(az)wy) - cos(el)wz
+    // (registers with the overlay). PERSPECTIVE keeps the same eye ray but derives DISTANCE from zoom so
+    // the look-at (ground) plane frames identically, and gains real convergence/foreshortening + a true
+    // horizon. up is never parallel to the view for el > 0, so top-down is safe too.
+    if (this.persp) {
+      // Distance so the vertical half-extent at the focus plane equals the ortho half-height (viewH/2/scale).
+      const dist = (cam.viewH / 2 / cam.scale) / Math.tan((PERSP_FOV * Math.PI) / 360);
+      c.fov = PERSP_FOV;
+      c.aspect = cam.viewW / cam.viewH;
+      c.near = Math.max(0.5, dist * 0.05);
+      c.far = dist + 25000; // reach past the horizon (ground plane is 200000 m)
+      c.position.set(cam.x + dist * Math.cos(el) * dx, -cam.y - dist * Math.cos(el) * dy, dist * Math.sin(el));
+    } else {
+      const hw = cam.viewW / 2 / cam.scale, hh = cam.viewH / 2 / cam.scale;
+      c.left = -hw; c.right = hw; c.top = hh; c.bottom = -hh;
+      const D = 400;
+      c.position.set(cam.x + D * Math.cos(el) * dx, -cam.y - D * Math.cos(el) * dy, D * Math.sin(el));
+    }
     c.up.set(-dx, dy, 0);
     c.lookAt(cam.x, -cam.y, 0);
     c.updateProjectionMatrix();
-    // Horizon haze: fade the ground to sky AHEAD of the view centre. The ground-forward direction (what
-    // maps to screen-up) is (-sin az, -cos az) -- the same basis this camera projects with above.
+    this._vw = cam.viewW; this._vh = cam.viewH; // for project()
+    // Atmospheric horizon fog fades by true distance from the eye. c.position is in scene coords
+    // (y-mirrored), so the eye's ground/world position is (c.position.x, -c.position.y) at height z.
     if (this.groundMat) {
-      this.groundMat.uniforms.uCentre.value.set(cam.x, cam.y);
-      this.groundMat.uniforms.uFwd.value.set(-Math.sin(az), -Math.cos(az));
+      this.groundMat.uniforms.uCam.value.set(c.position.x, -c.position.y, c.position.z);
     }
+  }
+
+  // World (game coords, z up) -> screen pixels {x, y, visible}, through the ACTIVE camera (ortho or
+  // perspective). `visible` is false for points at/behind the near plane -- the perspective divide
+  // flips those, so the caller must skip them (else vectors snap to the wrong side of the screen). Game
+  // y maps to scene -y (the scene.scale.y = -1 mirror), so feed (x, -y, z).
+  project(wx, wy, wz = 0) {
+    const cam = this.camera;
+    const view = this._projA.set(wx, -wy, wz).applyMatrix4(cam.matrixWorldInverse); // camera space (looks -z)
+    const visible = view.z <= -cam.near;
+    const ndc = this._projB.set(wx, -wy, wz).project(cam);
+    return {
+      x: (ndc.x * 0.5 + 0.5) * this._vw,
+      y: (0.5 - ndc.y * 0.5) * this._vh,
+      visible,
+    };
   }
 
   // ---- frame entry point ---------------------------------------------------
