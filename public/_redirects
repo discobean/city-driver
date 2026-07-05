@@ -1,3 +1,0 @@
-# Cloudflare Pages: serve the controller debug/calibration page at the clean /controller URL
-# (in dev this is a Vite middleware; in the static build it's controller.html). 200 = rewrite, not a 3xx.
-/controller  /controller.html  200
