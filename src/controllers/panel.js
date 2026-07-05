@@ -47,6 +47,9 @@ function injectStyles() {
     .cd-pill.active { border-color: #2e6b3e; background: #12241a; color: #7fd99a; }
     .cd-pill.conn { border-color: #3a4150; color: #aeb4bd; }
     .cd-pill.off { color: #6a6f78; }
+    .cd-setup { display: block; margin-top: 12px; padding: 11px 14px; border-radius: 8px;
+      background: ${ACCENT}; color: #1a1500; font-weight: 700; text-align: center; text-decoration: none; }
+    .cd-setup:hover { filter: brightness(1.08); }
     .cd-ctrl-detail { margin-top: 14px; border-top: 1px solid #22262e; padding-top: 12px; }
     .cd-ctrl-detail h3 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase;
       letter-spacing: .12em; color: #8a8f98; }
@@ -93,13 +96,13 @@ export function createControllerPanel(manager) {
         <span>⚙️</span><div><b>Auto-detect</b><br><small>Prefer a wheel, then a pad, else keyboard</small></div>
       </button>
       <div class="cd-ctrl-cards">${cards}</div>
+      <a class="cd-setup" href="/controller">🎚 Controller setup &amp; wheel calibration ↗</a>
       <div class="cd-ctrl-detail">
         <h3>${activeLabel} — settings</h3>
         <div class="cd-kv">${rows}</div>
       </div>
       <div class="cd-ctrl-foot">
         <span>Selecting a device is exclusive — the ECU &amp; aids still sit downstream.</span>
-        <a href="/controller" target="_blank">Raw controller debug ↗</a>
       </div>`;
 
     backdrop.querySelectorAll("[data-id]").forEach((btn) => {

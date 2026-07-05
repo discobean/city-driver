@@ -203,6 +203,20 @@ function setupToggles() {
   }
   overviewToggle = defs.find((x) => x.code === "KeyO"); // wheel-zoom uses this to exit overview
 
+  // Camera: toggle between the overhead top view and a low follow (chase) cam. Sits by the DISPLAY
+  // group; the label shows the current mode and the dot lights in follow.
+  const camBtn = document.createElement("button");
+  camBtn.className = "ov-btn ov-cam";
+  camBtn.innerHTML = `<span class="ov-dot"></span><span class="ov-cam-lbl"></span>`;
+  const CAM_LABELS = { top: "Top view", follow: "Follow cam", velocity: "Velocity cam" };
+  const syncCamBtn = () => {
+    camBtn.classList.toggle("on", camera.mode !== "top");
+    camBtn.querySelector(".ov-cam-lbl").textContent = CAM_LABELS[camera.mode];
+  };
+  camBtn.addEventListener("click", () => { camera.toggleMode(); syncCamBtn(); });
+  syncCamBtn();
+  gDisplay.appendChild(camBtn);
+
   // Controllers: opens the device picker (Keyboard / PS5 / G29). Shows a dot when a pad/wheel is the
   // active driver so you can see at a glance you're not on the keyboard.
   const ctrlBtn = document.createElement("button");
