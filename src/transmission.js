@@ -7,6 +7,12 @@
 // automated-manual) without touching the physics, and a TransferCase can wrap
 // any of them to add a range multiplier.
 //
+// Shift intent is CAPABILITY-NEUTRAL: the controller layer always offers both a sequential request
+// (controls.shiftUp / shiftDown) AND an absolute H-gate (controls.gear: -1 = R, 0 = N, 1..N, or null =
+// no gate). Each box consumes only what its mechanism has -- the full manual reads the H-gate; the AMT
+// and DCT-sport read up/down; the autos/EV ignore both (they pick their own gear). That's the seam that
+// keeps devices and gearboxes decoupled -- see src/controllers/.
+//
 // Contract the Vehicle relies on (see vehicle.js `update` / `_step`):
 //   update(controls, s, dt)  once per step: choose gear + drive direction; may set `event`
 //   ratio                    signed gearbox x final drive (incl. transfer range)
@@ -103,31 +109,29 @@ class Transmission {
 }
 
 // ---------------------------------------------------------------------------
-// Full manual: a held-to-engage sequential box with a real neutral. Stallable;
-// you work the clutch and match the revs yourself.
+// Full manual: an H-PATTERN box with a real neutral. Stallable; you work the clutch and match the revs
+// yourself. It is driven by the controller's ABSOLUTE H-gate (`controls.gear`: -1 = R, 0 = N, 1..N) --
+// NOT sequential up/down, which a real H-gate manual has no lever for. So a device with no gate (a
+// standard pad, or a keyboard before you touch the number row) leaves it in neutral; a G29 shifter or
+// the keyboard number row selects a gear directly.
 //
-// Holding a shift key tries to slot the chosen gear: it first comes OUT into
-// neutral (only when the box is unloaded -- off-throttle, or clutch in), then
-// drops INTO the gear once the dogs line up (rev-matched, or clutch in). Let go
-// out of gear and it STAYS in neutral; from there up/down rows into the gear
-// above or below the gap.
+// Selecting a gear tries to slot it: it first comes OUT into neutral (only when the box is unloaded --
+// off-throttle, or clutch in), then drops INTO the gear once the dogs line up (rev-matched, or clutch
+// in). Hold the gate and it keeps trying (the HUD stays red until it slots).
 export class ManualGearbox extends Transmission {
   constructor(cfg) {
     super(cfg);
     this._seqGear = 1; // engaged gear: -1 = R, 1..6 (meaningful when !_neutral)
     this._neutral = true; // start out of gear (N)
-    this._gapLo = 0; // lower gear of the neutral gap you're sitting in (N = gap above 0)
-    this._target = null; // gear being attempted while a shift key is held
-    this._prevUp = false;
-    this._prevDown = false;
+    this._target = null; // gear being attempted (the selected gate, until it slots)
+    this._prevGate = null; // last H-gate value, to detect a change of selection
   }
 
   reset() {
     this._seqGear = 1;
     this._neutral = true;
-    this._gapLo = 0;
     this._target = null;
-    this._prevUp = this._prevDown = false;
+    this._prevGate = null;
     this.event = null;
   }
 
@@ -136,57 +140,33 @@ export class ManualGearbox extends Transmission {
     if (speed < 1) return; // stopped -> stay in neutral (the constructor default)
     this._neutral = false;
     this._seqGear = prev.reverse ? -1 : prev.gearIndex + 1;
-    this._gapLo = Math.max(0, this._seqGear - 1);
   }
 
   update(controls, s) {
-    const up = !!controls.shiftUp;
-    const down = !!controls.shiftDown;
-    const upEdge = up && !this._prevUp;
-    const downEdge = down && !this._prevDown;
-    this._prevUp = up;
-    this._prevDown = down;
-
     const MAXG = ratiosOf(this.cfg).length;
-    // No clutch means no shortcut: you can't unload a torque-locked box under power,
-    // and you can't slot a gear without matching revs. So clutchless => clutchIn false
-    // -> the gates below force you to LIFT off (to come out of gear) and REV-MATCH (to
-    // go in). A real clutchless / dog box: lift-shift, no banging gears under throttle.
+    // Absolute H-gate selection (null = no gate device / nothing selected -> leave the box alone).
+    const raw = controls.gear;
+    const gate = raw == null ? null : Math.max(-1, Math.min(MAXG, raw));
+    if (gate != null && gate !== this._prevGate) this._target = gate; // a new selection to go for
+    this._prevGate = gate;
+
+    // No clutch means no shortcut: you can't unload a torque-locked box under power, and you can't slot
+    // a gear without matching revs. So clutchless => clutchIn false -> LIFT off (to come out) and
+    // REV-MATCH (to go in). A real clutchless / dog box: lift-shift, no banging gears under throttle.
     const clutchIn = !this.clutchless && s.clutchPedal > CLUTCH_FREE_SHIFT;
 
-    // A fresh press picks the single gear to go for, based on the gate we're in.
-    // Engaged: up/down head to the adjacent gear. In neutral: up takes the gear
-    // above the gap, down the gear below it (gap 0 = N, so down from there -> R).
-    if (upEdge || downEdge) {
-      if (!this._neutral) {
-        const g = this._seqGear;
-        if (upEdge && g < MAXG) { this._gapLo = g; this._target = g + 1; }
-        else if (downEdge && g > -1) { this._gapLo = g - 1; this._target = g - 1; }
-      } else {
-        if (upEdge) this._target = Math.min(MAXG, this._gapLo + 1);
-        else if (downEdge) this._target = this._gapLo <= 0 ? -1 : this._gapLo;
-      }
-    }
-
-    // Not holding a shift key -> stop trying. Whatever's engaged stays engaged;
-    // if we're out of gear we STAY in neutral (no snapping back).
-    if (!up && !down) { this._target = null; return; }
-    if (this._target == null) return; // nothing that way (at a gear limit)
-    if (!this._neutral && this._seqGear === this._target) { this._target = null; return; }
+    if (this._target == null) return; // nothing selected to act on
+    if (!this._neutral && this._seqGear === this._target) { this._target = null; return; } // already there
 
     // Phase 1: come out of the current gear. Needs the box unloaded, else it's
     // torque-locked and won't budge (the HUD stays red while you keep trying).
     if (!this._neutral) {
       if (!clutchIn && s.throttle > 0.2) return;
-      this._neutral = true; // out of gear, sitting in the gap
+      this._neutral = true; // out of gear, sitting in neutral
     }
 
-    // Selecting neutral itself -> settle there (gap 0 = N).
-    if (this._target === 0) {
-      this._gapLo = 0;
-      this._target = null;
-      return;
-    }
+    // Selecting neutral itself -> settle there.
+    if (this._target === 0) { this._target = null; return; }
 
     // Phase 2: drop into the target gear once the dogs line up.
     if (clutchIn || this._revMatched(this._target, s)) {

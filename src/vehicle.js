@@ -619,13 +619,16 @@ export class Vehicle {
     const throttleAmt = this._throttleAmt;
     const brakeAmt = this._brakeAmt;
 
-    // ---- Clutch + handbrake (ramped so they're progressive on a keyboard) ----
-    // The clutch pedal is a DRIVER input -- only a box with a driver-operated clutch
-    // (the full manual, clutch fitted) listens to it. The AMT works its own clutch;
-    // a clutchless box has none. So the C key does nothing unless transmission.hasClutch.
-    const clutchTarget = this.transmission.hasClutch && controls.clutch ? 1 : 0;
+    // ---- Clutch + handbrake (an actuator RATE limit -- a real pedal / lever can't
+    // teleport, so it ramps toward the driver's desired position). The controller
+    // layer supplies that position as an ANALOG desire (0..1): a keyboard button reads
+    // 1 while held (so this ramp is what makes it progressive), while a wheel's real
+    // pedal moves below this rate and passes through ~1:1. The clutch pedal is a DRIVER
+    // input -- only a box with a driver-operated clutch (the full manual, clutch fitted)
+    // listens to it; the AMT works its own clutch and a clutchless box has none. ----
+    const clutchTarget = this.transmission.hasClutch ? clamp(controls.clutch ?? 0, 0, 1) : 0;
     this.clutchPedal = approach(this.clutchPedal, clutchTarget, 3 * h);
-    this.ebrakePedal = approach(this.ebrakePedal, controls.ebrake ? 1 : 0, 5 * h);
+    this.ebrakePedal = approach(this.ebrakePedal, clamp(controls.ebrake ?? 0, 0, 1), 5 * h);
     // Working the clutch hands you full manual control for a moment (so a
     // rev-and-dump actually dumps), suppressing the automatic launch-slip.
     if (this.clutchPedal > 0.15) this._manualClutchTimer = 1.2;

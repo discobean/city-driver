@@ -1,0 +1,76 @@
+// Keyboard controller module. Owns the raw key state (moved out of the old src/input.js) and turns it
+// into the normalized driver-intent state. A keyboard is a DIGITAL device, so its job is to model the
+// analog that the hardware lacks: a "hand model" ramps the steer command toward full lock (the tunable
+// the user thinks of as keyboard "steer speed"), and the pedals read 1 while held (the vehicle's
+// actuator-rate limits make them progressive). It also exposes an H-gate on the number row so a
+// keyboard CAN drive a full manual -- Q/E stay as sequential paddles for the other boxes.
+
+import { CONTROLLER_DEFAULTS } from "./defaults.js";
+import { approach } from "../utils.js";
+
+const NO_SCROLL = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " ", "Space"]);
+
+export class KeyboardController {
+  constructor(cfg = CONTROLLER_DEFAULTS.keyboard) {
+    this.id = "keyboard";
+    this.cfg = cfg;
+    this.keys = new Set();
+    this._steer = 0;    // ramped steer command (-1..1)
+    this._gear = null;  // latched H-gate selection: null until first gate press, then -1/0/1..N
+    this.onInput = null; // fired on the first keydown (manager wires the UI wake to it)
+
+    window.addEventListener("keydown", (e) => this._onKey(e, true));
+    window.addEventListener("keyup", (e) => this._onKey(e, false));
+    // Drop all keys if the window loses focus so the car doesn't run away.
+    window.addEventListener("blur", () => this.keys.clear());
+  }
+
+  // The keyboard is always available.
+  isConnected() { return true; }
+  get deviceName() { return "Keyboard"; }
+
+  _onKey(e, down) {
+    if (down && NO_SCROLL.has(e.key)) e.preventDefault();
+    if (down) {
+      this.keys.add(e.code);
+      this._latchGate(e.code);
+      if (this.onInput) this.onInput();
+    } else {
+      this.keys.delete(e.code);
+    }
+  }
+
+  _has(codes) { return codes.some((c) => this.keys.has(c)); }
+
+  // Number row is a virtual H-gate: latch the selected gear on keydown (a keyboard has no physical
+  // gate that stays put, so we remember the last selection).
+  _latchGate(code) {
+    const c = this.cfg;
+    const fwd = c.gateForward.indexOf(code);
+    if (fwd >= 0) { this._gear = fwd + 1; return; }
+    if (c.gateNeutral.includes(code)) this._gear = 0;
+    else if (c.gateReverse.includes(code)) this._gear = -1;
+  }
+
+  sample(dt) {
+    const k = this.cfg.keys;
+    const dir = (this._has(k.right) ? 1 : 0) - (this._has(k.left) ? 1 : 0);
+    // Hand model: ramp the steer COMMAND toward the pressed direction; recentre a touch quicker.
+    const rate = (dir === 0 ? this.cfg.steerReturn : this.cfg.steerRate) * Math.max(0, dt);
+    this._steer = approach(this._steer, dir, rate);
+    return {
+      throttle: this._has(k.throttle) ? 1 : 0,
+      brake: this._has(k.brake) ? 1 : 0,
+      steer: this._steer,
+      clutch: this._has(k.clutch) ? 1 : 0,
+      ebrake: this._has(k.ebrake) ? 1 : 0,
+      shiftUp: this._has(k.shiftUp),
+      shiftDown: this._has(k.shiftDown),
+      gear: this._gear,
+      reset: this._has(k.reset),
+    };
+  }
+
+  // Drop transient shaping when we hand off / stop being the active device.
+  deactivate() { this._steer = 0; }
+}

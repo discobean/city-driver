@@ -4,7 +4,8 @@
 import { PHYSICS_DT } from "./config.js";
 import { Vehicle } from "./vehicle.js";
 import { Camera } from "./camera.js";
-import { Input } from "./input.js";
+import { ControllerManager } from "./controllers/manager.js";
+import { createControllerPanel } from "./controllers/panel.js";
 import { Renderer } from "./renderer.js";
 import { createTweakPanel } from "./tweaks.js";
 import { EngineAudio } from "./engineAudio.js";
@@ -33,7 +34,11 @@ const helpEl = document.getElementById("help");
 // ---- actors ---------------------------------------------------------------
 const vehicle = new Vehicle(start.x, start.y, start.heading);
 const camera = new Camera();
-const input = new Input();
+// Pluggable input: each device (keyboard / PS5 pad / G29 wheel) is a module that emits one normalized
+// driver-intent state; the manager picks the active one. The ECU + aids in vehicle.update sit
+// downstream and can still override this intent (rev limiter, TC/ABS/ESC, auto-clutch).
+const controllers = new ControllerManager();
+const controllerPanel = createControllerPanel(controllers);
 
 // Crash banner + timer: shown for a beat when the chassis reports its domain
 // exceeded (tipped / body into the ground), then the car resets like R.
@@ -63,7 +68,7 @@ if (!new URLSearchParams(location.search).has("r2d")) {
   }
 }
 
-input.onFirstKey = () => {
+controllers.onFirstInput = () => {
   helpEl.classList.add("hidden");
   if (engineAudio.enabled) engineAudio.start(); // AudioContext needs a gesture
 };
@@ -197,6 +202,18 @@ function setupToggles() {
     d.parent.appendChild(btn);
   }
   overviewToggle = defs.find((x) => x.code === "KeyO"); // wheel-zoom uses this to exit overview
+
+  // Controllers: opens the device picker (Keyboard / PS5 / G29). Shows a dot when a pad/wheel is the
+  // active driver so you can see at a glance you're not on the keyboard.
+  const ctrlBtn = document.createElement("button");
+  ctrlBtn.className = "ov-btn ov-ctrl";
+  ctrlBtn.innerHTML = `<span class="ov-dot"></span>Controllers`;
+  ctrlBtn.addEventListener("click", () => controllerPanel.toggle());
+  gView.appendChild(ctrlBtn);
+  // Light the dot when the active device isn't the keyboard (a wheel/pad is driving).
+  const syncCtrlBtn = () => ctrlBtn.classList.toggle("on", controllers.activeId !== "keyboard");
+  syncCtrlBtn();
+  controllers.subscribe(syncCtrlBtn);
   // Gyro (the aid) mounts itself into the VIEW group, next to Track map.
 
   // Ignition (toggle, key RUN/OFF) + engine-start (momentary). Two separate
@@ -535,7 +552,7 @@ function createInputDisplay() {
 const tweaks = createTweakPanel(vehicle, engineAudio);
 
 // Exposed for debugging / tuning in the console.
-window.__game = { vehicle, camera, input, tweaks, inputDisplay, rpmGauge, engineAudio, ctx, renderer, mp, get skids() { return skids; } };
+window.__game = { vehicle, camera, controllers, tweaks, inputDisplay, rpmGauge, engineAudio, ctx, renderer, mp, get skids() { return skids; } };
 
 // Skid marks: ring buffer of segments. The tyre model decides when rubber is
 // laid: marks come from the frictional power a SLIDING contact patch dissipates
@@ -755,7 +772,7 @@ function frame(now) {
   if (dt > 0.1) dt = 0.1;
   acc += dt;
 
-  const controls = input.sample();
+  const controls = controllers.sample(dt);
   vehicle.cfg.gyroAmount = gyroControl.amount(); // live steering-gyro effectiveness (0 = off)
   if (controls.reset) {
     vehicle.reset(start.x, start.y, start.heading);

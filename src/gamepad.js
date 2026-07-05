@@ -1,6 +1,6 @@
 // Shared standard-mapping gamepad -> game controls. BOTH the /controller debug page and the live game
-// input (src/input.js) read from here, so the bindings you confirm on /controller are exactly what
-// drives the car -- they can never drift apart.
+// input (src/controllers/gamepad.js) read from here, so the bindings you confirm on /controller are
+// exactly what drives the car -- they can never drift apart.
 //
 // Indices are the W3C "standard gamepad" layout (PS5 DualSense, Xbox, ... all report the same here).
 
@@ -10,6 +10,26 @@ const STICK_DEADZONE = 0.08; // ignore tiny left-stick noise around centre
 export function firstGamepad() {
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
   for (const p of pads) if (p && p.connected) return p;
+  return null;
+}
+
+// A racing wheel reports through the same Gamepad API but with a device-specific id. Match the common
+// Logitech wheels so the controller manager can route a wheel to the G29 module and a pad to the
+// standard module. (Extend the pattern for other wheels -- Fanatec / Thrustmaster -- as needed.)
+const WHEEL_ID = /G29|G920|G923|G27|G25|Driving Force|Logitech.*(Wheel|Racing)|Fanatec|Thrustmaster/i;
+export function isWheel(gp) { return !!gp && WHEEL_ID.test(gp.id || ""); }
+
+// First connected NON-wheel pad (for the standard-gamepad module).
+export function firstPad() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const p of pads) if (p && p.connected && !isWheel(p)) return p;
+  return null;
+}
+
+// First connected wheel (for the G29 module).
+export function firstWheel() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const p of pads) if (p && p.connected && isWheel(p)) return p;
   return null;
 }
 

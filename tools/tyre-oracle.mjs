@@ -109,8 +109,8 @@ const C = (o = {}) => ({ throttle: 0, brake: 0, steer: 0, ebrake: false, clutch:
   // (The AMT launch self-regulates near peak slip ~0.2 via its clutch policy --
   // correct behaviour, but not a windup test.)
   const v = new Vehicle(0, 0, 0);
-  v.setGearbox("manual"); // adopts NEUTRAL at a standstill -- select 1st (HOLD to engage)
-  for (let f = 0; f < 30; f++) v.update(PHYSICS_DT, C({ clutch: true, shiftUp: true }));
+  v.setGearbox("manual"); // adopts NEUTRAL at a standstill -- select 1st via the H-gate (clutch in to slot it)
+  for (let f = 0; f < 30; f++) v.update(PHYSICS_DT, C({ clutch: true, gear: 1 }));
   for (let f = 0; f < 120; f++) v.update(PHYSICS_DT, C({ throttle: 1, clutch: true })); // rev against the clutch
   let spin = 0;
   for (let f = 0; f < 120; f++) { // dump it

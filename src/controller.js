@@ -1,10 +1,39 @@
 // /controller -- gamepad debug screen. Reads the W3C Gamepad API and shows the LIVE state of any
 // connected controller (PS5 DualSense, Xbox, etc.): every axis + every button, plus the game mapping
 // so you can watch the controller produce throttle / brake / steer / etc. The "Proposed game mapping"
-// panel reads the SAME shared bindings (gamepad.js) the live game uses (src/input.js), so what you see
-// here is exactly what drives the car.
+// panel reads the SAME shared bindings (gamepad.js) the live game uses (src/controllers/), so what you
+// see here is exactly what drives the car.
 
-import { firstGamepad, readGamepad, MAPPING } from "./gamepad.js";
+import { firstGamepad, readGamepad, MAPPING, isWheel } from "./gamepad.js";
+import { PROFILES, settingsSummary, CONTROLLER_DEFAULTS } from "./controllers/defaults.js";
+import { WheelController } from "./controllers/wheel.js";
+
+const SELECT_KEY = "cd_controller"; // shared with the in-game ControllerManager
+
+// The "game mapping" panel must reflect the CONNECTED device: a standard pad reads via readGamepad
+// (R2/L2/sticks), a G29 reads via the wheel module (its pedals/axes/shifter). Pick by device id so the
+// panel always shows what THIS controller actually produces in-game.
+const wheelCtrl = new WheelController();
+const G29 = CONTROLLER_DEFAULTS.g29;
+const G29_MAPPING = [
+  { key: "throttle", name: "Throttle", src: `Axis ${G29.pedals.throttle.axis} (pedal)`, kind: "uni" },
+  { key: "brake", name: "Brake", src: `Axis ${G29.pedals.brake.axis} (pedal)`, kind: "uni" },
+  { key: "steer", name: "Steer", src: `Axis ${G29.steerAxis} (wheel)`, kind: "bi" },
+  { key: "clutch", name: "Clutch", src: `Axis ${G29.pedals.clutch.axis} (pedal)`, kind: "uni" },
+  { key: "shiftUp", name: "Shift up", src: `Btn ${G29.paddles.up} (paddle)`, kind: "bool" },
+  { key: "shiftDown", name: "Shift down", src: `Btn ${G29.paddles.down} (paddle)`, kind: "bool" },
+  { key: "gear", name: "Gear (H-gate)", src: `Btn ${G29.shifter.gears.join(",")} · R ${G29.shifter.reverse}`, kind: "gear" },
+  { key: "ebrake", name: "Handbrake", src: `Btn ${G29.buttons.ebrake}`, kind: "bool" },
+  { key: "reset", name: "Reset", src: `Btn ${G29.buttons.reset}`, kind: "bool" },
+];
+// { rows, read } for the live device: rows describe each control's label/source/bar-kind; read() returns
+// the normalized values the game would receive.
+function activeMapping(gp) {
+  return isWheel(gp)
+    ? { rows: G29_MAPPING, read: () => wheelCtrl.sample() }
+    : { rows: MAPPING, read: () => readGamepad(gp) };
+}
+const gearLabel = (g) => (g == null ? "—" : g === -1 ? "R" : g === 0 ? "N" : String(g));
 
 const ACCENT = "#ffcc44";
 
@@ -63,6 +92,17 @@ style.textContent = `
   pre { background: #14171d; border: 1px solid #23262e; border-radius: 8px; padding: 12px;
     overflow: auto; color: #9aa0a8; font-size: 12px; max-height: 200px; }
   .idx { color: #5a5f68; }
+  .profiles { margin: 18px 0 6px; }
+  .prof-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .prof-chip { padding: 8px 12px; border: 1px solid #23262e; border-radius: 8px; background: #14171d;
+    color: #cdd2da; cursor: pointer; font: inherit; }
+  .prof-chip:hover { border-color: #3a4150; }
+  .prof-chip.on { border-color: ${ACCENT}; background: #2a2410; color: #fff; }
+  .prof-detail { border: 1px solid #23262e; border-radius: 8px; background: #14171d; padding: 12px 14px; }
+  .prof-detail .pd-desc { color: #9aa0a8; margin-bottom: 10px; }
+  .prof-kv { display: grid; grid-template-columns: 170px 1fr; gap: 3px 12px; font-size: 13px; }
+  .prof-kv .k { color: #8a8f98; }
+  .prof-kv .v { color: #e8eaed; font-variant-numeric: tabular-nums; }
 `;
 document.head.append(style);
 
@@ -75,6 +115,12 @@ document.body.innerHTML = `
     </header>
     <div class="muted">Live Gamepad-API view. Connect a controller (USB or Bluetooth) and
       <b>press any button</b> to wake it — browsers hide gamepads until they send input.</div>
+
+    <div class="profiles">
+      <h2>Active controller <span class="muted">(shared with the game — pick which device drives)</span></h2>
+      <div class="prof-row" id="prof-row"></div>
+      <div class="prof-detail" id="prof-detail"></div>
+    </div>
 
     <div id="status" class="status"></div>
 
@@ -90,7 +136,7 @@ document.body.innerHTML = `
         </div>
       </div>
 
-      <h2>Proposed game mapping <span class="muted">(standard mapping — what we'd wire into the game)</span></h2>
+      <h2>Game mapping <span class="muted">(what the game receives from the connected controller)</span></h2>
       <div id="map"></div>
 
       <h2>Raw state</h2>
@@ -101,6 +147,32 @@ document.body.innerHTML = `
 const el = (id) => document.getElementById(id);
 const statusEl = el("status"), bodyEl = el("body");
 const axesEl = el("axes"), buttonsEl = el("buttons"), mapEl = el("map"), rawEl = el("raw");
+
+// ---- controller profile selector (persisted, shared with the in-game ControllerManager) ----------
+const PROF_OPTS = [
+  { id: "auto", label: "⚙️ Auto", description: "Prefer a wheel, then a pad, else the keyboard." },
+  ...PROFILES.map((p) => ({ id: p.id, label: `${p.icon} ${p.label}`, description: p.description })),
+];
+const getSel = () => { try { return localStorage.getItem(SELECT_KEY) || "auto"; } catch { return "auto"; } };
+const setSel = (id) => { try { localStorage.setItem(SELECT_KEY, id); } catch {} renderProfiles(); };
+
+function renderProfiles() {
+  const sel = getSel();
+  el("prof-row").innerHTML = PROF_OPTS
+    .map((o) => `<button class="prof-chip ${o.id === sel ? "on" : ""}" data-sel="${o.id}">${o.label}</button>`)
+    .join("");
+  el("prof-row").querySelectorAll("[data-sel]").forEach((b) =>
+    b.addEventListener("click", () => setSel(b.dataset.sel)));
+
+  const opt = PROF_OPTS.find((o) => o.id === sel);
+  const rows = sel === "auto" ? []
+    : settingsSummary(sel).map(([k, v]) => `<div class="k">${k}</div><div class="v">${v}</div>`).join("");
+  el("prof-detail").innerHTML =
+    `<div class="pd-desc">${opt.description}</div>` +
+    (rows ? `<div class="prof-kv">${rows}</div>`
+          : `<div class="muted">Auto-detect picks the device for you. Connect a wheel or pad and it takes over.</div>`);
+}
+renderProfiles();
 
 let sig = ""; // (id + axis count + button count) -- rebuild the rows only when the shape changes
 
@@ -124,9 +196,9 @@ function buildRows(gp) {
       `<div class="btn" data-btn="${i}"><div class="bi-name"><span class="idx">${i}</span> ${lab}</div>
        <div class="bv" data-bv="${i}">0.00</div></div>`);
   });
-  // Mapping rows (labels from the SHARED binding table)
+  // Mapping rows -- for the CONNECTED device (standard pad vs G29 wheel)
   mapEl.innerHTML = "";
-  MAPPING.forEach((m, i) => {
+  activeMapping(gp).rows.forEach((m, i) => {
     mapEl.insertAdjacentHTML("beforeend",
       `<div class="map"><div class="mname">${m.name}</div><div class="msrc">${m.src}</div>
        <div class="bar ${m.kind === "bi" ? "bi" : ""}"><i data-mapbar="${i}"></i></div>
@@ -153,13 +225,19 @@ function update(gp) {
     if (cell) cell.classList.toggle("on", b.pressed);
     if (bv) bv.textContent = b.value.toFixed(2);
   });
-  // Mapping (values from the SHARED readGamepad -- exactly what the game receives)
-  const ctrl = readGamepad(gp);
-  MAPPING.forEach((m, i) => {
+  // Mapping (values from the device's OWN module -- exactly what the game receives)
+  const mapping = activeMapping(gp);
+  const ctrl = mapping.read();
+  mapping.rows.forEach((m, i) => {
     const raw = ctrl[m.key];
-    const num = typeof raw === "boolean" ? (raw ? 1 : 0) : raw;
     const bar = mapEl.querySelector(`[data-mapbar="${i}"]`);
     const valEl = mapEl.querySelector(`[data-mapval="${i}"]`);
+    if (m.kind === "gear") { // H-gate: show the selected gear (N/R/1..N), no bar
+      if (valEl) valEl.textContent = gearLabel(raw);
+      if (bar) { bar.style.left = "0"; bar.style.width = "0"; }
+      return;
+    }
+    const num = typeof raw === "boolean" ? (raw ? 1 : 0) : raw;
     if (valEl) valEl.textContent = m.kind === "bool" ? (raw ? "ON" : "—") : num.toFixed(2);
     if (bar) {
       if (m.kind === "bi") { const half = Math.min(50, Math.abs(num) * 50);
