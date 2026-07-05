@@ -38,7 +38,7 @@ const CHASE_TILT_MIN = 0.12; // right-drag can push the chase view this low (nea
 const CHASE_TILT_MAX = 1.0; //  ... up to this high (steeper, more overhead)
 const FOLLOW_TAU = 0.22; // s -- how gently the chase view chases the heading
 const MANUAL_TAU = 0.06; // s -- top-view eases to the user's orbit/tilt near-instantly
-const FOLLOW_ZOOM = 2.0; // pull the car closer than the top view
+const FOLLOW_ZOOM = 3.6; // pull the car closer than the top view
 const FOLLOW_AHEAD = 9; // m -- centre the view this far AHEAD of the car (along the chase dir) so the car
 //                          sits low in frame with the road ahead visible -- constant, so it holds at rest
 const VEL_MIN = 1.5; // m/s -- below this the velocity direction is just noise, so the velocity cam holds heading
