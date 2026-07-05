@@ -23,6 +23,17 @@
 // (x=roll, y=-pitch, z=heading). Height is real here -- no oblique-skew fake.
 
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+
+// One loader + a URL->Promise cache: a body mesh is loaded once and cloned per rig, so
+// re-selecting a car (or a slider rebuild) never re-fetches or re-parses the GLB.
+const _gltfLoader = new GLTFLoader();
+const _gltfCache = new Map();
+function loadGLTF(url) {
+  let p = _gltfCache.get(url);
+  if (!p) { p = _gltfLoader.loadAsync(url); _gltfCache.set(url, p); }
+  return p;
+}
 
 const COL = {
   ground: 0x363b42,
@@ -258,20 +269,32 @@ export class GLRenderer {
 
   // ---- car rig: body box + nose + per-wheel steer group with tyre + rim
   // cylinders, all children of a floor-pivot group (mirrors carDrawGeometry).
-  _makeRig({ cgToFront, cgToRear, halfWidth, cgHeight, color, wheels }) {
+  _makeRig({ cgToFront, cgToRear, halfWidth, cgHeight, color, wheels, modelUrl }) {
     const zRoof = 2.4 * cgHeight, zClear = 0.35 * cgHeight, hRot = zClear;
     const len = cgToFront + cgToRear, wid = halfWidth * 2, H = zRoof - zClear;
+    const cx = (cgToFront - cgToRear) / 2; // body centre along the car's forward (+x) axis
     const group = new THREE.Group();
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(len, wid, H),
       new THREE.MeshLambertMaterial({ color }));
-    body.position.set((cgToFront - cgToRear) / 2, 0, H / 2);
+    body.position.set(cx, 0, H / 2);
     group.add(body);
 
     const nose = new THREE.Mesh(new THREE.PlaneGeometry(0.7, Math.max(0.3, wid - 0.5)),
       new THREE.MeshBasicMaterial({ color: COL.nose }));
     nose.position.set(cgToFront - 0.55, 0, H + 0.005);
     group.add(nose);
+
+    // Optional GLB body: fit to the SAME (len x wid x H) envelope as the box, then hide the box +
+    // nose. Async -- the box shows until the mesh arrives, so a car is never invisible mid-load.
+    if (modelUrl) {
+      loadGLTF(modelUrl).then((gltf) => {
+        const fitted = this._fitModel(gltf.scene.clone(true), { len, wid, H, cx });
+        group.add(fitted);
+        body.visible = false;
+        nose.visible = false;
+      }).catch((e) => console.warn("body model load failed:", modelUrl, e));
+    }
 
     const rigWheels = wheels.map((w) => {
       const wg = new THREE.Group(); // hub position (per-frame z from strokeZ)
@@ -299,6 +322,27 @@ export class GLRenderer {
     return { group, shadow, wheels: rigWheels, hRot };
   }
 
+  // Orient + non-uniformly scale a loaded model into the body envelope: forward -> car +x,
+  // up -> +z, resting on the floor (z=0) and centred at (cx, 0). Two nested groups apply the
+  // axis-convention rotation (glTF is y-up / forward -z; our world is z-up / forward +x), then the
+  // outer group carries the fit transform. Non-uniform (per-axis) scale keeps the silhouette
+  // registered to the physics skeleton at any wheelbase/track (see the design note in DEFAULTS).
+  _fitModel(scene, { len, wid, H, cx }) {
+    const outer = new THREE.Group();
+    const yaw = new THREE.Group(); yaw.rotation.z = Math.PI / 2; // model forward +z -> car +x (this asset faces +z)
+    const tilt = new THREE.Group(); tilt.rotation.x = Math.PI / 2; // model up +y -> world +z
+    tilt.add(scene); yaw.add(tilt); outer.add(yaw);
+    outer.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(outer); // oriented bounds at unit scale
+    const size = box.getSize(new THREE.Vector3());
+    const ctr = box.getCenter(new THREE.Vector3());
+    const sx = len / (size.x || 1), sy = wid / (size.y || 1), sz = H / (size.z || 1);
+    outer.scale.set(sx, sy, sz);
+    // After scaling, place so the content centres at (cx, 0) in x/y and its base sits on z=0.
+    outer.position.set(cx - ctr.x * sx, -ctr.y * sy, -box.min.z * sz);
+    return outer;
+  }
+
   _addRig(rig) { this.scene.add(rig.group); this.scene.add(rig.shadow); }
   _removeRig(rig) { this.scene.remove(rig.group); this.scene.remove(rig.shadow); }
 
@@ -321,10 +365,11 @@ export class GLRenderer {
       rimR: v.tyres[i] ? v.tyres[i].rimRadius : 0.22,
     }));
     const color = bodyColor || COL.body;
-    const fp = JSON.stringify([cfg.cgToFront, cfg.cgToRear, cfg.halfWidth, cfg.cgHeight, color, wheels]);
+    const modelUrl = cfg.bodyModelUrl || null;
+    const fp = JSON.stringify([cfg.cgToFront, cfg.cgToRear, cfg.halfWidth, cfg.cgHeight, color, wheels, modelUrl]);
     if (!this.localCar || this.localCar.fp !== fp) {
       if (this.localCar) this._removeRig(this.localCar);
-      this.localCar = this._makeRig({ cgToFront: cfg.cgToFront, cgToRear: cfg.cgToRear, halfWidth: cfg.halfWidth, cgHeight: cfg.cgHeight, color, wheels });
+      this.localCar = this._makeRig({ cgToFront: cfg.cgToFront, cgToRear: cfg.cgToRear, halfWidth: cfg.halfWidth, cgHeight: cfg.cgHeight, color, wheels, modelUrl });
       this.localCar.fp = fp;
       this._addRig(this.localCar);
     }

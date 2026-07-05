@@ -6,6 +6,11 @@
 // runs it over every preset.
 //
 import { DEFAULTS } from "./vehicle.js";
+// GLB body mesh. `new URL(..., import.meta.url)` (not a `?url` import) so this module stays loadable
+// under plain Node too -- the preset lint (tools/replay.mjs) imports it outside Vite. Vite still
+// emits + fingerprints the asset in the browser build; Node just yields a harmless file:// string.
+const audiS4B7Model = new URL("./assets/audi_s4_b7.glb", import.meta.url).href;
+const mustangGtModel = new URL("./assets/mustang_gt_s550.glb", import.meta.url).href;
 //
 // Vehicle presets: one-tap "sane defaults" for real cars, on the same module/
 // registry pattern as everything else. Each entry's apply(vehicle) sets the cfg
@@ -247,6 +252,7 @@ export const PRESETS = [
   // 2015 Ford Mustang GT (S550): 5.0L Coyote V8, 6-speed manual (MT82), RWD, front-engine ~53/47,
   // heavy V8 flywheel, big Brembos, less-slippery muscle-car body. First IRS Mustang.
   { name: "mustang_gt_s550", label: "Ford Mustang GT (S550)", apply: (v) => set(v, {
+      bodyModelUrl: mustangGtModel,
       mass: 1720, dynamicIndex: 0.88,
       cgToFrontAxle: 1.278, cgToRearAxle: 1.442, cgToFront: 2.138, cgToRear: 2.645, // 53% front
       halfWidth: 0.965, frontTrack: 1.582, rearTrack: 1.648, cgHeight: 0.50,
@@ -282,6 +288,28 @@ export const PRESETS = [
       airResist: 0.404, rollResist: 1.8, rollStatic: 166, // CdA 0.66, Crr 0.013
       maxSteer: 0.58, steerSpeed: 3.8, steeringRatio: 15,
       absAmount: 0.5, // 1999: ABS only -- ATTESA AWD manages traction; no factory TC/ESC (tc/esc stay 0)
+    }, { powerplant: "engine", gearbox: "manual", drive: "AWD" }) },
+
+  // 2006 Audi S4 quattro (B7): 4.2L V8 (BHF), 6-speed manual (01E), Torsen-based quattro. Nose-heavy
+  // (front-mounted V8) ~56/44, symmetric Torsen centre (50/50 static), high-revving V8 to ~7200.
+  // FIRST preset to carry a 3D body mesh (bodyModelUrl) -- the renderer fits the GLB to these dims;
+  // the numbers still own the physics (see vehicle.js DEFAULTS.bodyModelUrl).
+  { name: "audi_s4_b7", label: "Audi S4 quattro (B7)", apply: (v) => set(v, {
+      bodyModelUrl: audiS4B7Model,
+      mass: 1690, dynamicIndex: 0.88,
+      cgToFrontAxle: 1.165, cgToRearAxle: 1.483, cgToFront: 2.20, cgToRear: 2.386, // 56% front (front V8), 2.648 wb, 4.586 length
+      halfWidth: 0.891, frontTrack: 1.528, rearTrack: 1.529, cgHeight: 0.52,
+      peakTorque: 410, peakTorqueRpm: 3500, peakPowerKw: 253, peakPowerRpm: 7000, redlineRpm: 7200,
+      idleRpm: 700, flywheelMass: 13, finalDrive: 4.111,
+      gearRatios: [3.500, 1.889, 1.320, 0.977, 0.809, 0.702], reverseRatio: 3.500, // real 01E 6-speed manual
+      engineBraking: 26, clutchMaxTorque: 650, upshiftRpm: 6900, downshiftRpm: 3200,
+      airResist: 0.408, rollResist: 1.5, rollStatic: 166, // CdA 0.667 (Cd 0.31), Crr 0.013
+      centerBias: 0.5, centerLock: 0.5, centerPreload: 100, // Torsen centre: 50/50 static, torque-biasing lock
+      frontDiffLock: 0.0, frontDiffPreload: 0, rearDiffLock: 0.0, rearDiffPreload: 0, // open axle diffs (EDL via brakes)
+      rideFreq: 1.95, rideZeta: 0.44, rollFreq: 2.4, rollZeta: 0.5, pitchFreq: 2.45, pitchZeta: 0.55,
+      rollGradient: 0.042, rollStiffFrac: 0.54, // stiff sport sedan, slightly front-biased roll couple
+      brakeTorque: 7400, ebrakeTorque: 2100, brakeBias: 0.64, maxSteer: 0.56, steerSpeed: 3.8, steeringRatio: 16,
+      tcAmount: 0.4, absAmount: 0.5, escAmount: 0.5, // ASR + ABS + ESP (all standard by 2006)
     }, { powerplant: "engine", gearbox: "manual", drive: "AWD" }) },
 
   // Keep whatever you have -- so you can start from the current setup and tweak.

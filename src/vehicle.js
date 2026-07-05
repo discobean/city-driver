@@ -36,6 +36,9 @@ export const DEFAULTS = {
   frontTrack: 1.62, // front axle L/R wheel spacing (m)
   rearTrack: 1.62, // rear axle L/R wheel spacing (m)
   cgHeight: 0.55, // CG height -> weight transfer (m)
+  bodyModelUrl: null, // optional GLB mesh for the body (renderer.js); null = the procedural box.
+  // Purely cosmetic: the renderer FITS the model to the dims above -- it never feeds them back, so
+  // the physics (weight transfer, track, wheelbase) stays driven by the numbers here, not the mesh.
   latXferDistF: 0.5, // front share of lateral (side-to-side) load transfer -- the roll-couple
   // distribution. 0.5 = even (legacy); >0.5 loads the front more -> understeer; <0.5 -> oversteer.
   // (Used by the RigidChassis; SprungChassis uses rollStiffFrac below.)
