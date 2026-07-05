@@ -73,6 +73,11 @@ const SYSTEMS = [
       get: (c) => c.cgToFront + c.cgToRear,
       set: (c, v) => { const s = v / (c.cgToFront + c.cgToRear); c.cgToFront *= s; c.cgToRear *= s; } },
     { key: "halfWidth", label: "Body width", min: 0.6, max: 1.35, step: 0.01, visual: true, fmt: (v) => `${(v * 2).toFixed(2)} m` },
+    // Cosmetic 3D-body fit (only bite when a preset has a bodyModelUrl mesh; inert on the box).
+    // They slide/scale the MESH to line its wheel arches up with the physics wheels -- no dynamics.
+    { key: "bodyModelDX", label: "Model fore/aft", min: -2, max: 2, step: 0.02, visual: true, fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} m` },
+    { key: "bodyModelDZ", label: "Model height", min: -1, max: 1, step: 0.02, visual: true, fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} m` },
+    { key: "bodyModelScale", label: "Model scale", min: 0.7, max: 1.3, step: 0.01, visual: true, fmt: (v) => `${v.toFixed(2)}×` },
   ] },
   { id: "resist", label: "Drag", items: [
     { key: "rollResist", label: "Rolling resist", min: 2, max: 22, step: 0.5, fmt: (v) => v.toFixed(1) },

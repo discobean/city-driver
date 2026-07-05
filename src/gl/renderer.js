@@ -289,8 +289,10 @@ export class GLRenderer {
     // nose. Async -- the box shows until the mesh arrives, so a car is never invisible mid-load.
     if (modelUrl) {
       loadGLTF(modelUrl).then((gltf) => {
-        const fitted = this._fitModel(gltf.scene.clone(true), { len, wid, H, cx });
-        group.add(fitted);
+        const mf = this._fitModel(gltf.scene.clone(true), { len, wid, H, cx });
+        group.add(mf.outer);
+        group.userData.modelFit = mf; // live fore/aft/height/scale applied per frame in _syncLocalCar
+        this._applyModelFit(mf, 0, 0, 1);
         body.visible = false;
         nose.visible = false;
       }).catch((e) => console.warn("body model load failed:", modelUrl, e));
@@ -322,11 +324,12 @@ export class GLRenderer {
     return { group, shadow, wheels: rigWheels, hRot };
   }
 
-  // Orient + non-uniformly scale a loaded model into the body envelope: forward -> car +x,
-  // up -> +z, resting on the floor (z=0) and centred at (cx, 0). Two nested groups apply the
-  // axis-convention rotation (glTF is y-up / forward -z; our world is z-up / forward +x), then the
-  // outer group carries the fit transform. Non-uniform (per-axis) scale keeps the silhouette
-  // registered to the physics skeleton at any wheelbase/track (see the design note in DEFAULTS).
+  // Orient + measure a loaded model for fitting into the body envelope: forward -> car +x, up -> +z.
+  // Two nested groups apply the axis-convention rotation (glTF is y-up / forward -z; our world is
+  // z-up / forward +x). Returns the oriented `outer` group plus the base-fit numbers (per-axis scale
+  // to fill the envelope, oriented-bounds centre, floor); _applyModelFit turns those into the live
+  // transform. Non-uniform (per-axis) scale keeps the silhouette registered to the physics skeleton
+  // at any wheelbase/track (see the design note in DEFAULTS).
   _fitModel(scene, { len, wid, H, cx }) {
     const outer = new THREE.Group();
     const yaw = new THREE.Group(); yaw.rotation.z = Math.PI / 2; // model forward +z -> car +x (this asset faces +z)
@@ -336,11 +339,20 @@ export class GLRenderer {
     const box = new THREE.Box3().setFromObject(outer); // oriented bounds at unit scale
     const size = box.getSize(new THREE.Vector3());
     const ctr = box.getCenter(new THREE.Vector3());
-    const sx = len / (size.x || 1), sy = wid / (size.y || 1), sz = H / (size.z || 1);
-    outer.scale.set(sx, sy, sz);
-    // After scaling, place so the content centres at (cx, 0) in x/y and its base sits on z=0.
-    outer.position.set(cx - ctr.x * sx, -ctr.y * sy, -box.min.z * sz);
-    return outer;
+    return {
+      outer,
+      sx: len / (size.x || 1), sy: wid / (size.y || 1), sz: H / (size.z || 1),
+      cx: cx, ctrX: ctr.x, ctrY: ctr.y, minZ: box.min.z,
+    };
+  }
+
+  // Apply the live cosmetic fit: uniform trim `mul` on the base per-axis scale, then position so the
+  // mesh centres at (cx, 0), rests on z=0, and is nudged by (dx forward, dz up). Cheap (a few number
+  // sets) -- run every frame from cfg, so the tuning sliders move the mesh with no rig rebuild/flicker.
+  _applyModelFit(mf, dx, dz, mul) {
+    const ex = mf.sx * mul, ey = mf.sy * mul, ez = mf.sz * mul;
+    mf.outer.scale.set(ex, ey, ez);
+    mf.outer.position.set(mf.cx - mf.ctrX * ex + dx, -mf.ctrY * ey, -mf.minZ * ez + dz);
   }
 
   _addRig(rig) { this.scene.add(rig.group); this.scene.add(rig.shadow); }
@@ -374,6 +386,8 @@ export class GLRenderer {
       this._addRig(this.localCar);
     }
     const rig = this.localCar;
+    const mf = rig.group.userData.modelFit;
+    if (mf) this._applyModelFit(mf, cfg.bodyModelDX || 0, cfg.bodyModelDZ || 0, cfg.bodyModelScale || 1);
     const ch = v.chassis;
     const lift = ch.heightAboveGround || 0;
     rig.group.position.set(v.x, v.y, rig.hRot + lift);
