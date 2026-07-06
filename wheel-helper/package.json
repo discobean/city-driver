@@ -1,0 +1,14 @@
+{
+  "name": "city-driver-wheel-helper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local node-hid bridge so the browser game can command a Logitech G29 (rotation range, later FFB) on macOS, where WebHID can't reach the wheel's command report.",
+  "scripts": {
+    "start": "node helper.mjs"
+  },
+  "dependencies": {
+    "node-hid": "^3.1.2",
+    "ws": "^8.18.0"
+  }
+}

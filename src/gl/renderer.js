@@ -43,6 +43,50 @@ const COL = {
   rim: 0x7c828c,
   centerline: 0xf5e178,
 };
+
+// ---- Ground-decal draw order (the "z-index") -----------------------------
+// EVERY flat thing painted on the ground -- OSM scenery, the track, kerbs,
+// skids -- shares this one stack, composited by PAINTER'S ORDER:
+//   * Every layer sits at the SAME height (DECAL_Z) -- the whole ground is one
+//     flat plane. Nothing stands proud of the tyre contact (z = 0), so no decal
+//     can bite into the bottom of a wheel/body at a grazing camera angle.
+//   * Who paints over whom is decided by renderOrder (RANK), NOT height.
+//   * No layer writes depth, and none uses polygonOffset. So (a) the carpets
+//     never z-fight each other (no depth-buffer contest at all) and (b) they
+//     can never occlude the 3D car -- they still depth-TEST honestly, so the
+//     car, which DOES write depth, hides the ground behind it.
+// (The old approach stacked heights 0.004..0.102 and wrote depth + a negative
+// polygonOffset to win the buffer. Two bugs fell out: the slope-scaled offset
+// blew up at grazing angles and sliced the tyres, and the raised grey road/
+// asphalt planes -- 6-8 cm up -- literally stood in front of the wheel's lower
+// third. Flat + painter's order kills both. Same reason the base ground plane
+// is depthWrite:false; the whole floor now follows suit.)
+//
+// The order, bottom -> top: base land < landuse carpets < water < public
+// streets < buildings < THE CIRCUIT < kerbs < skid marks. The track sits above
+// the public roads/buildings on purpose, so an OSM street that happens to cross
+// the raceway can't paint a stripe through the racing surface.
+const DECAL_Z = 0.004; // the single height of the entire ground plane (~4 mm; cosmetic, well
+                       // under the tyre so it's never visible as a step). Order is RANK, not this.
+const Z = {
+  base: DECAL_Z, urban: DECAL_Z, grass: DECAL_Z, sand: DECAL_Z, wood: DECAL_Z, water: DECAL_Z,
+  path: DECAL_Z, road_minor: DECAL_Z, road_mid: DECAL_Z, road_major: DECAL_Z, building: DECAL_Z,
+  trackHalo: DECAL_Z, trackAsphalt: DECAL_Z, trackCenter: DECAL_Z, terrain: DECAL_Z, skid: DECAL_Z,
+};
+// renderOrder rank per layer (higher = painted later = on top). This -- not height
+// -- is what actually stacks the ground now.
+const RANK = {
+  base: 1, urban: 2, grass: 3, sand: 4, wood: 5, water: 6,
+  path: 7, road_minor: 8, road_mid: 9, road_major: 10, building: 11,
+  trackHalo: 12, trackAsphalt: 13, trackCenter: 14, terrain: 15, skid: 16,
+};
+const SCENERY_LAND = 0x404a37; // base carpet under ALL scenery: fills the unmapped gaps
+                               //   (verges, strips) so bare ground grid never shows through.
+// Flat colour per OSM `kind` baked by tools/fetch-scenery.mjs; its height/order lives in Z above.
+const SCENERY_STYLE = {
+  urban: 0x3c3f47, grass: 0x47613f, sand: 0x7d7350, wood: 0x38512f, water: 0x37566e, // areas
+  path: 0x574d3c, road_minor: 0x43464e, road_mid: 0x4b4e57, road_major: 0x53565f, building: 0x615b64,
+};
 const SKID_CAP = 6000; // quad capacity (local ring 2600 + remote players)
 const PERSP_FOV = 55; // vertical field of view (deg) for the perspective camera
 
@@ -94,6 +138,7 @@ export class GLRenderer {
     this._buildGround();
     this._buildSkids();
     this.trackGroup = null;
+    this.sceneryGroup = null;
     this.terrainGroup = null;
     this._terrainRef = null;
     this.localCar = null; // { group, shadow, wheels[], fp }
@@ -149,6 +194,11 @@ export class GLRenderer {
           col = mix(col, uSky, haze);
           gl_FragColor = vec4(col, 1.0);
         }`,
+      // The ground is the FLOOR of the world -- nothing is ever below it, so it never needs to occlude
+      // anything. Not writing depth keeps it out of the depth-buffer contest with the coplanar scenery
+      // carpets stacked ~mm above it (base land, park, water); otherwise the two fight and the grid
+      // "shudders" through at distance. It still depth-TESTS, so real 3D geometry occludes it correctly.
+      depthWrite: false,
     });
     this.groundMat = mat;
     this.scene.add(new THREE.Mesh(geo, mat));
@@ -164,13 +214,14 @@ export class GLRenderer {
         const pts = way.points;
         if (pts.length < 2) continue;
         const w = way.w || dflt;
-        this.trackGroup.add(this._ribbon(pts, w + 1.6, 0xffffff, 0.05, 0.01));
-        this.trackGroup.add(this._ribbon(pts, w, COL.asphalt, 1.0, 0.02));
+        this.trackGroup.add(this._ribbon(pts, w + 1.6, 0xffffff, 0.05, Z.trackHalo, RANK.trackHalo));
+        this.trackGroup.add(this._ribbon(pts, w, COL.asphalt, 1.0, Z.trackAsphalt, RANK.trackAsphalt));
         // Dashed centre reference line.
-        const lgeo = new THREE.BufferGeometry().setFromPoints(pts.map(([x, y]) => new THREE.Vector3(x, y, 0.03)));
+        const lgeo = new THREE.BufferGeometry().setFromPoints(pts.map(([x, y]) => new THREE.Vector3(x, y, Z.trackCenter)));
         const line = new THREE.Line(lgeo, new THREE.LineDashedMaterial({
           color: COL.centerline, transparent: true, opacity: 0.3, dashSize: 3, gapSize: 4, depthWrite: false,
         }));
+        line.renderOrder = RANK.trackCenter;
         line.computeLineDistances();
         this.trackGroup.add(line);
       }
@@ -178,9 +229,109 @@ export class GLRenderer {
     this.scene.add(this.trackGroup);
   }
 
+  // ---- OSM scenery (cosmetic): buildings, greenery, water as flat filled
+  // polygons + streets as ribbons. Every feature of one `kind` is triangulated/
+  // extruded and MERGED into a single mesh, so the whole town is ~10 draw calls,
+  // not one per building. Physics/goldens never read this -- pure decoration.
+  setScenery(scenery) {
+    if (this.sceneryGroup) this.scene.remove(this.sceneryGroup);
+    this.sceneryGroup = new THREE.Group();
+    if (scenery) {
+      // Base land carpet: a single flat quad over the whole baked extent (+margin),
+      // sitting just under every other layer. OSM doesn't tile the world, so without
+      // this the dark ground grid shows through the gaps between mapped features.
+      const b = scenery.bounds;
+      if (b) {
+        const m = 60; // metres of margin past the mapped bounds
+        const geo = new THREE.PlaneGeometry(b.maxX - b.minX + 2 * m, b.maxY - b.minY + 2 * m);
+        const base = this._sceneryMesh(geo, SCENERY_LAND, RANK.base);
+        base.position.set((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, Z.base);
+        this.sceneryGroup.add(base);
+      }
+      const bucket = (arr) => {
+        const m = new Map();
+        for (const x of arr || []) { let b = m.get(x.kind); if (!b) m.set(x.kind, (b = [])); b.push(x); }
+        return m;
+      };
+      for (const [kind, items] of bucket(scenery.areas)) {
+        const color = SCENERY_STYLE[kind]; if (color === undefined) continue;
+        const mesh = this._sceneryMesh(this._areaGeo(items, Z[kind]), color, RANK[kind]);
+        if (mesh) this.sceneryGroup.add(mesh);
+      }
+      for (const [kind, items] of bucket(scenery.roads)) {
+        const color = SCENERY_STYLE[kind]; if (color === undefined) continue;
+        const mesh = this._sceneryMesh(this._roadGeo(items, Z[kind]), color, RANK[kind]);
+        if (mesh) this.sceneryGroup.add(mesh);
+      }
+    }
+    this.scene.add(this.sceneryGroup);
+  }
+
+  // Triangulate each area polygon (THREE.Shape ear-clipping) and concatenate all
+  // of one kind into a single indexed BufferGeometry, laid flat at height z.
+  _areaGeo(areas, z) {
+    const positions = [], indices = [];
+    let base = 0;
+    for (const a of areas) {
+      const pts = a.points;
+      if (!pts || pts.length < 3) continue;
+      const shape = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+      let geo;
+      try { geo = new THREE.ShapeGeometry(shape); } catch { continue; }
+      const p = geo.attributes.position.array, idx = geo.index ? geo.index.array : null;
+      const vc = p.length / 3;
+      if (!idx || vc < 3) { geo.dispose(); continue; }
+      for (let i = 0; i < vc; i++) positions.push(p[i * 3], p[i * 3 + 1], z);
+      for (let k = 0; k < idx.length; k++) indices.push(base + idx[k]);
+      base += vc;
+      geo.dispose();
+    }
+    return this._packGeo(positions, indices);
+  }
+
+  // Build merged ribbon geometry for a set of road polylines at height z (same
+  // miter-less extrusion as _ribbon, but concatenated into one buffer).
+  _roadGeo(roads, z) {
+    const positions = [], indices = [];
+    let base = 0;
+    for (const r of roads) {
+      const pts = r.points, n = pts ? pts.length : 0;
+      if (n < 2) continue;
+      const hw = (r.w || 5) / 2;
+      for (let i = 0; i < n; i++) {
+        const p = pts[i], a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+        let dx = b[0] - a[0], dy = b[1] - a[1];
+        const L = Math.hypot(dx, dy) || 1; dx /= L; dy /= L;
+        const nx = -dy, ny = dx;
+        positions.push(p[0] + nx * hw, p[1] + ny * hw, z, p[0] - nx * hw, p[1] - ny * hw, z);
+        if (i) { const o = base + 2 * i; indices.push(o - 2, o - 1, o, o - 1, o + 1, o); }
+      }
+      base += 2 * n;
+    }
+    return this._packGeo(positions, indices);
+  }
+
+  _packGeo(positions, indices) {
+    if (!indices.length) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
+    geo.setIndex(indices.length > 65535 ? new THREE.Uint32BufferAttribute(indices, 1) : indices);
+    return geo;
+  }
+
+  _sceneryMesh(geo, color, rank) {
+    if (!geo) return null;
+    // Flat ground carpet: no depth write (can't occlude the car), stacked by
+    // renderOrder (see RANK). Honest depth-test still lets the car hide it.
+    const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, depthWrite: false });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = rank;
+    return mesh;
+  }
+
   // Flat ribbon mesh along a polyline (miter-less: per-vertex normal from the
   // averaged adjacent segment directions -- fine at road curvature).
-  _ribbon(pts, width, color, opacity, z) {
+  _ribbon(pts, width, color, opacity, z, rank = RANK.trackAsphalt) {
     const n = pts.length;
     const pos = new Float32Array(n * 2 * 3);
     const idx = [];
@@ -198,13 +349,15 @@ export class GLRenderer {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     geo.setIndex(idx);
-    // polygonOffset biases the ribbon toward the camera in depth so it reliably wins over the coplanar
-    // ground grid (the 2 cm z-gap alone z-fights/flickers under perspective) -- the standard decal fix.
+    // Flat ground decal: painter's order (renderOrder = RANK), never writes depth,
+    // so it composites over the coplanar carpets below without a depth-buffer contest
+    // and never bites into the 3D car above it (honest depth-test hides it behind the car).
     const mat = new THREE.MeshBasicMaterial({
-      color, transparent: opacity < 1, opacity, depthWrite: opacity >= 1, side: THREE.DoubleSide,
-      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+      color, transparent: opacity < 1, opacity, depthWrite: false, side: THREE.DoubleSide,
     });
-    return new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = rank;
+    return mesh;
   }
 
   // ---- terrain bumps: gradient strips + crest/lip lines (ports drawTerrain).
@@ -230,6 +383,7 @@ export class GLRenderer {
       ]), 4));
       geo.setIndex([0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5]);
       const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+      mesh.renderOrder = RANK.terrain;
       const grp = new THREE.Group();
       grp.add(mesh);
       // Yellow aim line: bold bar at a ramp lip, thin crest line on a plain bump.
@@ -238,9 +392,10 @@ export class GLRenderer {
         const lm = new THREE.Mesh(new THREE.PlaneGeometry(bar.hw * 2, 2 * W),
           new THREE.MeshBasicMaterial({ color: 0xffd65a, transparent: true, opacity: bar.a, depthWrite: false }));
         lm.position.z = 0.002;
+        lm.renderOrder = RANK.terrain;
         grp.add(lm);
       }
-      grp.position.set(b.cx, b.cy, 0.045);
+      grp.position.set(b.cx, b.cy, Z.terrain);
       grp.rotation.z = Math.atan2(b.dy, b.dx);
       this.terrainGroup.add(grp);
     }
@@ -258,9 +413,12 @@ export class GLRenderer {
     geo.setAttribute("position", new THREE.BufferAttribute(this._skidPos, 3).setUsage(THREE.DynamicDrawUsage));
     geo.setAttribute("color", new THREE.BufferAttribute(this._skidCol, 4).setUsage(THREE.DynamicDrawUsage));
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    // Rubber sits at the top of the ground stack (RANK.skid): painted last over the
+    // track asphalt/carpets, never writing depth, so it shows ON the road without
+    // biting into the car (honest depth-test hides it behind the wheels/body).
     this.skidMesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
     this.skidMesh.frustumCulled = false;
-    this.skidMesh.renderOrder = 1;
+    this.skidMesh.renderOrder = RANK.skid;
     this.scene.add(this.skidMesh);
   }
 
@@ -275,10 +433,10 @@ export class GLRenderer {
         const L = Math.hypot(dx, dy) || 1;
         const nx = (-dy / L) * hw, ny = (dx / L) * hw;
         this._skidPos.set([
-          s.x1 + nx, s.y1 + ny, 0.06, s.x1 - nx, s.y1 - ny, 0.06,
-          s.x2 + nx, s.y2 + ny, 0.06, s.x2 - nx, s.y2 - ny, 0.06,
+          s.x1 + nx, s.y1 + ny, Z.skid, s.x1 - nx, s.y1 - ny, Z.skid,
+          s.x2 + nx, s.y2 + ny, Z.skid, s.x2 - nx, s.y2 - ny, Z.skid,
         ], q * 12);
-        const a = 0.55 * s.a;
+        const a = 0.78 * s.a; // rubber is near-black on near-black asphalt; lean on opacity for contrast
         const c = [18 / 255, 16 / 255, 14 / 255, a];
         this._skidCol.set([...c, ...c, ...c, ...c], q * 16);
         q++;
@@ -337,11 +495,13 @@ export class GLRenderer {
     });
 
     // Ground shadow blob: separate flat quad (not a child -- it stays on the
-    // ground plane; the gap to the body is the jump-height cue).
+    // ground plane; the gap to the body is the jump-height cue, via x/y offset in
+    // _placeShadow). Sits ON the flat ground (DECAL_Z) so it can't stand proud of
+    // the tyre contact and darken the wheel at a grazing angle.
     const shadow = new THREE.Mesh(new THREE.PlaneGeometry(len, wid),
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false }));
     shadow.renderOrder = 2;
-    shadow.position.z = 0.07;
+    shadow.position.z = DECAL_Z;
 
     group.rotation.order = "ZXY"; // Rz(heading) . Rx(roll) . Ry(-pitch)
     return { group, shadow, wheels: rigWheels, hRot };

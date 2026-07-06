@@ -116,6 +116,13 @@ style.textContent = `
     border-radius: 6px; padding: 5px 7px; font: inherit; text-align: right; }
   .calib-hint { color: #8a8f98; font-size: 12px; margin: 10px 0 0; }
   .calib-note { color: #e0a14a; font-size: 12px; margin-top: 6px; }
+  .calib-hid { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+  .calib-hid button { background: ${ACCENT}; color: #1a1500; border: 0; border-radius: 6px;
+    padding: 7px 12px; font: inherit; font-weight: 700; cursor: pointer; }
+  .calib-hid button:hover:not(:disabled) { filter: brightness(1.08); }
+  .calib-hid button:disabled { opacity: .6; cursor: default; }
+  .calib-hid button.on { background: #2e6b3e; color: #eafff0; }
+  .calib-hid .muted { font-size: 12px; }
 `;
 document.head.append(style);
 
@@ -162,6 +169,12 @@ document.body.innerHTML = `
               <b>same amount</b>. Easiest: turn to a full physical lock and set the range so the on-screen
               wheel reaches that same position. Saved automatically — the game reuses it.</p>
             <p class="calib-note" id="calib-clamp"></p>
+            <div class="calib-hid">
+              <button id="calib-connect" type="button">🔌 Connect wheel (WebHID)</button>
+              <button id="calib-helper" type="button">🔧 Use local wheel helper</button>
+              <button id="calib-native" type="button" style="display:none">🔁 Switch to native mode</button>
+              <span id="calib-hid-status" class="muted"></span>
+            </div>
           </div>
         </div>
       </div>
@@ -311,11 +324,68 @@ function setupCalibration() {
     calibRange.value = v; calibNum.value = v;
     calibClamp.textContent = `Full lock sends ±${v / 2}° to the car (the car clamps to its own lock).`;
     wheelCtrl.setWheelRange(v);
+    if (wheelCtrl.isHardwareConnected()) refreshHid(); // keep the HID status degree readout live
   };
   calibRange.value = calibNum.value = wheelCtrl.cfg.wheelRangeDeg;
   calibClamp.textContent = `Full lock sends ±${wheelCtrl.cfg.wheelRangeDeg / 2}° to the car (the car clamps to its own lock).`;
   calibRange.addEventListener("input", () => set(+calibRange.value));
   calibNum.addEventListener("change", () => set(+calibNum.value));
+
+  // Command the wheel's real rotation from the slider above. Two transports: browser WebHID (Chromium,
+  // works on Windows/ChromeOS) and the local node-hid helper (the macOS answer -- see wheel-helper/).
+  const connectBtn = el("calib-connect"), helperBtn = el("calib-helper"),
+    nativeBtn = el("calib-native"), hidStatus = el("calib-hid-status");
+  function refreshHid() {
+    const transport = wheelCtrl.hidTransport();     // "helper" | "webhid" | null
+    const on = transport !== null;
+    const helperUp = transport === "helper";
+
+    // WebHID connect button: hidden when unsupported or when the helper is already driving the wheel.
+    connectBtn.style.display = (wheelCtrl.supportsHid() && !helperUp) ? "" : "none";
+    connectBtn.textContent = transport === "webhid" ? "✅ Wheel connected (WebHID)" : "🔌 Connect wheel (WebHID)";
+    connectBtn.disabled = transport === "webhid";
+
+    // Helper toggle: reflects the persisted opt-in, not the live socket (which may still be connecting).
+    helperBtn.textContent = wheelCtrl.helperEnabled() ? "🔧 Wheel helper: on" : "🔧 Use local wheel helper";
+    helperBtn.classList.toggle("on", wheelCtrl.helperEnabled());
+
+    nativeBtn.style.display = on ? "" : "none"; // only offer the mode switch once we hold the wheel
+
+    if (helperUp) {
+      const name = wheelCtrl.hardwareName();
+      hidStatus.textContent = `✅ Wheel helper connected${name ? " · " + name : ""}. Drag the slider — the wheel obeys. Try 360°.`;
+    } else if (transport === "webhid") {
+      const r = wheelCtrl.hidReport(), err = wheelCtrl.hidError();
+      const tag = r ? `report id ${r.reportId}, ${r.length} B` : "report ?";
+      hidStatus.textContent = err
+        ? `⚠️ WebHID write failed: ${err} — ${tag}. On macOS run the wheel helper (wheel-helper/) instead.`
+        : `Connected via WebHID (${tag}). Drag to 360°. No movement on macOS? Use the wheel helper.`;
+    } else if (wheelCtrl.helperEnabled()) {
+      hidStatus.textContent = "Wheel helper enabled — waiting for it. Run: cd wheel-helper && npm start.";
+    } else {
+      hidStatus.textContent = wheelCtrl.supportsHid()
+        ? "Connect over WebHID, or use the local wheel helper (required on macOS)."
+        : "Use the local wheel helper to command the wheel (WebHID unavailable in this browser).";
+    }
+  }
+  connectBtn.addEventListener("click", async () => {
+    connectBtn.disabled = true;
+    try { await wheelCtrl.connectHardware(); }
+    catch (e) { hidStatus.textContent = String(e.message || e); }
+    refreshHid();
+  });
+  helperBtn.addEventListener("click", () => {
+    wheelCtrl.helperEnabled() ? wheelCtrl.disableHelper() : wheelCtrl.enableHelper();
+    refreshHid();
+  });
+  nativeBtn.addEventListener("click", async () => {
+    hidStatus.textContent = "Switching to native mode — the wheel will re-plug and re-calibrate…";
+    try { await wheelCtrl.forceNativeMode(); }
+    catch { refreshHid(); } // shows the ⚠️ line with the report id/length on failure
+    // on success, onHidChange fires refreshHid once the wheel re-enumerates and is re-adopted.
+  });
+  wheelCtrl.onHidChange = refreshHid; // fires when either transport's state changes
+  refreshHid();
 }
 setupCalibration();
 

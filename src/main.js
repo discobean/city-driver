@@ -10,6 +10,7 @@ import { Renderer } from "./renderer.js";
 import { createTweakPanel } from "./tweaks.js";
 import { EngineAudio } from "./engineAudio.js";
 import monzaTrack from "./tracks/monza.json";
+import monzaScenery from "./tracks/monza-scenery.json";
 import { Multiplayer } from "./mp/index.js";
 import { GLRenderer } from "./gl/renderer.js";
 
@@ -59,6 +60,7 @@ const engineAudio = new EngineAudio();
 let gl;
 try {
   gl = new GLRenderer(document.getElementById("game"), canvas);
+  gl.setScenery(monzaScenery); // cosmetic OSM surroundings (buildings/greenery/water/streets)
   gl.setTrack(track);
 } catch (e) {
   console.error("WebGL is required and could not start", e);
