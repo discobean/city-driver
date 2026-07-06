@@ -29,6 +29,13 @@ export const PROFILES = [
     description: "Logitech G29 wheel + pedals + H-shifter. True analog steering and pedals, an " +
       "absolute H-pattern gate, and paddles. Confirm the axis/button indices on the /controller page.",
   },
+  {
+    id: "custom",
+    label: "Custom Controller",
+    icon: "🛠️",
+    description: "Map every control yourself with the wizard — any pad axis/button OR keyboard key per " +
+      "control. Digital keys stay a clean 1/0 (no steer ramp). Add an H-gate for a full manual too.",
+  },
 ];
 
 export const CONTROLLER_DEFAULTS = {
@@ -110,6 +117,32 @@ export const CONTROLLER_DEFAULTS = {
     // Wheel face buttons.
     buttons: { ebrake: 0, reset: 3 }, // triangle
   },
+
+  // ---- Custom (user-mapped via the wizard) --------------------------------
+  // The ONLY device whose mapping the user builds by hand. Each control binds to ONE source: a pad
+  // axis, a pad button, or a keyboard key -- captured live in the wizard (see ./wizard.js). A binding
+  // is a small tagged record read by ./custom.js; the shape is:
+  //   { src: "key",    code: "KeyW" }                         -- digital 1/0
+  //   { src: "button", index: 7 }                             -- pad button (analog .value or pressed)
+  //   { src: "axis",   index: 2, lo: 1, hi: -1 }              -- pad axis, calibrated rest->full
+  // Analog controls read a digital source as 1/0; digital controls read an analog source as (>0.5).
+  // `steer` is bidirectional: either one calibrated axis, or a left/right pair of digital bindings.
+  // Everything is null until mapped, and the whole object is persisted verbatim under "cd_custom".
+  custom: {
+    controls: {
+      throttle: null,  // analog 0..1
+      brake: null,     // analog 0..1
+      steer: null,     // { kind:"axis", index, left, right } OR { kind:"keys", left, right }
+      ebrake: null,    // digital
+      clutch: null,    // digital
+      shiftUp: null,   // digital (momentary paddle)
+      shiftDown: null, // digital (momentary paddle)
+      reset: null,     // digital
+    },
+    // Optional H-gate for a full manual. null == not configured (paddles-only, like the pad).
+    // forward[i] selects gear i+1; reverse -> -1; neutral -> 0. Each entry is a digital binding.
+    gears: null, // { forward: [b1, b2, ...], reverse: b|null, neutral: b|null }
+  },
 };
 
 // ---- G29 calibration persistence ----------------------------------------------------------------
@@ -131,6 +164,55 @@ export function saveG29(key, value) {
     cur[key] = value;
     localStorage.setItem(G29_KEY, JSON.stringify(cur));
   } catch {}
+}
+
+// ---- Custom-controller mapping persistence -------------------------------------------------------
+// Unlike the wheel (a couple of tuned scalars), the custom device is ENTIRELY user-built, so the whole
+// mapping is stored as one blob and loaded back merged over the empty template above. saveCustom takes
+// the complete mapping object the wizard assembled; clearCustom wipes it (the panel's "reset" path).
+const CUSTOM_KEY = "cd_custom";
+export function loadCustom() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CUSTOM_KEY) || "null");
+    if (!saved) return structuredCloneMap(CONTROLLER_DEFAULTS.custom);
+    return {
+      controls: { ...CONTROLLER_DEFAULTS.custom.controls, ...(saved.controls || {}) },
+      gears: saved.gears || null,
+    };
+  } catch {
+    return structuredCloneMap(CONTROLLER_DEFAULTS.custom);
+  }
+}
+export function saveCustom(mapping) {
+  try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(mapping)); } catch {}
+}
+export function clearCustom() {
+  try { localStorage.removeItem(CUSTOM_KEY); } catch {}
+}
+export function hasCustomMapping() {
+  const m = loadCustom();
+  return Object.values(m.controls).some((b) => b != null);
+}
+// A tiny deep copy for the template (no Date/Map/etc. inside, so JSON round-trip is exact).
+function structuredCloneMap(o) { return JSON.parse(JSON.stringify(o)); }
+
+// Human-readable label for a single binding record -- shared by the panel summary and the wizard.
+export function describeBinding(b) {
+  if (!b) return "—";
+  if (b.src === "key") return keyLabel(b.code);
+  if (b.src === "button") return `Btn ${b.index}`;
+  if (b.src === "axis") return `Axis ${b.index}`;
+  if (b.kind === "axis") return `Axis ${b.index}`;
+  if (b.kind === "keys") return `${describeBinding(b.left)} / ${describeBinding(b.right)}`;
+  return "?";
+}
+// KeyboardEvent.code -> a short friendly label (KeyW -> "W", ArrowLeft -> "←", Space -> "Space").
+export function keyLabel(code) {
+  if (!code) return "—";
+  if (code.startsWith("Key")) return code.slice(3);
+  if (code.startsWith("Digit")) return code.slice(5);
+  if (code.startsWith("Arrow")) return { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→" }[code];
+  return code;
 }
 
 // Shape a raw analog steering input: deadzone around centre, then expo for finer control near centre.
@@ -174,6 +256,25 @@ export function settingsSummary(id) {
       ["Paddles (up / down)", `btn ${b.shiftUp} (R1) / btn ${b.shiftDown} (L1)`],
       ["Handbrake / Clutch", `btn ${b.ebrake} / btn ${b.clutch}`],
       ["Reset", `btn ${b.reset}`],
+    ];
+  }
+  if (id === "custom") {
+    const m = loadCustom();
+    const c = m.controls;
+    const steer = c.steer
+      ? (c.steer.kind === "axis" ? `axis ${c.steer.index}` : describeBinding(c.steer))
+      : "not mapped";
+    const gears = m.gears
+      ? `${(m.gears.forward || []).length} fwd` +
+        (m.gears.reverse ? " · R" : "") + (m.gears.neutral ? " · N" : "")
+      : "none (paddles only)";
+    return [
+      ["Throttle / Brake", `${describeBinding(c.throttle)}  /  ${describeBinding(c.brake)}`],
+      ["Steer", steer],
+      ["Handbrake / Clutch", `${describeBinding(c.ebrake)}  /  ${describeBinding(c.clutch)}`],
+      ["Paddles (up / down)", `${describeBinding(c.shiftUp)} / ${describeBinding(c.shiftDown)}`],
+      ["Reset", describeBinding(c.reset)],
+      ["H-gate", gears],
     ];
   }
   const p = d.pedals, sh = d.shifter; // g29

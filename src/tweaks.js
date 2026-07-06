@@ -78,6 +78,7 @@ const SYSTEMS = [
     { key: "bodyModelDX", label: "Model fore/aft", min: -2, max: 2, step: 0.02, visual: true, fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} m` },
     { key: "bodyModelDZ", label: "Model height", min: -1, max: 1, step: 0.02, visual: true, fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} m` },
     { key: "bodyModelScale", label: "Model scale", min: 0.7, max: 1.3, step: 0.01, visual: true, fmt: (v) => `${v.toFixed(2)}×` },
+    { key: "skidOpacity", label: "Skid darkness", min: 0, max: 1, step: 0.05, visual: true, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`) },
   ] },
   { id: "resist", label: "Drag", items: [
     { key: "rollResist", label: "Rolling resist", min: 2, max: 22, step: 0.5, fmt: (v) => v.toFixed(1) },

@@ -34,8 +34,6 @@ const TILT_MIN = 0.44; // ~25 deg above the ground; below this there's no sky to
 // the view to wherever you're sliding). The car's forward maps to screen-up when yaw = -PI/2 - heading.
 const CHASE_TILT = 0.28; // ~16 deg above the ground -- low, so you see well into the distance to the
 //                          perspective horizon (the GL renderer's depth fog softens the far ground)
-const CHASE_TILT_MIN = 0.12; // right-drag can push the chase view this low (near the horizon) ...
-const CHASE_TILT_MAX = 1.0; //  ... up to this high (steeper, more overhead)
 const FOLLOW_TAU = 0.22; // s -- how gently the chase view chases the heading
 const MANUAL_TAU = 0.06; // s -- top-view eases to the user's orbit/tilt near-instantly
 const FOLLOW_ZOOM = 3.6; // pull the car closer than the top view
@@ -66,8 +64,10 @@ export class Camera {
     this.viewTilt = TILT_TOPDOWN; // Tier 1 locks this straight-down
     this._manualRot = 0; // user's orbit yaw (right-drag), the top-mode target
     this._manualTilt = TILT_TOPDOWN; // user's tilt, the top-mode target
-    this._chaseTilt = CHASE_TILT; // user-adjustable chase angle (right-drag vertical in follow/velocity)
+    this._chaseTilt = CHASE_TILT; // fixed chase angle (a right-drag grabs the view into top mode instead)
     this._chaseDir = 0; // the direction the chase cam looks (heading or velocity), reused by the offset
+    this._grabbed = false; // true while top mode was entered by grabbing a chase cam (right-drag): it
+                           // then holds the grabbed scale + framing instead of the usual overhead ones.
   }
 
   // Multiply the manual zoom (factor > 1 zooms in), clamped to a sane range.
@@ -75,20 +75,41 @@ export class Camera {
     this.zoom = clamp(this.zoom * factor, ZOOM_MIN, ZOOM_MAX);
   }
 
-  // Orbit the view around the car by dRad (right-mouse horizontal drag). Only in TOP mode -- the chase
-  // cams own the yaw (it tracks the car's heading/velocity), so a horizontal drag there does nothing.
-  orbitBy(dRad) {
-    if (this.mode === "top") this._manualRot += dRad;
+  // Grabbing the view (right-drag) always orbits in TOP mode. If you grab while in a chase cam, the
+  // FIRST drag SWITCHES to top by FREEZING the current view exactly -- same yaw, same tilt, same zoom,
+  // same framing -- then lets you orbit from there and keep driving. Nothing jumps: the seeded angle
+  // is the live one, the zoom bump cancels the chase cam's FOLLOW_ZOOM so the on-screen scale is
+  // unchanged, and update() holds the current look-ahead offset (see _grabbed) so the car stays put.
+  // The VIEW button cycles back to follow/velocity, which undoes the zoom bump (see _leaveGrab).
+  _grabToTop() {
+    if (this.mode === "top") return;
+    this.mode = "top";
+    this._manualRot = this.viewRot;   // exact current yaw -- no spin-back
+    this._manualTilt = this.viewTilt; // exact current tilt -- no lift
+    this.zoom *= FOLLOW_ZOOM;          // chase sat FOLLOW_ZOOM closer; cancel it so the scale is unchanged
+    this._grabbed = true;
   }
 
-  // Tilt the camera (right-mouse vertical drag). In TOP mode it drives the manual overhead tilt; in a
-  // chase cam it adjusts the chase ANGLE (up/down) while the auto yaw stays put. Both clamped.
+  // Leaving a grabbed top view (VIEW button -> a chase cam): undo the zoom bump so the chase scale is
+  // the same as before you grabbed. No-op for a top view entered normally (the button), which never bumped.
+  _leaveGrab() {
+    if (!this._grabbed) return;
+    this.zoom /= FOLLOW_ZOOM;
+    this._grabbed = false;
+  }
+
+  // Orbit the view around the car by dRad (right-mouse horizontal drag).
+  orbitBy(dRad) {
+    this._grabToTop();
+    this._manualRot += dRad;
+  }
+
+  // Tilt the camera (right-mouse vertical drag): drives the overhead tilt. Clamp floor is the lower of
+  // TILT_MIN and the current angle, so a view grabbed from a low chase angle isn't yanked upright.
   tiltBy(dRad) {
-    if (this.mode === "top") {
-      this._manualTilt = clamp(this._manualTilt + dRad, TILT_MIN, TILT_TOPDOWN);
-    } else {
-      this._chaseTilt = clamp(this._chaseTilt + dRad, CHASE_TILT_MIN, CHASE_TILT_MAX);
-    }
+    this._grabToTop();
+    const floor = Math.min(TILT_MIN, this._manualTilt);
+    this._manualTilt = clamp(this._manualTilt + dRad, floor, TILT_TOPDOWN);
   }
 
   // Snap back to defaults (double right-click) -- a get-un-lost. Resets both the manual overhead view
@@ -101,8 +122,8 @@ export class Camera {
 
   // Camera mode: "top" (overhead / manual orbit), "follow" (chase behind heading), "velocity" (chase
   // behind the travel direction). toggleMode cycles through them.
-  setMode(m) { this.mode = MODES.includes(m) ? m : "top"; }
-  toggleMode() { this.mode = MODES[(MODES.indexOf(this.mode) + 1) % MODES.length]; return this.mode; }
+  setMode(m) { const next = MODES.includes(m) ? m : "top"; if (next !== "top") this._leaveGrab(); this.mode = next; }
+  toggleMode() { const next = MODES[(MODES.indexOf(this.mode) + 1) % MODES.length]; if (next !== "top") this._leaveGrab(); this.mode = next; return this.mode; }
 
   resize(w, h) {
     this.viewW = w;
@@ -126,7 +147,7 @@ export class Camera {
         ? Math.atan2(vehicle.vy, vehicle.vx)
         : vehicle.heading;
       targetRot = -Math.PI / 2 - this._chaseDir; // that direction -> up the screen
-      targetTilt = this._chaseTilt; // user-adjustable via right-drag vertical
+      targetTilt = this._chaseTilt; // fixed chase angle
       tau = FOLLOW_TAU;
     }
     if (!this._initialized) {
@@ -152,6 +173,9 @@ export class Camera {
     if (this.mode !== "top") {
       desiredLeadX = Math.cos(this._chaseDir) * FOLLOW_AHEAD; // chase dir set in the orientation step above
       desiredLeadY = Math.sin(this._chaseDir) * FOLLOW_AHEAD;
+    } else if (this._grabbed) {
+      desiredLeadX = this._leadX; // grabbed from a chase cam: hold the framing captured at grab, so the
+      desiredLeadY = this._leadY; // car keeps its exact on-screen position instead of sliding to the top look-ahead
     } else {
       const leadT = clamp(speed / LEAD_SPEED, 0, 1);
       const vlen = Math.max(speed, 0.001);

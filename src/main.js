@@ -114,6 +114,7 @@ mp.start({
 // ---- HUD toggles (overlays + sound + gearbox mode) ------------------------
 const overlays = { forces: false, velocity: false, overview: false };
 let overviewToggle = null; // the "Track map" toggle def, so wheel-zoom can drop out of overview
+let syncCamBtn = () => {}; // set in setupToggles; also called after a right-drag grabs the view into top mode
 let startBtn; // engine-start button (momentary), updated each frame in updateHud
 let ignBtn; // ignition toggle (key RUN/OFF), updated each frame in updateHud
 let dctBtn; // DCT auto/sport toggle, shown only for the dual-clutch box (updated in updateHud)
@@ -213,9 +214,9 @@ function setupToggles() {
   // group; the label shows the current mode and the dot lights in follow.
   const camBtn = document.createElement("button");
   camBtn.className = "ov-btn ov-cam";
-  camBtn.innerHTML = `<span class="ov-dot"></span><span class="ov-cam-lbl"></span>`;
+  camBtn.innerHTML = `<span class="ov-dot"></span><span class="ov-cam-lbl"></span><kbd>B</kbd>`;
   const CAM_LABELS = { top: "Top view", follow: "Follow cam", velocity: "Velocity cam" };
-  const syncCamBtn = () => {
+  syncCamBtn = () => {
     camBtn.classList.toggle("on", camera.mode !== "top");
     camBtn.querySelector(".ov-cam-lbl").textContent = CAM_LABELS[camera.mode];
   };
@@ -276,6 +277,7 @@ function setupToggles() {
     if (e.code === "KeyN") return void vehicle.transmission.toggleAuto?.(); // DCT auto/sport (no-op on other boxes)
     if (e.code === "KeyG") return void tweaks.cycleGearbox();
     if (e.code === "KeyL") return void tweaks.cycleDriveline();
+    if (e.code === "KeyB") return void (camera.toggleMode(), syncCamBtn()); // cycle camera: top -> follow -> velocity
     const d = defs.find((x) => x.code === e.code);
     if (d) {
       d.set(!d.get());
@@ -618,9 +620,11 @@ canvas.addEventListener(
 // ---- orbit camera (right-mouse drag) --------------------------------------
 // Hold the right mouse button and drag to swing the view around the car, like
 // the orbit control in a 3D modeller. Horizontal drag = yaw; vertical drag
-// lowers/raises the camera between straight-down and a low, oblique angle (the
-// camera clamps so there's always ground on screen -- the ortho projection
-// never shows a horizon gap). Double right-click snaps back to straight-down.
+// raises/lowers the camera between straight-down and a low, oblique angle.
+// Grabbing the view from a follow/velocity cam switches to TOP mode in place
+// (holding the current angle -- see Camera._grabToTop), so you can orbit freely
+// and keep driving; the VIEW button cycles back. Double right-click snaps back
+// to straight-down.
 const ORBIT_SENS = 0.006; // rad of yaw per pixel of horizontal drag
 const TILT_SENS = 0.006; // rad of tilt per pixel of vertical drag (~200 px = full range)
 let orbiting = false;
@@ -653,6 +657,7 @@ window.addEventListener("mousemove", (e) => {
   // Drag DOWN to raise the camera (more overhead); drag UP to lower it into an oblique/chase angle.
   // (dy>0 is downward, and raising the camera increases the tilt.)
   camera.tiltBy(dy * TILT_SENS);
+  syncCamBtn(); // the drag may have grabbed a chase cam into top mode -- keep the VIEW button label in step
 });
 const endOrbit = (e) => { if (!e || e.button === 2) orbiting = false; };
 window.addEventListener("mouseup", endOrbit);

@@ -3,7 +3,8 @@
 // and summarises each device's default settings. It reads everything from the ControllerManager, so it
 // always reflects the live device list, and links to the /controller page for raw-axis confirmation.
 
-import { settingsSummary } from "./defaults.js";
+import { settingsSummary, hasCustomMapping, clearCustom } from "./defaults.js";
+import { createMappingWizard } from "./wizard.js";
 
 const ACCENT = "#ffcc44";
 
@@ -47,6 +48,13 @@ function injectStyles() {
     .cd-pill.active { border-color: #2e6b3e; background: #12241a; color: #7fd99a; }
     .cd-pill.conn { border-color: #3a4150; color: #aeb4bd; }
     .cd-pill.off { color: #6a6f78; }
+    .cd-card-acts { grid-column: 1 / 4; display: flex; gap: 8px; margin-top: 4px; }
+    .cd-mini { padding: 6px 12px; border-radius: 7px; border: 1px solid #3a4150; background: #1b1f27;
+      color: #e8eaed; font: 600 12px ui-sans-serif, system-ui; cursor: pointer; }
+    .cd-mini:hover { border-color: #4a5163; }
+    .cd-mini.primary { background: ${ACCENT}; color: #1a1500; border-color: ${ACCENT}; }
+    .cd-mini.primary:hover { filter: brightness(1.08); }
+    .cd-mini.danger { color: #ff8a7a; }
     .cd-setup { display: block; margin-top: 12px; padding: 11px 14px; border-radius: 8px;
       background: ${ACCENT}; color: #1a1500; font-weight: 700; text-align: center; text-decoration: none; }
     .cd-setup:hover { filter: brightness(1.08); }
@@ -66,18 +74,36 @@ function injectStyles() {
 
 export function createControllerPanel(manager) {
   let backdrop = null;
+  // The mapping wizard lives here so the panel can refresh once it saves (new mapping + auto-select).
+  const wizard = createMappingWizard(manager, () => render());
 
   function render() {
     if (!backdrop) return;
     const list = manager.list();
     const activeId = manager.activeId;
     const autoOn = manager.selectedId === "auto";
+    const hasCustom = hasCustomMapping();
     const cards = list.map((p) => {
       const pill = p.active
         ? `<span class="cd-pill active">Active</span>`
         : p.connected ? `<span class="cd-pill conn">Connected</span>`
         : `<span class="cd-pill off">Not connected</span>`;
       const dev = p.deviceName ? `<div class="cd-dev">${p.deviceName}</div>` : "";
+      // The custom card carries its own wizard actions, so it's a div (a button can't nest buttons).
+      if (p.id === "custom") {
+        const acts = `<div class="cd-card-acts">
+          <button class="cd-mini primary" data-cfg="1">${hasCustom ? "Reconfigure…" : "Start wizard"}</button>
+          ${hasCustom ? `<button class="cd-mini danger" data-reset="1">Reset</button>` : ""}
+        </div>`;
+        return `<div class="cd-card ${p.selected ? "selected" : ""}" data-id="${p.id}" role="button" tabindex="0">
+          <div class="cd-ico">${p.icon}</div>
+          <div class="cd-name">${p.label}</div>
+          ${pill}
+          <div class="cd-desc">${p.description}</div>
+          ${dev}
+          ${acts}
+        </div>`;
+      }
       return `<button class="cd-card ${p.selected ? "selected" : ""}" data-id="${p.id}">
         <div class="cd-ico">${p.icon}</div>
         <div class="cd-name">${p.label}</div>
@@ -107,6 +133,19 @@ export function createControllerPanel(manager) {
 
     backdrop.querySelectorAll("[data-id]").forEach((btn) => {
       btn.addEventListener("click", () => { manager.select(btn.dataset.id); render(); });
+    });
+    // Custom-card wizard actions -- stop the click from also selecting the card.
+    backdrop.querySelectorAll("[data-cfg]").forEach((btn) => {
+      btn.addEventListener("click", (e) => { e.stopPropagation(); wizard.open(); });
+    });
+    backdrop.querySelectorAll("[data-reset]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        clearCustom();
+        manager.custom?.reload();
+        if (manager.selectedId === "custom") manager.select("keyboard");
+        render();
+      });
     });
   }
 

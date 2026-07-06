@@ -422,7 +422,7 @@ export class GLRenderer {
     this.scene.add(this.skidMesh);
   }
 
-  _fillSkids(lists) {
+  _fillSkids(lists, opacity = 0.4) {
     const hw = 0.17; // 2D stroke was 0.34 m wide
     let q = 0;
     for (const list of lists) {
@@ -436,8 +436,8 @@ export class GLRenderer {
           s.x1 + nx, s.y1 + ny, Z.skid, s.x1 - nx, s.y1 - ny, Z.skid,
           s.x2 + nx, s.y2 + ny, Z.skid, s.x2 - nx, s.y2 - ny, Z.skid,
         ], q * 12);
-        const a = 0.78 * s.a; // rubber is near-black on near-black asphalt; lean on opacity for contrast
-        const c = [18 / 255, 16 / 255, 14 / 255, a];
+        const a = Math.min(1, opacity * s.a); // near-opaque so the grey asphalt doesn't wash the mark to grey
+        const c = [0, 0, 0, a]; // pure black rubber (darkness driven by cfg.skidOpacity)
         this._skidCol.set([...c, ...c, ...c, ...c], q * 16);
         q++;
       }
@@ -670,7 +670,7 @@ export class GLRenderer {
     this._syncTerrain(vehicle.terrain);
     const lists = [skids];
     if (world) for (const p of world.players.values()) lists.push(p.skids);
-    this._fillSkids(lists);
+    this._fillSkids(lists, vehicle.cfg.skidOpacity);
     this._syncRemote(world);
     this._syncLocalCar(vehicle, bodyColor); // local last: rebuilds are cheap & rare
     this.renderer.render(this.scene, this.camera);

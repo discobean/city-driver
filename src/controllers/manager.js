@@ -10,17 +10,19 @@
 import { KeyboardController } from "./keyboard.js";
 import { GamepadController } from "./gamepad.js";
 import { WheelController } from "./wheel.js";
+import { CustomController } from "./custom.js";
 import { PROFILES, neutralState } from "./defaults.js";
 import { firstWheel, firstPad, anyGamepadInput } from "../gamepad.js";
 
-const KEY = "cd_controller"; // persisted selection: "auto" | "keyboard" | "gamepad" | "g29"
+const KEY = "cd_controller"; // persisted selection: "auto" | "keyboard" | "gamepad" | "g29" | "custom"
 
 export class ControllerManager {
   constructor() {
     this.keyboard = new KeyboardController();
     this.gamepad = new GamepadController();
     this.wheel = new WheelController();
-    this.byId = { keyboard: this.keyboard, gamepad: this.gamepad, g29: this.wheel };
+    this.custom = new CustomController();
+    this.byId = { keyboard: this.keyboard, gamepad: this.gamepad, g29: this.wheel, custom: this.custom };
 
     this.selectedId = "auto";
     this._carHalfDeg = 0; // car's full-lock steering-wheel degrees (set by setSteeringReference each frame)
