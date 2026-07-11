@@ -15,7 +15,7 @@ import { DRIVELINES } from "./driveline.js";
 import { CHASSIS } from "./chassis.js";
 import { TERRAINS } from "./terrain.js";
 import { TYRE_TYPES } from "./tyre.js";
-import { PRESETS, presetBodyModel } from "./presets.js";
+import { PRESETS, presetBodyModel, DEFAULT_PRESET } from "./presets.js";
 
 const RAD2DEG = 180 / Math.PI;
 
@@ -175,11 +175,11 @@ export function createTweakPanel(vehicle, audio) {
   // Restore saved modules + tuning before building the UI.
   const savedModes = loadJSON(MODES_KEY);
   if (!savedModes) {
-    // Fresh user (nothing saved): default the car to the Lamborghini Aventador.
-    const def = PRESETS.find((p) => p.name === "aventador");
+    // Fresh user (nothing saved): default to DEFAULT_PRESET (declared in presets.js, the source of truth).
+    const def = PRESETS.find((p) => p.name === DEFAULT_PRESET);
     if (def) {
       def.apply(vehicle); // loads cfg + swaps powerplant/gearbox/drive + relayout()
-      currentPreset = "aventador";
+      currentPreset = DEFAULT_PRESET;
     }
   }
   if (savedModes) {

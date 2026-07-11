@@ -365,6 +365,11 @@ const ARCHIVED_NAMES = new Set([
 export const PRESETS = ALL_PRESETS.filter((p) => !ARCHIVED_NAMES.has(p.name));
 export const ARCHIVED_PRESETS = ALL_PRESETS.filter((p) => ARCHIVED_NAMES.has(p.name));
 
+// The car a fresh user (nothing saved) starts in. Declared HERE, in the preset file, so the source
+// of truth for "which preset is the default" lives with the presets -- not hardcoded in the UI layer
+// (tweaks.js imports this). Must name a preset present in PRESETS above.
+export const DEFAULT_PRESET = "aventador";
+
 export function applyPreset(name, vehicle) {
   const p = ALL_PRESETS.find((x) => x.name === name); // search all (archived still resolvable)
   if (p) p.apply(vehicle);

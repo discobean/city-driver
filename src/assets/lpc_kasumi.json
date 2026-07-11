@@ -8,7 +8,7 @@
   },
   "modes": {
     "powerplant": "engine",
-    "gearbox": "manual",
+    "gearbox": "dct",
     "drive": "AWD",
     "tyre": "sport"
   },
@@ -49,6 +49,7 @@
     "finalDrive": 3.67,
     "upshiftRpm": 6300,
     "downshiftRpm": 2940,
+    "dctShiftTime": 0.2,
     "frontDiffLock": 0.35,
     "rearDiffLock": 0.5,
     "rearDiffPreload": 100,

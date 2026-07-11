@@ -8,7 +8,7 @@
   },
   "modes": {
     "powerplant": "engine",
-    "gearbox": "manual",
+    "gearbox": "slushbox",
     "drive": "RWD",
     "tyre": "sport"
   },
@@ -49,6 +49,8 @@
     "finalDrive": 3.09,
     "upshiftRpm": 5760,
     "downshiftRpm": 2688,
+    "stallSpeedRpm": 2200,
+    "stallTorqueRatio": 1.9,
     "frontDiffLock": 0,
     "frontDiffPreload": 0,
     "rearDiffLock": 0.45,
