@@ -678,6 +678,14 @@ export class GLRenderer {
     c.position.set(cam.x + dist * Math.cos(el) * dx, -cam.y - dist * Math.cos(el) * dy, dist * Math.sin(el));
     c.up.set(-dx, dy, 0);
     c.lookAt(cam.x, -cam.y, 0);
+    // Screen-space vertical framing: shift the whole frustum so the look-at (the car = orbit pivot) sits
+    // low in the frame in the chase cams, WITHOUT moving the pivot -- an orbit still spins around the car.
+    // setViewOffset builds the off-axis (skewed) frustum for us and persists across updateProjectionMatrix;
+    // project() reads the same matrix, so the 2D overlay stays registered. frameOffsetY is normalized
+    // (fraction of a half-view); positive pushes the car DOWN. Scene y is mirrored, hence the -offset.
+    const off = cam.frameOffsetY || 0;
+    if (off) c.setViewOffset(cam.viewW, cam.viewH, 0, -off * cam.viewH * 0.5, cam.viewW, cam.viewH);
+    else c.clearViewOffset();
     c.updateProjectionMatrix();
     this._vw = cam.viewW; this._vh = cam.viewH; // for project()
     // Atmospheric horizon fog fades by true distance from the eye. c.position is in scene coords

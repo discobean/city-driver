@@ -37,8 +37,12 @@ const CHASE_TILT = 0.28; // ~16 deg above the ground -- low, so you see well int
 const FOLLOW_TAU = 0.22; // s -- how gently the chase view chases the heading
 const MANUAL_TAU = 0.06; // s -- top-view eases to the user's orbit/tilt near-instantly
 const FOLLOW_ZOOM = 3.6; // pull the car closer than the top view
-const FOLLOW_AHEAD = 9; // m -- centre the view this far AHEAD of the car (along the chase dir) so the car
-//                          sits low in frame with the road ahead visible -- constant, so it holds at rest
+// Chase framing: the car sits LOW in the frame with the road ahead filling the upper part -- but the
+// orbit PIVOT stays exactly on the car (camera.x/y = the car). We get the low framing from a screen-space
+// vertical shift (frameOffsetY -> the renderer's setViewOffset), NOT by moving the look-at ahead of the
+// car (which is what made a right-drag orbit swing around a point out in front of the car). 0 = centred;
+// this pushes the car ~1/3 below centre. Sign/lift are cosmetic and verified in the preview.
+const CHASE_FRAME_OFFSET = 0.34;
 const VEL_MIN = 1.5; // m/s -- below this the velocity direction is just noise, so the velocity cam holds heading
 
 // Garage: a static "showroom" view. The camera holds a fixed azimuth (side-on by default) and a low
@@ -77,6 +81,11 @@ export class Camera {
     this._manualTilt = TILT_TOPDOWN; // user's tilt, the top-mode target
     this._chaseTilt = CHASE_TILT; // fixed chase angle (a right-drag grabs the view into top mode instead)
     this._chaseDir = 0; // the direction the chase cam looks (heading or velocity), reused by the offset
+    this.frameOffsetY = 0; // normalized vertical screen shift of the pivot (0 = centred). Chase cams push
+                           // the car low in frame WITHOUT moving the orbit pivot off the car; the renderer
+                           // turns this into a setViewOffset. Kept three.js-free: pure normalized intent.
+    this._grabOffsetY = 0; // frame offset captured when a chase view is grabbed into top, held so the car
+                           // keeps its exact on-screen spot instead of jumping to centre on the grab.
     this._grabbed = false; // true while top mode was entered by grabbing a chase cam (right-drag): it
                            // then holds the grabbed scale + framing instead of the usual overhead ones.
   }
@@ -97,6 +106,7 @@ export class Camera {
     this.mode = "top";
     this._manualRot = this.viewRot;   // exact current yaw -- no spin-back
     this._manualTilt = this.viewTilt; // exact current tilt -- no lift
+    this._grabOffsetY = this.frameOffsetY; // hold the chase framing so the car doesn't jump to centre
     this.zoom *= FOLLOW_ZOOM;          // chase sat FOLLOW_ZOOM closer; cancel it so the scale is unchanged
     this._grabbed = true;
   }
@@ -162,15 +172,18 @@ export class Camera {
     // top    -> the user's manual orbit/tilt (near-instant)
     // follow -> low chase tilt + a yaw that puts the car's heading up the screen (gently, so a spin
     //           doesn't whip the view). Both feed the SAME projection the 2D overlay shares.
-    let targetRot, targetTilt, tau;
+    let targetRot, targetTilt, targetOffsetY, tau;
     if (this.mode === "garage") {
       // Showroom: fixed azimuth, tilt from the vertical drag; the car spins, the camera doesn't orbit.
       targetRot = GARAGE_AZ;
       targetTilt = this._manualTilt;
+      targetOffsetY = 0; // centred on the (static) car
       tau = MANUAL_TAU;
     } else if (this.mode === "top") {
       targetRot = this._manualRot;
       targetTilt = this._manualTilt;
+      // A normal top view centres the car; a top view GRABBED from a chase cam holds that chase framing.
+      targetOffsetY = this._grabbed ? this._grabOffsetY : 0;
       tau = MANUAL_TAU;
     } else {
       // follow = look where the car POINTS; velocity = look where it's MOVING (heading below a crawl,
@@ -180,15 +193,18 @@ export class Camera {
         : vehicle.heading;
       targetRot = -Math.PI / 2 - this._chaseDir; // that direction -> up the screen
       targetTilt = this._chaseTilt; // fixed chase angle
+      targetOffsetY = CHASE_FRAME_OFFSET; // car low in frame, road ahead -- pivot still ON the car
       tau = FOLLOW_TAU;
     }
     if (!this._initialized) {
       this.viewRot = targetRot;
       this.viewTilt = targetTilt;
+      this.frameOffsetY = targetOffsetY;
     } else {
       const ok = 1 - Math.exp(-dt / tau);
       this.viewRot += shortestDelta(this.viewRot, targetRot) * ok;
       this.viewTilt = lerp(this.viewTilt, targetTilt, ok);
+      this.frameOffsetY = lerp(this.frameOffsetY, targetOffsetY, ok);
     }
     const speed = vehicle.speed; // m/s
 
@@ -206,16 +222,16 @@ export class Camera {
     }
 
     // Where to centre relative to the car. TOP view: a velocity look-ahead pushes the car toward the
-    // trailing edge so you see where you're going. FOLLOW view: a CONSTANT offset ahead along the car's
-    // heading, so the car sits low with the road ahead -- steady even at a standstill (velocity is
-    // undefined at rest, and heading-based keeps it planted through a drift/reverse).
+    // trailing edge so you see where you're going. CHASE views: the pivot sits EXACTLY on the car (no
+    // ahead-lead) so a right-drag orbits around the car, not a point in front of it; the car's low-in-frame
+    // "road ahead" look comes from frameOffsetY (a screen-space shift) instead.
     let desiredLeadX, desiredLeadY;
     if (this.mode === "garage") {
       desiredLeadX = 0; // centre exactly on the (static) car
       desiredLeadY = 0;
     } else if (this.mode !== "top") {
-      desiredLeadX = Math.cos(this._chaseDir) * FOLLOW_AHEAD; // chase dir set in the orientation step above
-      desiredLeadY = Math.sin(this._chaseDir) * FOLLOW_AHEAD;
+      desiredLeadX = 0; // pivot on the car; framing handled by frameOffsetY
+      desiredLeadY = 0;
     } else if (this._grabbed) {
       desiredLeadX = this._leadX; // grabbed from a chase cam: hold the framing captured at grab, so the
       desiredLeadY = this._leadY; // car keeps its exact on-screen position instead of sliding to the top look-ahead
