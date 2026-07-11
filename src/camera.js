@@ -13,7 +13,8 @@ import { lerp, clamp } from "./utils.js";
 function shortestDelta(a, b) { return Math.atan2(Math.sin(b - a), Math.cos(b - a)); }
 
 const ZOOM_MIN = 0.15; // how far you can pull back (multiplier on the speed-based zoom)
-const ZOOM_MAX = 6; // how far you can push in
+const ZOOM_MAX = 20; // how far you can push in (this is the wheel-zoom cap; the chase cams multiply it by
+//                      FOLLOW_ZOOM on top, so they reach even closer)
 
 // Look-ahead: at full lead the car sits this fraction of the visible half-view
 // off-centre, toward the trailing edge, so you see more of where you're going.
@@ -32,11 +33,11 @@ const TILT_MIN = 0.44; // ~25 deg above the ground; below this there's no sky to
 // so the swing is smooth (and never whips around during a spin). Heading-based, not raw-velocity-based:
 // that keeps the car planted "up the screen" through a drift or reverse (velocity-following would spin
 // the view to wherever you're sliding). The car's forward maps to screen-up when yaw = -PI/2 - heading.
-const CHASE_TILT = 0.28; // ~16 deg above the ground -- low, so you see well into the distance to the
-//                          perspective horizon (the GL renderer's depth fog softens the far ground)
+const CHASE_TILT = Math.PI / 6; // 30 deg above the ground -- the chase/velocity default (user-chosen); the
+//                          GL renderer's depth fog softens the far ground toward the perspective horizon
 const FOLLOW_TAU = 0.22; // s -- how gently the chase view chases the heading
 const MANUAL_TAU = 0.06; // s -- top-view eases to the user's orbit/tilt near-instantly
-const FOLLOW_ZOOM = 3.6; // pull the car closer than the top view
+const FOLLOW_ZOOM = 10; // pull the car closer than the top view -- the chase/velocity default zoom (10x, user-chosen)
 // Chase framing: the car sits LOW in the frame with the road ahead filling the upper part -- but the
 // orbit PIVOT stays exactly on the car (camera.x/y = the car). We get the low framing from a screen-space
 // vertical shift (frameOffsetY -> the renderer's setViewOffset), NOT by moving the look-at ahead of the

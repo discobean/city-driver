@@ -1,7 +1,7 @@
 // Entry point: a minimal driving test bed (grid + box car + skids) for working
 // on the vehicle physics.
 
-import { PHYSICS_DT } from "./config.js";
+import { PHYSICS_DT, PX_PER_M } from "./config.js";
 import { Vehicle } from "./vehicle.js";
 import { makeChassis } from "./chassis.js";
 import { Camera } from "./camera.js";
@@ -900,13 +900,20 @@ function updateHud(dt = 1 / 60) {
   const airLine = airborne
     ? `<br>air <b>${Math.max(0, vehicle.chassis.heightAboveGround).toFixed(1)}</b> m  <b>${airTime.toFixed(1)}</b> s`
     : "";
+  // Camera readout (bottom of the panel): live zoom + tilt so a preferred view can be dialled in by
+  // eye (wheel-zoom / right-drag-tilt) and the numbers read off to set as per-cam defaults. Zoom is the
+  // effective on-screen scale (× the PX_PER_M base, folds in the speed zoom-out); tilt is the camera
+  // elevation (90° = straight down, low = chase). "cam" names the active mode.
+  const camLine =
+    `<br>cam <b>${camera.mode}</b><br>` +
+    `zoom <b>${(camera.scale / PX_PER_M).toFixed(1)}×</b>  tilt <b>${(camera.viewTilt * DEG).toFixed(0)}°</b>`;
   telemetryEl.innerHTML =
     `gear <b>${vehicle.gearLabel}</b>  rpm <b>${Math.round(vehicle.rpm)}</b><br>` +
     `fwd <b>${vehicle.localVx.toFixed(1)}</b> m/s<br>` +
     `lat <b>${vehicle.localVy.toFixed(1)}</b> m/s<br>` +
     `slip F <b>${(vehicle.slipFront * DEG).toFixed(0)}°</b> R <b>${(vehicle.slipRear * DEG).toFixed(0)}°</b><br>` +
     `rear spin <b>${vehicle.rearSlipRatio.toFixed(2)}</b><br>` +
-    `yaw <b>${(vehicle.yawRate * DEG).toFixed(0)}°/s</b>` + airLine;
+    `yaw <b>${(vehicle.yawRate * DEG).toFixed(0)}°/s</b>` + airLine + camLine;
 }
 
 // ---- fixed-timestep loop --------------------------------------------------
