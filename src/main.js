@@ -3,6 +3,7 @@
 
 import { PHYSICS_DT } from "./config.js";
 import { Vehicle } from "./vehicle.js";
+import { makeChassis } from "./chassis.js";
 import { Camera } from "./camera.js";
 import { ControllerManager } from "./controllers/manager.js";
 import { createControllerPanel } from "./controllers/panel.js";
@@ -115,6 +116,23 @@ mp.start({
 const overlays = { forces: false, velocity: false, overview: false };
 let overviewToggle = null; // the "Track map" toggle def, so wheel-zoom can drop out of overview
 let syncCamBtn = () => {}; // set in setupToggles; also called after a right-drag grabs the view into top mode
+let syncGarageBtn = () => {}; // set in setupToggles; flips the Go-to-garage / Return-to-track label
+
+// "Car body" display toggle (Display group): show the body shell or just the wheels. Persisted, on by
+// default. Read each frame and fed to gl.render (see the loop). Standalone like the gyro control.
+let carBodyOn = true;
+try { const s = localStorage.getItem("cd_carbody"); if (s !== null) carBodyOn = s === "1"; } catch {}
+
+// Garage showroom screen: a separate mode (not a route) that swaps the track view for a static, spun-
+// in-place car on the bare grid. inGarage gates the view + hidden HUD panels; garageDrag freezes the
+// physics while the mouse is held to rotate/tilt (mirrors the crash-freeze), then it resumes on release.
+let inGarage = false;
+let garageDrag = false;
+let garagePrevMode = "velocity"; // camera mode to restore on return to track
+let garagePrevChassis = null; // saved chassis instance to restore on return to track (garage forces quarter-car)
+const GARAGE_HEADING = 0; // default facing: car's forward (+x) across the fixed side-on camera -> side profile
+const GARAGE_SPIN_SENS = 0.008; // rad of car yaw per pixel of horizontal drag
+const GARAGE_DROP_HEIGHT = 0.3; // m -- how high SPACE lifts the car before it falls back onto its tyres
 let startBtn; // engine-start button (momentary), updated each frame in updateHud
 let ignBtn; // ignition toggle (key RUN/OFF), updated each frame in updateHud
 let dctBtn; // DCT auto/sport toggle, shown only for the dual-clutch box (updated in updateHud)
@@ -224,6 +242,33 @@ function setupToggles() {
   syncCamBtn();
   gDisplay.appendChild(camBtn);
 
+  // Car body on/off: hide the body shell and see just the wheels. Lives in the Display group on BOTH
+  // screens (it survives the garage). Persisted, default on.
+  const bodyBtn = document.createElement("button");
+  bodyBtn.className = "ov-btn ov-body";
+  bodyBtn.innerHTML = `<span class="ov-dot"></span>Car body`;
+  const syncBodyBtn = () => bodyBtn.classList.toggle("on", carBodyOn);
+  bodyBtn.addEventListener("click", () => {
+    carBodyOn = !carBodyOn;
+    syncBodyBtn();
+    try { localStorage.setItem("cd_carbody", carBodyOn ? "1" : "0"); } catch {}
+  });
+  syncBodyBtn();
+  gDisplay.appendChild(bodyBtn);
+
+  // Garage / track switch: one button whose label flips with the mode. In the Display group, so it's
+  // reachable on both screens ("Go to garage" on the track, "Return to track" in the garage).
+  const garageBtn = document.createElement("button");
+  garageBtn.className = "ov-btn ov-garage";
+  garageBtn.innerHTML = `<span class="ov-dot"></span><span class="ov-garage-lbl"></span>`;
+  syncGarageBtn = () => {
+    garageBtn.classList.toggle("on", inGarage);
+    garageBtn.querySelector(".ov-garage-lbl").textContent = inGarage ? "Return to track" : "Go to garage";
+  };
+  garageBtn.addEventListener("click", toggleGarage);
+  syncGarageBtn();
+  gDisplay.appendChild(garageBtn);
+
   // Controllers: opens the device picker (Keyboard / PS5 / G29). Shows a dot when a pad/wheel is the
   // active driver so you can see at a glance you're not on the keyboard.
   const ctrlBtn = document.createElement("button");
@@ -272,12 +317,13 @@ function setupToggles() {
   // (which owns those dropdowns); `tweaks` is created later but only read here
   // when a key actually fires.
   window.addEventListener("keydown", (e) => {
+    if (e.code === "Space" && inGarage) { e.preventDefault(); if (!e.repeat) garageDropCar(); return; } // drop the car
     if (e.code === "KeyI") return void vehicle.startEngine();
     if (e.code === "KeyK") return void vehicle.toggleIgnition();
     if (e.code === "KeyN") return void vehicle.transmission.toggleAuto?.(); // DCT auto/sport (no-op on other boxes)
     if (e.code === "KeyG") return void tweaks.cycleGearbox();
     if (e.code === "KeyL") return void tweaks.cycleDriveline();
-    if (e.code === "KeyB") return void (camera.toggleMode(), syncCamBtn()); // cycle camera: top -> follow -> velocity
+    if (e.code === "KeyB") return void (inGarage || (camera.toggleMode(), syncCamBtn())); // cycle camera (not in the garage's fixed view)
     const d = defs.find((x) => x.code === e.code);
     if (d) {
       d.set(!d.get());
@@ -633,6 +679,16 @@ let lastRightDown = 0;
 
 canvas.addEventListener("contextmenu", (e) => e.preventDefault()); // no menu on right-click
 canvas.addEventListener("mousedown", (e) => {
+  if (inGarage) {
+    // Garage: either button grabs the car. Horizontal drag spins it, vertical drag tilts the view.
+    // Physics freezes for the duration (garageDrag) so the rotation isn't fought, then resumes on release.
+    if (e.button !== 0 && e.button !== 2) return;
+    e.preventDefault();
+    garageDrag = true;
+    orbitX = e.clientX;
+    orbitY = e.clientY;
+    return;
+  }
   if (e.button !== 2) return; // right button only
   e.preventDefault();
   const t = performance.now();
@@ -648,6 +704,16 @@ canvas.addEventListener("mousedown", (e) => {
   orbitY = e.clientY;
 });
 window.addEventListener("mousemove", (e) => {
+  if (garageDrag) {
+    const dx = e.clientX - orbitX;
+    const dy = e.clientY - orbitY;
+    orbitX = e.clientX;
+    orbitY = e.clientY;
+    vehicle.heading += dx * GARAGE_SPIN_SENS; // spin the CAR in place (camera stays put)
+    vehicle.yawRate = 0; // no residual yaw when the physics resumes on release
+    camera.garageTilt(dy * TILT_SENS); // vertical drag raises/lowers the eye
+    return;
+  }
   if (!orbiting) return;
   const dx = e.clientX - orbitX;
   const dy = e.clientY - orbitY;
@@ -659,9 +725,75 @@ window.addEventListener("mousemove", (e) => {
   camera.tiltBy(dy * TILT_SENS);
   syncCamBtn(); // the drag may have grabbed a chase cam into top mode -- keep the VIEW button label in step
 });
-const endOrbit = (e) => { if (!e || e.button === 2) orbiting = false; };
+const endOrbit = (e) => {
+  if (garageDrag && (!e || e.button === 0 || e.button === 2)) garageDrag = false; // release -> physics resumes
+  if (!e || e.button === 2) orbiting = false;
+};
 window.addEventListener("mouseup", endOrbit);
-window.addEventListener("blur", () => (orbiting = false));
+window.addEventListener("blur", () => { orbiting = false; garageDrag = false; });
+
+// ---- garage screen --------------------------------------------------------
+// Enter/leave the showroom. The two views are independent: entering resets the car to the garage
+// origin (a clean, centred pose), leaving resets it back to the track spawn. The renderer swaps to the
+// bare grid (setGarage), the camera takes its fixed side-on pose, and CSS hides the driving HUD.
+function enterGarage() {
+  if (inGarage) return;
+  inGarage = true;
+  garageDrag = false;
+  garagePrevMode = camera.mode;
+  // Run the garage on the quarter-car ride model: it's the only chassis with a real vertical/airborne
+  // DOF, so the SPACE drop (and any suspension motion) is genuine physics. Swap only the INSTANCE, not
+  // vehicle.chassisName -- the configured chassis (what the tuning panel shows and persists) is left
+  // untouched, so tuning in the garage can't silently overwrite the user's choice. Restored on exit.
+  garagePrevChassis = null;
+  if (vehicle.chassisName !== "quarter") {
+    garagePrevChassis = vehicle.chassis;
+    vehicle.chassis = makeChassis("quarter", vehicle.cfg, vehicle.layout);
+  }
+  vehicle.reset(0, 0, GARAGE_HEADING);
+  // Park it: cut the engine so an idling auto can't creep the car around the showroom (physics still
+  // run when not dragging -- the car just sits). exitGarage's reset() spawns the engine back on.
+  if (vehicle.ignitionOn) vehicle.toggleIgnition();
+  skids.length = 0;
+  prevWheel.fill(null);
+  crashAt = null;
+  crashEl.style.display = "none";
+  camera.enterGarage();
+  gl.setGarage(true);
+  document.getElementById("game").classList.add("in-garage");
+  syncGarageBtn();
+}
+function exitGarage() {
+  if (!inGarage) return;
+  inGarage = false;
+  garageDrag = false;
+  if (garagePrevChassis) vehicle.chassis = garagePrevChassis; // restore the configured chassis instance
+  garagePrevChassis = null;
+  vehicle.reset(start.x, start.y, start.heading);
+  skids.length = 0;
+  prevWheel.fill(null);
+  camera.setMode(garagePrevMode);
+  gl.setGarage(false);
+  document.getElementById("game").classList.remove("in-garage");
+  syncCamBtn();
+  syncGarageBtn();
+}
+function toggleGarage() { inGarage ? exitGarage() : enterGarage(); }
+
+// SPACE in the garage: lift the whole car GARAGE_DROP_HEIGHT into the air at its static ride stroke,
+// then let it fall. No animation -- the quarter-car heave DOF integrates the drop: the tyres leave the
+// road (no patch force), gravity pulls it down, and the tyre + suspension springs compress and settle
+// on landing. Raising body heave (z) and every wheel hub (zw) by the same amount keeps the suspension
+// at its parked stroke at release, so the fall starts clean. Ignored mid-air (don't re-launch a jump).
+function garageDropCar() {
+  if (!inGarage) return;
+  const ch = vehicle.chassis;
+  if (!Array.isArray(ch.zw)) return; // quarter-car only (it owns the wheel-hub heave state)
+  if ((ch.heightAboveGround || 0) > 0.03) return; // already airborne -- let it land first
+  ch.z += GARAGE_DROP_HEIGHT;
+  ch.vz = 0; ch.p = 0; ch.q = 0;
+  for (let i = 0; i < ch.zw.length; i++) { ch.zw[i] += GARAGE_DROP_HEIGHT; ch.vzw[i] = 0; }
+}
 
 // ---- skid marks -----------------------------------------------------------
 // Lay a mark under any wheel whose contact patch is actually sliding (spin,
@@ -832,9 +964,11 @@ function frame(now) {
   // roll/heave runaway keeps running and the body visibly sails away from its
   // wheels. Freeze-frame the wreck at the moment the model stopped being true,
   // show it for the beat, then reset.
+  // ...and likewise frozen while the car is being grabbed in the garage (see garageDrag): the drag
+  // writes heading directly, so integrating would fight it; releasing the mouse resumes the physics.
   let steps = 0;
   while (acc >= PHYSICS_DT && steps < 8) {
-    if (crashAt === null) vehicle.update(PHYSICS_DT, controls);
+    if (crashAt === null && !garageDrag) vehicle.update(PHYSICS_DT, controls);
     acc -= PHYSICS_DT;
     steps++;
   }
@@ -859,7 +993,7 @@ function frame(now) {
   // WebGL draws the whole scene (ground/track/skids/cars, z-buffer occlusion). The 2D canvas above it
   // carries only the transparent debug overlays, projected through the GL camera (see glProject).
   ctx.clearRect(0, 0, camera.viewW, camera.viewH);
-  gl.render({ camera, vehicle, skids, world: mp.world, bodyColor: mp.self?.color });
+  gl.render({ camera, vehicle, skids, world: mp.world, bodyColor: mp.self?.color, showBody: carBodyOn });
   renderer.drawOverlaysProjected(ctx, vehicle, overlays.forces, overlays.velocity, glProject);
 
   // Off-screen player arrows live in screen space (no camera transform).

@@ -164,7 +164,7 @@ const SCENARIOS = [
   { name: "p_rx7",    file: "golden-p-rx7.json",      setup: (v) => applyPreset("rx7_fd", v) },
   { name: "p_911",    file: "golden-p-911.json",      setup: (v) => applyPreset("carrera_s_997", v) },
   { name: "p_mustang", file: "golden-p-mustang.json", setup: (v) => applyPreset("mustang_gt_s550", v) },
-  { name: "p_r34",    file: "golden-p-r34.json",      setup: (v) => applyPreset("skyline_r34_vspec", v) },
+  { name: "p_gtr",    file: "golden-p-gtr.json",     setup: (v) => applyPreset("gtr_r35", v) },
   { name: "slush_idle", file: "golden-slush-idle.json", setup: (v) => applyPreset("volvo_bus", v), script: slushIdleScript },
   { name: "slush_reverse", file: "golden-slush-reverse.json", setup: (v) => applyPreset("volvo_bus", v), script: slushReverseScript },
 ];

@@ -167,12 +167,15 @@ export class GLRenderer {
         uCam: { value: new THREE.Vector3(0, 0, 100) }, // eye position in ground/world coords
         uFogNear: { value: 200.0 },
         uFogFar: { value: 1400.0 },
+        uMinorSp: { value: 5.0 }, // minor grid spacing (m) -- the garage shrinks these (see setGarage)
+        uMajorSp: { value: 25.0 }, // major grid spacing (m)
       },
       vertexShader: `
         varying vec2 vW;
         void main() { vW = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: `
         uniform vec3 uGround; uniform vec3 uSky; uniform vec3 uCam; uniform float uFogNear; uniform float uFogFar;
+        uniform float uMinorSp; uniform float uMajorSp;
         varying vec2 vW;
         float gridLine(float c, float spacing, float halfW) {
           float d = abs(fract(c / spacing + 0.5) - 0.5) * spacing;
@@ -181,8 +184,8 @@ export class GLRenderer {
         }
         void main() {
           vec3 col = uGround;
-          float minor = max(gridLine(vW.x, 5.0, 0.025), gridLine(vW.y, 5.0, 0.025));
-          float major = max(gridLine(vW.x, 25.0, 0.05), gridLine(vW.y, 25.0, 0.05));
+          float minor = max(gridLine(vW.x, uMinorSp, 0.025), gridLine(vW.y, uMinorSp, 0.025));
+          float major = max(gridLine(vW.x, uMajorSp, 0.05), gridLine(vW.y, uMajorSp, 0.05));
           col = mix(col, vec3(1.0), minor * 0.05);
           col = mix(col, vec3(1.0), major * 0.11);
           float ax = 1.0 - smoothstep(0.06, 0.06 + fwidth(vW.y), abs(vW.y)); // x-axis (y=0)
@@ -227,6 +230,18 @@ export class GLRenderer {
       }
     }
     this.scene.add(this.trackGroup);
+  }
+
+  // ---- garage showroom: hide the track + OSM scenery (leaving the bare reference grid) and shrink
+  // the grid spacing so the smaller floor reads at the close showroom framing. Reversible -- passing
+  // false restores the track view. Pure cosmetics; physics never sees any of this.
+  setGarage(on) {
+    if (this.trackGroup) this.trackGroup.visible = !on;
+    if (this.sceneryGroup) this.sceneryGroup.visible = !on;
+    if (this.groundMat) {
+      this.groundMat.uniforms.uMinorSp.value = on ? 1.0 : 5.0;
+      this.groundMat.uniforms.uMajorSp.value = on ? 5.0 : 25.0;
+    }
   }
 
   // ---- OSM scenery (cosmetic): buildings, greenery, water as flat filled
@@ -450,7 +465,7 @@ export class GLRenderer {
 
   // ---- car rig: body box + nose + per-wheel steer group with tyre + rim
   // cylinders, all children of a floor-pivot group (mirrors carDrawGeometry).
-  _makeRig({ cgToFront, cgToRear, halfWidth, cgHeight, color, wheels, modelUrl }) {
+  _makeRig({ cgToFront, cgToRear, halfWidth, cgHeight, color, wheels, modelUrl, modelStrip }) {
     const zRoof = 2.4 * cgHeight, zClear = 0.35 * cgHeight, hRot = zClear;
     const len = cgToFront + cgToRear, wid = halfWidth * 2, H = zRoof - zClear;
     const cx = (cgToFront - cgToRear) / 2; // body centre along the car's forward (+x) axis
@@ -470,7 +485,7 @@ export class GLRenderer {
     // nose. Async -- the box shows until the mesh arrives, so a car is never invisible mid-load.
     if (modelUrl) {
       loadGLTF(modelUrl).then((gltf) => {
-        const mf = this._fitModel(gltf.scene.clone(true), { len, wid, H, cx });
+        const mf = this._fitModel(gltf.scene.clone(true), { len, wid, H, cx }, modelStrip);
         group.add(mf.outer);
         group.userData.modelFit = mf; // live fore/aft/height/scale applied per frame in _syncLocalCar
         this._applyModelFit(mf, 0, 0, 1);
@@ -504,7 +519,9 @@ export class GLRenderer {
     shadow.position.z = DECAL_Z;
 
     group.rotation.order = "ZXY"; // Rz(heading) . Rx(roll) . Ry(-pitch)
-    return { group, shadow, wheels: rigWheels, hRot };
+    // body/nose exposed so the local car's "Car body" toggle can hide the shell (box or, once loaded,
+    // the GLB via group.userData.modelFit.outer) while the wheels stay -- see _syncLocalCar.
+    return { group, shadow, wheels: rigWheels, hRot, body, nose };
   }
 
   // Orient + measure a loaded model for fitting into the body envelope: forward -> car +x, up -> +z.
@@ -513,7 +530,16 @@ export class GLRenderer {
   // to fill the envelope, oriented-bounds centre, floor); _applyModelFit turns those into the live
   // transform. Non-uniform (per-axis) scale keeps the silhouette registered to the physics skeleton
   // at any wheelbase/track (see the design note in DEFAULTS).
-  _fitModel(scene, { len, wid, H, cx }) {
+  _fitModel(scene, { len, wid, H, cx }, stripSrc) {
+    // Drop imported wheel/brake nodes BEFORE measuring, so (a) our own procedural cylinders are the
+    // only wheels (they steer + spin-colour; the baked ones are dead), and (b) the fit envelope is the
+    // bare body -- baked wheels would otherwise splay the bounds outward/down and shrink the shell.
+    if (stripSrc) {
+      const strip = new RegExp(stripSrc, "i"); // no /g -- test() is stateless this way
+      const drop = [];
+      scene.traverse((o) => { if (o.name && strip.test(o.name)) drop.push(o); });
+      for (const o of drop) if (o.parent) o.parent.remove(o);
+    }
     const outer = new THREE.Group();
     const yaw = new THREE.Group(); yaw.rotation.z = Math.PI / 2; // model forward +z -> car +x (this asset faces +z)
     const tilt = new THREE.Group(); tilt.rotation.x = Math.PI / 2; // model up +y -> world +z
@@ -551,7 +577,7 @@ export class GLRenderer {
 
   // Local car: rebuild the rig when dimensions/tyres change (tuning sliders),
   // then pose it from the live physics state.
-  _syncLocalCar(v, bodyColor) {
+  _syncLocalCar(v, bodyColor, showBody = true) {
     const cfg = v.cfg;
     const wheels = v.layout.wheels.map((lw, i) => ({
       x: lw.pos[0], y: lw.pos[1],
@@ -561,16 +587,29 @@ export class GLRenderer {
     }));
     const color = bodyColor || COL.body;
     const modelUrl = cfg.bodyModelUrl || null;
-    const fp = JSON.stringify([cfg.cgToFront, cfg.cgToRear, cfg.halfWidth, cfg.cgHeight, color, wheels, modelUrl]);
+    const modelStrip = cfg.bodyModelStrip || null;
+    const fp = JSON.stringify([cfg.cgToFront, cfg.cgToRear, cfg.halfWidth, cfg.cgHeight, color, wheels, modelUrl, modelStrip]);
     if (!this.localCar || this.localCar.fp !== fp) {
       if (this.localCar) this._removeRig(this.localCar);
-      this.localCar = this._makeRig({ cgToFront: cfg.cgToFront, cgToRear: cfg.cgToRear, halfWidth: cfg.halfWidth, cgHeight: cfg.cgHeight, color, wheels, modelUrl });
+      this.localCar = this._makeRig({ cgToFront: cfg.cgToFront, cgToRear: cfg.cgToRear, halfWidth: cfg.halfWidth, cgHeight: cfg.cgHeight, color, wheels, modelUrl, modelStrip });
       this.localCar.fp = fp;
       this._addRig(this.localCar);
     }
     const rig = this.localCar;
     const mf = rig.group.userData.modelFit;
-    if (mf) this._applyModelFit(mf, cfg.bodyModelDX || 0, cfg.bodyModelDZ || 0, cfg.bodyModelScale || 1);
+    if (mf) {
+      // GLB body loaded: it owns the shell, the box + nose stay hidden. The toggle hides the mesh.
+      this._applyModelFit(mf, cfg.bodyModelDX || 0, cfg.bodyModelDZ || 0, cfg.bodyModelScale || 1);
+      mf.outer.visible = showBody;
+      rig.body.visible = false;
+      rig.nose.visible = false;
+    } else {
+      // Procedural box body (or GLB not yet loaded): the toggle hides the box + its nose marker.
+      rig.body.visible = showBody;
+      rig.nose.visible = showBody;
+    }
+    // The ground shadow is the body's shadow -- drop it too when the body is hidden (wheels-only view).
+    rig.shadow.visible = showBody;
     const ch = v.chassis;
     const lift = ch.heightAboveGround || 0;
     rig.group.position.set(v.x, v.y, rig.hRot + lift);
@@ -665,14 +704,14 @@ export class GLRenderer {
   }
 
   // ---- frame entry point ---------------------------------------------------
-  render({ camera, vehicle, skids, world, bodyColor }) {
+  render({ camera, vehicle, skids, world, bodyColor, showBody = true }) {
     this._syncCamera(camera);
     this._syncTerrain(vehicle.terrain);
     const lists = [skids];
     if (world) for (const p of world.players.values()) lists.push(p.skids);
     this._fillSkids(lists, vehicle.cfg.skidOpacity);
     this._syncRemote(world);
-    this._syncLocalCar(vehicle, bodyColor); // local last: rebuilds are cheap & rare
+    this._syncLocalCar(vehicle, bodyColor, showBody); // local last: rebuilds are cheap & rare
     this.renderer.render(this.scene, this.camera);
   }
 }

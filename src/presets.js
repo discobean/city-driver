@@ -10,7 +10,17 @@ import { DEFAULTS } from "./vehicle.js";
 // under plain Node too -- the preset lint (tools/replay.mjs) imports it outside Vite. Vite still
 // emits + fingerprints the asset in the browser build; Node just yields a harmless file:// string.
 const audiS4B7Model = new URL("./assets/audi_s4_b7.glb", import.meta.url).href;
-const mustangGtModel = new URL("./assets/mustang_gt_s550.glb", import.meta.url).href;
+const nissanGtrR35Model = new URL("./assets/nissan_gtr_r35.glb", import.meta.url).href;
+const fiat126pModel = new URL("./assets/fiat_126p.glb", import.meta.url).href;
+const porsche996Model = new URL("./assets/porsche_996_turbo.glb", import.meta.url).href;
+const mustang2013Model = new URL("./assets/mustang_gt_2013.glb", import.meta.url).href;
+const teslaModel3Model = new URL("./assets/tesla_model3.glb", import.meta.url).href;
+const audiR8Model = new URL("./assets/audi_r8_v10.glb", import.meta.url).href;
+const veyronModel = new URL("./assets/bugatti_veyron_ss.glb", import.meta.url).href;
+const golfGtiModel = new URL("./assets/vw_golf_v_gti.glb", import.meta.url).href;
+const g63Model = new URL("./assets/mercedes_g63_amg.glb", import.meta.url).href;
+const rx7Model = new URL("./assets/mazda_rx7_toon.glb", import.meta.url).href;
+const aventadorModel = new URL("./assets/lpc_carlotta.glb", import.meta.url).href; // DRIVE Low Poly Cars: "carlotta" body (named wheels FRW/FLW/RRW/RLW stripped)
 //
 // Vehicle presets: one-tap "sane defaults" for real cars, on the same module/
 // registry pattern as everything else. Each entry's apply(vehicle) sets the cfg
@@ -56,6 +66,7 @@ export const PRESETS = [
   // Electric performance sedan: dual-motor AWD, single-speed reduction, low CG
   // (battery floor) and low yaw inertia (mass centred). ~3.1 s 0-100.
   { name: "model3", label: "Tesla Model 3 Performance", apply: (v) => set(v, {
+      bodyModelUrl: teslaModel3Model, // wheels are baked into generic Object_* meshes -- not name-strippable
       mass: 1850, dynamicIndex: 0.80,
       cgToFrontAxle: 1.466, cgToRearAxle: 1.409, cgToFront: 2.306, cgToRear: 2.389,
       halfWidth: 0.925, frontTrack: 1.58, rearTrack: 1.58, cgHeight: 0.47,
@@ -75,6 +86,7 @@ export const PRESETS = [
   // Mid-engine V10 supercar: rear-biased AND mass-centred (V10 behind the cabin), so
   // the LOWEST yaw inertia of the set; wide tracks (front slightly wider), high-revving, quattro.
   { name: "r8", label: "Audi R8 V10 quattro", apply: (v) => set(v, {
+      bodyModelUrl: audiR8Model, bodyModelStrip: "(?<!steering.{0,40})(wheel|rotor|caliper|calliper|brake|tire|tyre)",
       mass: 1660, dynamicIndex: 0.70,
       cgToFrontAxle: 1.511, cgToRearAxle: 1.140, cgToFront: 2.30, cgToRear: 2.13,
       halfWidth: 0.97, frontTrack: 1.638, rearTrack: 1.595, cgHeight: 0.49,
@@ -92,8 +104,31 @@ export const PRESETS = [
       tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // ASR + ABS + ESP
     }, { powerplant: "engine", gearbox: "dct", drive: "AWD" }) },
 
+  // Mid-engine 6.5L V12 supercar (Aventador LP700-4): longitudinal V12 behind the cabin -> rear-biased
+  // (~43/57) with low yaw inertia; 7-speed ISR single-clutch automated manual (AMT -- a real torque
+  // gap on the shift, matching the ISR's famously abrupt character), Haldex-coupled rear-biased AWD.
+  // Cosmetic 3D body from the DRIVE Low Poly Cars pack ("carlotta"); the numbers own the physics.
+  { name: "aventador", label: "Lamborghini Aventador LP700-4", apply: (v) => set(v, {
+      bodyModelUrl: aventadorModel, bodyModelStrip: "^(FRW|FLW|RRW|RLW)$", // drop the pack's 4 named wheels
+      mass: 1700, dynamicIndex: 0.72,
+      cgToFrontAxle: 1.539, cgToRearAxle: 1.161, cgToFront: 2.60, cgToRear: 2.18, // 43% front, 2.700 wb, 4.78 length
+      halfWidth: 1.015, frontTrack: 1.720, rearTrack: 1.680, cgHeight: 0.46,
+      peakTorque: 690, peakTorqueRpm: 5500, peakPowerKw: 515, peakPowerRpm: 8250, redlineRpm: 8350,
+      idleRpm: 900, flywheelMass: 11, finalDrive: 2.90,
+      gearRatios: [2.94, 2.06, 1.63, 1.35, 1.11, 0.92, 0.75], reverseRatio: 2.90, // 7-speed ISR (finalDrive tuned low for the sim's fixed 0.32 m wheel -> ~350 km/h without gear-capping, cf. Veyron)
+      engineBraking: 34, clutchMaxTorque: 1250, upshiftRpm: 8100, downshiftRpm: 3500,
+      airResist: 0.49, rollResist: 1.6, rollStatic: 166, // CdA 0.80 (Cd ~0.35, big frontal area), Crr 0.013
+      rearDiffLock: 0.45, rearDiffPreload: 90, frontDiffLock: 0.0, frontDiffPreload: 0, // rear mechanical LSD; front open
+      centerBias: 0.22, centerLock: 0.4, centerPreload: 90, // rear-biased Haldex AWD (~22% front static)
+      rideFreq: 2.1, rideZeta: 0.45, rollFreq: 2.6, rollZeta: 0.5, pitchFreq: 2.6, pitchZeta: 0.55,
+      rollGradient: 0.033, rollStiffFrac: 0.46, // stiff pushrod (~1.9 deg/g), rear-biased roll couple
+      brakeTorque: 8200, ebrakeTorque: 2300, brakeBias: 0.62, maxSteer: 0.55, steerSpeed: 4.0, steeringRatio: 13, // quick mid-engine rack, carbon-ceramic brakes
+      tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // 2011 supercar: ASR + ABS + ESP
+    }, { powerplant: "engine", gearbox: "amt", drive: "AWD" }) },
+
   // Quad-turbo W16 hypercar: huge low-end torque, AWD, very wide.
   { name: "veyron", label: "Bugatti Veyron 16.4", apply: (v) => set(v, {
+      bodyModelUrl: veyronModel, bodyModelStrip: "Wheel1A|_wheel|tyre|tire|brake|caliper|calliper|rotor",
       mass: 1888, dynamicIndex: 0.85,
       cgToFrontAxle: 1.490, cgToRearAxle: 1.220, cgToFront: 2.29, cgToRear: 2.17,
       halfWidth: 0.999, frontTrack: 1.715, rearTrack: 1.618, cgHeight: 0.50,
@@ -117,6 +152,7 @@ export const PRESETS = [
 
   // Hot hatch: front-heavy FWD, torquey turbo four, manual.
   { name: "golf_gti", label: "VW Golf GTI", apply: (v) => set(v, {
+      bodyModelUrl: golfGtiModel, bodyModelStrip: "hubcap|_hub_|tyre|tire|brake|caliper|(?<!steering_)wheel|rotor|rim_",
       mass: 1376, dynamicIndex: 0.82,
       cgToFrontAxle: 1.026, cgToRearAxle: 1.605, cgToFront: 1.896, cgToRear: 2.375,
       halfWidth: 0.90, frontTrack: 1.539, rearTrack: 1.516, cgHeight: 0.55,
@@ -137,6 +173,7 @@ export const PRESETS = [
 
   // Rear-engine city car: tiny, light, narrow, rear-biased, RWD manual.
   { name: "fiat126", label: "Fiat 126p", apply: (v) => set(v, {
+      bodyModelUrl: fiat126pModel, bodyModelStrip: "Wheel|^Object_4$", // drop 4 baked wheels + the baked ground-plane disc (Object_4, a flat 3.7 m square that otherwise dominates the fit)
       mass: 600, dynamicIndex: 0.80,
       cgToFrontAxle: 1.104, cgToRearAxle: 0.736, cgToFront: 1.604, cgToRear: 1.446,
       halfWidth: 0.689, frontTrack: 1.146, rearTrack: 1.198, cgHeight: 0.50,
@@ -159,6 +196,7 @@ export const PRESETS = [
 
   // Body-on-frame off-roader: heavy, TALL CG (tip-prone), big V8, AWD.
   { name: "g63", label: "Mercedes-AMG G63", apply: (v) => set(v, {
+      bodyModelUrl: g63Model, bodyModelStrip: "Wheel1A|Calliper|Caliper|_tyre|_tire|brakedisc|rotor|Wheel_",
       mass: 2560, dynamicIndex: 0.95,
       cgToFrontAxle: 1.358, cgToRearAxle: 1.532, cgToFront: 2.208, cgToRear: 2.612,
       halfWidth: 0.992, frontTrack: 1.654, rearTrack: 1.654, cgHeight: 0.80,
@@ -213,6 +251,7 @@ export const PRESETS = [
   // 1995 Mazda RX-7 FD: 13B-REW twin-rotor sequential twin-turbo -- modest torque, revs to 8000, a
   // LIGHT flywheel (snappy rotary pickup), near 50/50 front-mid layout (low polar moment + low CG), RWD.
   { name: "rx7_fd", label: "Mazda RX-7 FD", apply: (v) => set(v, {
+      bodyModelUrl: rx7Model, // toon model: wheels baked into generic Object_* meshes -- not name-strippable
       mass: 1300, dynamicIndex: 0.78,
       cgToFrontAxle: 1.200, cgToRearAxle: 1.225, cgToFront: 2.16, cgToRear: 2.135, // 50.5% front
       halfWidth: 0.88, frontTrack: 1.46, rearTrack: 1.46, cgHeight: 0.47,
@@ -232,6 +271,7 @@ export const PRESETS = [
   // 2011 Porsche 911 Carrera S (997.2): 3.8L flat-6, 7-speed PDK dual-clutch, RWD. REAR-engine, so
   // rear-biased ~39/61 and a forward brake bias to suit. Low CG, stiff, quick rack.
   { name: "carrera_s_997", label: "Porsche 911 Carrera S (997.2)", apply: (v) => set(v, {
+      bodyModelUrl: porsche996Model, bodyModelStrip: "^Object_(6|24|47)$", // strip baked ground-plane + 2 env/backdrop meshes; wheels are generic Object_* (baked, not name-strippable)
       mass: 1445, dynamicIndex: 0.78,
       cgToFrontAxle: 1.433, cgToRearAxle: 0.917, cgToFront: 2.393, cgToRear: 2.046, // 39% front (rear-engine)
       halfWidth: 0.881, frontTrack: 1.486, rearTrack: 1.534, cgHeight: 0.47,
@@ -250,9 +290,10 @@ export const PRESETS = [
     }, { powerplant: "engine", gearbox: "dct", drive: "RWD" }) },
 
   // 2015 Ford Mustang GT (S550): 5.0L Coyote V8, 6-speed manual (MT82), RWD, front-engine ~53/47,
-  // heavy V8 flywheel, big Brembos, less-slippery muscle-car body. First IRS Mustang.
+  // heavy V8 flywheel, big Brembos, less-slippery muscle-car body. First IRS Mustang. (Body mesh is a
+  // 2013 GT500 GLB -- cosmetic only; the S550 physics numbers below are unchanged.)
   { name: "mustang_gt_s550", label: "Ford Mustang GT (S550)", apply: (v) => set(v, {
-      bodyModelUrl: mustangGtModel,
+      bodyModelUrl: mustang2013Model, bodyModelStrip: "tire|brake|caliper|calliper|rotor|_rim|_hub|_disc", // 2013 GT500 mesh; strip baked wheels
       mass: 1720, dynamicIndex: 0.88,
       cgToFrontAxle: 1.278, cgToRearAxle: 1.442, cgToFront: 2.138, cgToRear: 2.645, // 53% front
       halfWidth: 0.965, frontTrack: 1.582, rearTrack: 1.648, cgHeight: 0.50,
@@ -269,33 +310,37 @@ export const PRESETS = [
       tcAmount: 0.45, absAmount: 0.5, escAmount: 0.5, // AdvanceTrac: traction + ABS + stability
     }, { powerplant: "engine", gearbox: "manual", drive: "RWD" }) },
 
-  // 1999 Nissan Skyline GT-R R34 V-Spec: RB26DETT 2.6L twin-turbo I6, 6-speed Getrag manual, AWD.
-  // ATTESA E-TS Pro is REAR-biased (centerBias 0.12 = 12% front), heavy iron engine up front -> ~56/44.
-  { name: "skyline_r34_vspec", label: "Nissan Skyline GT-R R34 V-Spec", apply: (v) => set(v, {
-      mass: 1560, dynamicIndex: 0.88,
-      cgToFrontAxle: 1.173, cgToRearAxle: 1.492, cgToFront: 2.103, cgToRear: 2.497, // 56% front
-      halfWidth: 0.90, frontTrack: 1.48, rearTrack: 1.48, cgHeight: 0.50,
-      peakTorque: 392, peakTorqueRpm: 4400, peakPowerKw: 235, peakPowerRpm: 6800, redlineRpm: 8000,
-      idleRpm: 900, flywheelMass: 12, finalDrive: 3.545,
-      gearRatios: [3.827, 2.360, 1.685, 1.312, 1.000, 0.793], reverseRatio: 3.587, // real 6-speed Getrag
-      engineBraking: 24, clutchMaxTorque: 670, upshiftRpm: 7200, downshiftRpm: 3400,
-      // ATTESA E-TS Pro: normally rear-drive, sends up to ~50% forward -> a low static FRONT bias.
-      centerBias: 0.12, centerLock: 0.4, centerPreload: 100,
-      frontDiffLock: 0.35, frontDiffPreload: 80, rearDiffLock: 0.5, rearDiffPreload: 120, // active LSDs
-      rideFreq: 1.85, rideZeta: 0.42, rollFreq: 2.4, rollZeta: 0.5, pitchFreq: 2.5, pitchZeta: 0.55,
-      rollGradient: 0.042, rollStiffFrac: 0.52,
-      brakeTorque: 6800, ebrakeTorque: 2000, brakeBias: 0.64, // Brembos
-      airResist: 0.404, rollResist: 1.8, rollStatic: 166, // CdA 0.66, Crr 0.013
-      maxSteer: 0.58, steerSpeed: 3.8, steeringRatio: 15,
-      absAmount: 0.5, // 1999: ABS only -- ATTESA AWD manages traction; no factory TC/ESC (tc/esc stay 0)
-    }, { powerplant: "engine", gearbox: "manual", drive: "AWD" }) },
+  // 2017 Nissan GT-R (R35): 3.8L twin-turbo V6 (VR38DETT), 6-speed GR6 dual-clutch transaxle, AWD.
+  // ATTESA E-TS is REAR-biased (normally RWD, up to ~50% front) -> low static front bias; heavy iron-
+  // block V6 up front but a rear transaxle pulls it back to ~54/46. Body-mesh car (bodyModelUrl + strip).
+  { name: "gtr_r35", label: "Nissan GT-R (R35)", apply: (v) => set(v, {
+      bodyModelUrl: nissanGtrR35Model, bodyModelStrip: "^(wheel|Vert)", // drop baked wheel + caliper subtrees
+      mass: 1740, dynamicIndex: 0.88,
+      cgToFrontAxle: 1.279, cgToRearAxle: 1.501, cgToFront: 2.13, cgToRear: 2.58, // 54% front, 2.78 wb, 4.71 length
+      halfWidth: 0.9475, frontTrack: 1.59, rearTrack: 1.60, cgHeight: 0.47,
+      peakTorque: 637, peakTorqueRpm: 3300, peakPowerKw: 419, peakPowerRpm: 6800, redlineRpm: 7000,
+      idleRpm: 800, flywheelMass: 11, finalDrive: 3.700,
+      gearRatios: [4.056, 2.301, 1.595, 1.248, 1.001, 0.796], reverseRatio: 3.383, // real 6-speed GR6 transaxle
+      engineBraking: 26, clutchMaxTorque: 950, upshiftRpm: 6800, downshiftRpm: 3200,
+      dctShiftTime: 0.15, // GR6 dual-clutch -- fast but not PDK-quick
+      // ATTESA E-TS: normally rear-drive, sends up to ~50% forward -> a low static FRONT bias.
+      centerBias: 0.15, centerLock: 0.4, centerPreload: 100,
+      frontDiffLock: 0.3, frontDiffPreload: 80, rearDiffLock: 0.5, rearDiffPreload: 120, // mechanical LSDs
+      rideFreq: 2.0, rideZeta: 0.44, rollFreq: 2.5, rollZeta: 0.5, pitchFreq: 2.55, pitchZeta: 0.55,
+      rollGradient: 0.038, rollStiffFrac: 0.5,
+      brakeTorque: 8000, ebrakeTorque: 2200, brakeBias: 0.63, // big Brembos
+      airResist: 0.343, rollResist: 1.8, rollStatic: 166, // CdA 0.56 (Cd 0.26), Crr 0.013
+      maxSteer: 0.55, steerSpeed: 3.8, steeringRatio: 15,
+      tcAmount: 0.5, absAmount: 0.5, escAmount: 0.5, // VDC: traction + ABS + stability (all standard)
+    }, { powerplant: "engine", gearbox: "dct", drive: "AWD" }) },
 
   // 2006 Audi S4 quattro (B7): 4.2L V8 (BHF), 6-speed manual (01E), Torsen-based quattro. Nose-heavy
   // (front-mounted V8) ~56/44, symmetric Torsen centre (50/50 static), high-revving V8 to ~7200.
   // FIRST preset to carry a 3D body mesh (bodyModelUrl) -- the renderer fits the GLB to these dims;
   // the numbers still own the physics (see vehicle.js DEFAULTS.bodyModelUrl).
   { name: "audi_s4_b7", label: "Audi S4 quattro (B7)", apply: (v) => set(v, {
-      bodyModelUrl: audiS4B7Model,
+      bodyModelUrl: audiS4B7Model, bodyModelStrip: "(Tire|Rim|BrakeDisc|Caliper)_High", // drop baked wheels
+
       mass: 1690, dynamicIndex: 0.88,
       cgToFrontAxle: 1.165, cgToRearAxle: 1.483, cgToFront: 2.20, cgToRear: 2.386, // 56% front (front V8), 2.648 wb, 4.586 length
       halfWidth: 0.891, frontTrack: 1.528, rearTrack: 1.529, cgHeight: 0.52,
@@ -319,6 +364,18 @@ export const PRESETS = [
 export function applyPreset(name, vehicle) {
   const p = PRESETS.find((x) => x.name === name);
   if (p) p.apply(vehicle);
+}
+
+// The cosmetic body-mesh fields (bodyModelUrl / bodyModelStrip) for a preset, WITHOUT running its full
+// apply() on the real vehicle. They're set only inside apply() and aren't persisted UI sliders, so a
+// returning user (whose restore path skips apply(), see tweaks.js) would otherwise load with a null URL
+// -> procedural box until they switch cars. This reads them off a throwaway stub so the caller can sync
+// them onto the live cfg without disturbing the user's restored drive layout / tuning.
+export function presetBodyModel(name) {
+  const p = PRESETS.find((x) => x.name === name);
+  const stub = { cfg: { gearRatios: [] }, setPowerplant() {}, setGearbox() {}, setLayout() {}, relayout() {}, setTyre() {} };
+  if (p) p.apply(stub);
+  return { bodyModelUrl: stub.cfg.bodyModelUrl ?? null, bodyModelStrip: stub.cfg.bodyModelStrip ?? null };
 }
 
 const RPM = 60 / (2 * Math.PI);

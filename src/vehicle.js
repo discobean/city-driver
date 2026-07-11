@@ -37,6 +37,8 @@ export const DEFAULTS = {
   rearTrack: 1.62, // rear axle L/R wheel spacing (m)
   cgHeight: 0.55, // CG height -> weight transfer (m)
   bodyModelUrl: null, // optional GLB mesh for the body (renderer.js); null = the procedural box.
+  bodyModelStrip: null, // optional regex SOURCE (string): GLB node names matching it are removed before
+  // fitting -- used to drop imported wheel/brake meshes so only our procedural cylinders show.
   // Purely cosmetic: the renderer FITS the model to the dims above -- it never feeds them back, so
   // the physics (weight transfer, track, wheelbase) stays driven by the numbers here, not the mesh.
   // Fit-tuning (also cosmetic -- the mesh is fitted to the envelope, then nudged by these to line its

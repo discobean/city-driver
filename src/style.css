@@ -435,6 +435,19 @@ body {
   gap: 12px;
 }
 
+/* ---- garage screen: hide the driving HUD, keep only the Display group + the ⚙ Garage tuning panel.
+   Gone: Engine + View groups, the camera-mode button, the steering box, the RPM gauge, the debug
+   telemetry, and the OSM credit (there's no track). The car body toggle + return button stay. */
+#game.in-garage #ov-engine,
+#game.in-garage #ov-view,
+#game.in-garage .ov-cam,
+#game.in-garage #inputs,
+#game.in-garage #rpmgauge,
+#game.in-garage #telemetry,
+#game.in-garage #osm-credit {
+  display: none !important;
+}
+
 /* Each control cluster is a vertical column with a small heading. */
 .ov-group {
   display: flex;

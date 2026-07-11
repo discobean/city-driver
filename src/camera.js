@@ -41,7 +41,18 @@ const FOLLOW_AHEAD = 9; // m -- centre the view this far AHEAD of the car (along
 //                          sits low in frame with the road ahead visible -- constant, so it holds at rest
 const VEL_MIN = 1.5; // m/s -- below this the velocity direction is just noise, so the velocity cam holds heading
 
+// Garage: a static "showroom" view. The camera holds a fixed azimuth (side-on by default) and a low
+// tilt; instead of orbiting, the CAR is spun in place (main.js writes vehicle.heading on a drag), so
+// the camera never moves around the car. A vertical drag raises/lowers the eye between side-on and a
+// high 3/4 angle. Centred exactly on the car, no look-ahead, a fixed framing zoom (car is at rest).
+const GARAGE_AZ = 0; // fixed camera azimuth; the car's heading (user-spun) decides which face we see
+const GARAGE_TILT = 0.22; // ~13 deg above the ground -- low side profile, just enough to see the roof
+const GARAGE_TILT_MIN = 0.05; // stay above the ground plane (below this there's nothing to look at)
+const GARAGE_FILL = 0.6; // the car spans this fraction of the viewport WIDTH -- frame by car size, not a
+//                          fixed zoom, so it fills the same regardless of window aspect (wheel-zoom scales it)
+
 // Camera modes: overhead, chase-behind-heading (car's facing), chase-behind-velocity (travel direction).
+// "garage" is a separate showroom mode, entered/left explicitly (not part of the B-key cycle).
 const MODES = ["top", "follow", "velocity"];
 
 export class Camera {
@@ -59,7 +70,7 @@ export class Camera {
     // View orientation. viewRot/viewTilt are the LIVE (eased) values the projection uses; in top mode
     // they ease toward the user's manual orbit/tilt (_manualRot/_manualTilt), in follow mode toward the
     // chase target derived from the car's heading. Default top-down + no orbit = the legacy view.
-    this.mode = "follow"; // "top" | "follow" | "velocity" -- default to the chase cam
+    this.mode = "velocity"; // "top" | "follow" | "velocity" -- default to the velocity chase cam
     this.viewRot = 0; // orbit yaw (rad); 0 = north-up, matching the legacy view
     this.viewTilt = TILT_TOPDOWN; // Tier 1 locks this straight-down
     this._manualRot = 0; // user's orbit yaw (right-drag), the top-mode target
@@ -120,6 +131,22 @@ export class Camera {
     this._chaseTilt = CHASE_TILT;
   }
 
+  // Enter the garage showroom view: fixed side-on azimuth + low tilt, centred on the (static) car.
+  // Snap straight to the pose (no ease from the track view) by clearing _initialized.
+  enterGarage() {
+    this._leaveGrab();
+    this.mode = "garage";
+    this._manualTilt = GARAGE_TILT;
+    this.zoom = 1; // drop any track zoom so the framing is consistent every time
+    this._initialized = false;
+  }
+
+  // Garage vertical drag: raise/lower the eye between the low side profile and straight-down. Unlike
+  // tiltBy() this does NOT grab into top mode -- it just moves the garage tilt the projection reads.
+  garageTilt(dRad) {
+    this._manualTilt = clamp(this._manualTilt + dRad, GARAGE_TILT_MIN, TILT_TOPDOWN);
+  }
+
   // Camera mode: "top" (overhead / manual orbit), "follow" (chase behind heading), "velocity" (chase
   // behind the travel direction). toggleMode cycles through them.
   setMode(m) { const next = MODES.includes(m) ? m : "top"; if (next !== "top") this._leaveGrab(); this.mode = next; }
@@ -136,7 +163,12 @@ export class Camera {
     // follow -> low chase tilt + a yaw that puts the car's heading up the screen (gently, so a spin
     //           doesn't whip the view). Both feed the SAME projection the 2D overlay shares.
     let targetRot, targetTilt, tau;
-    if (this.mode === "top") {
+    if (this.mode === "garage") {
+      // Showroom: fixed azimuth, tilt from the vertical drag; the car spins, the camera doesn't orbit.
+      targetRot = GARAGE_AZ;
+      targetTilt = this._manualTilt;
+      tau = MANUAL_TAU;
+    } else if (this.mode === "top") {
       targetRot = this._manualRot;
       targetTilt = this._manualTilt;
       tau = MANUAL_TAU;
@@ -163,14 +195,25 @@ export class Camera {
     // Zoom out a little as speed climbs for a better sense of pace, then apply
     // the user's manual (mouse-wheel) zoom on top. The chase view sits closer.
     const speedT = clamp(speed / 50, 0, 1);
-    const targetScale = PX_PER_M * lerp(1.0, 0.72, speedT) * this.zoom * (this.mode === "top" ? 1 : FOLLOW_ZOOM);
+    let targetScale;
+    if (this.mode === "garage") {
+      // Frame by the car's own length so it fills GARAGE_FILL of the width at any window aspect.
+      const carLen = (vehicle.cfg && vehicle.cfg.cgToFront + vehicle.cfg.cgToRear) || 4.4;
+      targetScale = ((this.viewW * GARAGE_FILL) / carLen) * this.zoom;
+    } else {
+      const zoomFactor = this.mode === "top" ? 1 : FOLLOW_ZOOM;
+      targetScale = PX_PER_M * lerp(1.0, 0.72, speedT) * this.zoom * zoomFactor;
+    }
 
     // Where to centre relative to the car. TOP view: a velocity look-ahead pushes the car toward the
     // trailing edge so you see where you're going. FOLLOW view: a CONSTANT offset ahead along the car's
     // heading, so the car sits low with the road ahead -- steady even at a standstill (velocity is
     // undefined at rest, and heading-based keeps it planted through a drift/reverse).
     let desiredLeadX, desiredLeadY;
-    if (this.mode !== "top") {
+    if (this.mode === "garage") {
+      desiredLeadX = 0; // centre exactly on the (static) car
+      desiredLeadY = 0;
+    } else if (this.mode !== "top") {
       desiredLeadX = Math.cos(this._chaseDir) * FOLLOW_AHEAD; // chase dir set in the orientation step above
       desiredLeadY = Math.sin(this._chaseDir) * FOLLOW_AHEAD;
     } else if (this._grabbed) {

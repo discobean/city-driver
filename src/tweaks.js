@@ -15,7 +15,7 @@ import { DRIVELINES } from "./driveline.js";
 import { CHASSIS } from "./chassis.js";
 import { TERRAINS } from "./terrain.js";
 import { TYRE_TYPES } from "./tyre.js";
-import { PRESETS } from "./presets.js";
+import { PRESETS, presetBodyModel } from "./presets.js";
 
 const RAD2DEG = 180 / Math.PI;
 
@@ -201,6 +201,10 @@ export function createTweakPanel(vehicle, audio) {
     for (const it of allItems) for (const k of persistKeys(it)) if (k in saved) objFor(it)[k] = saved[k];
     vehicle.relayout(); // restored values may include geometry -> recompile the layout
   }
+  // The current preset's cosmetic body mesh (bodyModelUrl / bodyModelStrip) isn't a persisted slider and
+  // the returning-user restore above skips apply(), so sync it from the preset -- else a saved car loads
+  // as the procedural box until you switch cars. Pure cosmetic; leaves the restored physics untouched.
+  Object.assign(vehicle.cfg, presetBodyModel(currentPreset));
 
   // ---- panel shell ----
   const panel = document.createElement("div");
