@@ -6,6 +6,7 @@
 // runs it over every preset.
 //
 import { DEFAULTS } from "./vehicle.js";
+import { LPC_CARS } from "./lpc-presets.js"; // DRIVE Low Poly Cars roster, loaded from per-GLB JSON configs
 // GLB body mesh. `new URL(..., import.meta.url)` (not a `?url` import) so this module stays loadable
 // under plain Node too -- the preset lint (tools/replay.mjs) imports it outside Vite. Vite still
 // emits + fingerprints the asset in the browser build; Node just yields a harmless file:// string.
@@ -20,7 +21,6 @@ const veyronModel = new URL("./assets/bugatti_veyron_ss.glb", import.meta.url).h
 const golfGtiModel = new URL("./assets/vw_golf_v_gti.glb", import.meta.url).href;
 const g63Model = new URL("./assets/mercedes_g63_amg.glb", import.meta.url).href;
 const rx7Model = new URL("./assets/mazda_rx7_toon.glb", import.meta.url).href;
-const aventadorModel = new URL("./assets/lpc_carlotta.glb", import.meta.url).href; // DRIVE Low Poly Cars: "carlotta" body (named wheels FRW/FLW/RRW/RLW stripped)
 //
 // Vehicle presets: one-tap "sane defaults" for real cars, on the same module/
 // registry pattern as everything else. Each entry's apply(vehicle) sets the cfg
@@ -62,7 +62,9 @@ function set(v, over, { powerplant, gearbox, drive, tyre }) {
   v.setTyre("rear", ty);
 }
 
-export const PRESETS = [
+// The archived detailed-GLB cars (+ the bus + the no-op "custom") stay inline here; the active DRIVE
+// Low Poly Cars roster is loaded from JSON (LPC_PRESETS below) and prepended into ALL_PRESETS.
+const INLINE_PRESETS = [
   // Electric performance sedan: dual-motor AWD, single-speed reduction, low CG
   // (battery floor) and low yaw inertia (mass centred). ~3.1 s 0-100.
   { name: "model3", label: "Tesla Model 3 Performance", apply: (v) => set(v, {
@@ -103,28 +105,6 @@ export const PRESETS = [
       brakeTorque: 7600, ebrakeTorque: 2200, brakeBias: 0.62, maxSteer: 0.56, steerSpeed: 4.0, steeringRatio: 13, // fast mid-engine rack
       tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // ASR + ABS + ESP
     }, { powerplant: "engine", gearbox: "dct", drive: "AWD" }) },
-
-  // Mid-engine 6.5L V12 supercar (Aventador LP700-4): longitudinal V12 behind the cabin -> rear-biased
-  // (~43/57) with low yaw inertia; 7-speed ISR single-clutch automated manual (AMT -- a real torque
-  // gap on the shift, matching the ISR's famously abrupt character), Haldex-coupled rear-biased AWD.
-  // Cosmetic 3D body from the DRIVE Low Poly Cars pack ("carlotta"); the numbers own the physics.
-  { name: "aventador", label: "Lamborghini Aventador LP700-4", apply: (v) => set(v, {
-      bodyModelUrl: aventadorModel, bodyModelStrip: "^(FRW|FLW|RRW|RLW)$", // drop the pack's 4 named wheels
-      mass: 1700, dynamicIndex: 0.72,
-      cgToFrontAxle: 1.539, cgToRearAxle: 1.161, cgToFront: 2.60, cgToRear: 2.18, // 43% front, 2.700 wb, 4.78 length
-      halfWidth: 1.015, frontTrack: 1.720, rearTrack: 1.680, cgHeight: 0.46,
-      peakTorque: 690, peakTorqueRpm: 5500, peakPowerKw: 515, peakPowerRpm: 8250, redlineRpm: 8350,
-      idleRpm: 900, flywheelMass: 11, finalDrive: 2.90,
-      gearRatios: [2.94, 2.06, 1.63, 1.35, 1.11, 0.92, 0.75], reverseRatio: 2.90, // 7-speed ISR (finalDrive tuned low for the sim's fixed 0.32 m wheel -> ~350 km/h without gear-capping, cf. Veyron)
-      engineBraking: 34, clutchMaxTorque: 1250, upshiftRpm: 8100, downshiftRpm: 3500,
-      airResist: 0.49, rollResist: 1.6, rollStatic: 166, // CdA 0.80 (Cd ~0.35, big frontal area), Crr 0.013
-      rearDiffLock: 0.45, rearDiffPreload: 90, frontDiffLock: 0.0, frontDiffPreload: 0, // rear mechanical LSD; front open
-      centerBias: 0.22, centerLock: 0.4, centerPreload: 90, // rear-biased Haldex AWD (~22% front static)
-      rideFreq: 2.1, rideZeta: 0.45, rollFreq: 2.6, rollZeta: 0.5, pitchFreq: 2.6, pitchZeta: 0.55,
-      rollGradient: 0.033, rollStiffFrac: 0.46, // stiff pushrod (~1.9 deg/g), rear-biased roll couple
-      brakeTorque: 8200, ebrakeTorque: 2300, brakeBias: 0.62, maxSteer: 0.55, steerSpeed: 4.0, steeringRatio: 13, // quick mid-engine rack, carbon-ceramic brakes
-      tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // 2011 supercar: ASR + ABS + ESP
-    }, { powerplant: "engine", gearbox: "amt", drive: "AWD" }) },
 
   // Quad-turbo W16 hypercar: huge low-end torque, AWD, very wide.
   { name: "veyron", label: "Bugatti Veyron 16.4", apply: (v) => set(v, {
@@ -361,8 +341,32 @@ export const PRESETS = [
   { name: "custom", label: "Custom", apply: () => {} },
 ];
 
+// DRIVE Low Poly Cars roster: each JSON config becomes a preset whose apply() runs the shared set()
+// helper with that car's cfg + drivetrain modes (the cfg already carries its resolved bodyModelUrl /
+// bodyModelStrip / bodyBrakeLights -- see src/lpc-presets.js).
+const LPC_PRESETS = LPC_CARS.map((c) => ({
+  name: c.name,
+  label: c.label,
+  apply: (v) => set(v, c.cfg, c.modes),
+}));
+
+// Active roster first (LPC), then the inline archived/bus/custom entries. PRESETS (the menu + lint) is
+// filtered from this below; applyPreset resolves against the whole list so archived names still work.
+const ALL_PRESETS = [...LPC_PRESETS, ...INLINE_PRESETS];
+
+// ARCHIVED: the detailed-GLB real cars that preceded the DRIVE Low Poly Cars roster. Kept (not removed)
+// so they're fully restorable -- move a name out of ARCHIVED_NAMES to bring it back into the garage menu.
+// They stay resolvable by applyPreset/presetBodyModel (so persisted selections + the replay goldens for
+// them still work), but are filtered OUT of the exported PRESETS the UI + preset-lint iterate over.
+const ARCHIVED_NAMES = new Set([
+  "model3", "r8", "veyron", "golf_gti", "fiat126", "g63",
+  "rx7_fd", "carrera_s_997", "mustang_gt_s550", "gtr_r35", "audi_s4_b7",
+]);
+export const PRESETS = ALL_PRESETS.filter((p) => !ARCHIVED_NAMES.has(p.name));
+export const ARCHIVED_PRESETS = ALL_PRESETS.filter((p) => ARCHIVED_NAMES.has(p.name));
+
 export function applyPreset(name, vehicle) {
-  const p = PRESETS.find((x) => x.name === name);
+  const p = ALL_PRESETS.find((x) => x.name === name); // search all (archived still resolvable)
   if (p) p.apply(vehicle);
 }
 
@@ -372,7 +376,7 @@ export function applyPreset(name, vehicle) {
 // -> procedural box until they switch cars. This reads them off a throwaway stub so the caller can sync
 // them onto the live cfg without disturbing the user's restored drive layout / tuning.
 export function presetBodyModel(name) {
-  const p = PRESETS.find((x) => x.name === name);
+  const p = ALL_PRESETS.find((x) => x.name === name);
   const stub = { cfg: { gearRatios: [] }, setPowerplant() {}, setGearbox() {}, setLayout() {}, relayout() {}, setTyre() {} };
   if (p) p.apply(stub);
   return { bodyModelUrl: stub.cfg.bodyModelUrl ?? null, bodyModelStrip: stub.cfg.bodyModelStrip ?? null };

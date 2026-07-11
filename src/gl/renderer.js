@@ -22,6 +22,7 @@
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { stripNodes, buildBrakeLights, setBrake } from "./modelMods.js";
 
 // One loader + a URL->Promise cache: a body mesh is loaded once and cloned per rig, so
 // re-selecting a car (or a slider rebuild) never re-fetches or re-parses the GLB.
@@ -465,7 +466,7 @@ export class GLRenderer {
 
   // ---- car rig: body box + nose + per-wheel steer group with tyre + rim
   // cylinders, all children of a floor-pivot group (mirrors carDrawGeometry).
-  _makeRig({ cgToFront, cgToRear, halfWidth, cgHeight, color, wheels, modelUrl, modelStrip }) {
+  _makeRig({ cgToFront, cgToRear, halfWidth, cgHeight, color, wheels, modelUrl, modelStrip, modelBrake }) {
     const zRoof = 2.4 * cgHeight, zClear = 0.35 * cgHeight, hRot = zClear;
     const len = cgToFront + cgToRear, wid = halfWidth * 2, H = zRoof - zClear;
     const cx = (cgToFront - cgToRear) / 2; // body centre along the car's forward (+x) axis
@@ -485,7 +486,7 @@ export class GLRenderer {
     // nose. Async -- the box shows until the mesh arrives, so a car is never invisible mid-load.
     if (modelUrl) {
       loadGLTF(modelUrl).then((gltf) => {
-        const mf = this._fitModel(gltf.scene.clone(true), { len, wid, H, cx }, modelStrip);
+        const mf = this._fitModel(gltf.scene.clone(true), { len, wid, H, cx }, modelStrip, modelBrake);
         group.add(mf.outer);
         group.userData.modelFit = mf; // live fore/aft/height/scale applied per frame in _syncLocalCar
         this._applyModelFit(mf, 0, 0, 1);
@@ -530,16 +531,13 @@ export class GLRenderer {
   // to fill the envelope, oriented-bounds centre, floor); _applyModelFit turns those into the live
   // transform. Non-uniform (per-axis) scale keeps the silhouette registered to the physics skeleton
   // at any wheelbase/track (see the design note in DEFAULTS).
-  _fitModel(scene, { len, wid, H, cx }, stripSrc) {
-    // Drop imported wheel/brake nodes BEFORE measuring, so (a) our own procedural cylinders are the
-    // only wheels (they steer + spin-colour; the baked ones are dead), and (b) the fit envelope is the
-    // bare body -- baked wheels would otherwise splay the bounds outward/down and shrink the shell.
-    if (stripSrc) {
-      const strip = new RegExp(stripSrc, "i"); // no /g -- test() is stateless this way
-      const drop = [];
-      scene.traverse((o) => { if (o.name && strip.test(o.name)) drop.push(o); });
-      for (const o of drop) if (o.parent) o.parent.remove(o);
-    }
+  _fitModel(scene, { len, wid, H, cx }, stripSrc, brakeRegion) {
+    // GLB modifications happen BEFORE measuring (in the model's local space): stripping imported
+    // wheel/brake nodes so (a) our own procedural cylinders are the only wheels and (b) the fit envelope
+    // is the bare body; and synthesising brake lights so they ride along in the same local frame. See
+    // src/gl/modelMods.js for the interface.
+    if (stripSrc) stripNodes(scene, stripSrc);
+    const brake = brakeRegion ? buildBrakeLights(scene, brakeRegion) : null;
     const outer = new THREE.Group();
     const yaw = new THREE.Group(); yaw.rotation.z = Math.PI / 2; // model forward +z -> car +x (this asset faces +z)
     const tilt = new THREE.Group(); tilt.rotation.x = Math.PI / 2; // model up +y -> world +z
@@ -549,7 +547,7 @@ export class GLRenderer {
     const size = box.getSize(new THREE.Vector3());
     const ctr = box.getCenter(new THREE.Vector3());
     return {
-      outer,
+      outer, brake, // brake = { mesh, material } handle for the synthesised brake lights, or null
       sx: len / (size.x || 1), sy: wid / (size.y || 1), sz: H / (size.z || 1),
       cx: cx, ctrX: ctr.x, ctrY: ctr.y, minZ: box.min.z,
     };
@@ -588,10 +586,11 @@ export class GLRenderer {
     const color = bodyColor || COL.body;
     const modelUrl = cfg.bodyModelUrl || null;
     const modelStrip = cfg.bodyModelStrip || null;
-    const fp = JSON.stringify([cfg.cgToFront, cfg.cgToRear, cfg.halfWidth, cfg.cgHeight, color, wheels, modelUrl, modelStrip]);
+    const modelBrake = cfg.bodyBrakeLights || null;
+    const fp = JSON.stringify([cfg.cgToFront, cfg.cgToRear, cfg.halfWidth, cfg.cgHeight, color, wheels, modelUrl, modelStrip, modelBrake]);
     if (!this.localCar || this.localCar.fp !== fp) {
       if (this.localCar) this._removeRig(this.localCar);
-      this.localCar = this._makeRig({ cgToFront: cfg.cgToFront, cgToRear: cfg.cgToRear, halfWidth: cfg.halfWidth, cgHeight: cfg.cgHeight, color, wheels, modelUrl, modelStrip });
+      this.localCar = this._makeRig({ cgToFront: cfg.cgToFront, cgToRear: cfg.cgToRear, halfWidth: cfg.halfWidth, cgHeight: cfg.cgHeight, color, wheels, modelUrl, modelStrip, modelBrake });
       this.localCar.fp = fp;
       this._addRig(this.localCar);
     }
@@ -601,6 +600,7 @@ export class GLRenderer {
       // GLB body loaded: it owns the shell, the box + nose stay hidden. The toggle hides the mesh.
       this._applyModelFit(mf, cfg.bodyModelDX || 0, cfg.bodyModelDZ || 0, cfg.bodyModelScale || 1);
       mf.outer.visible = showBody;
+      setBrake(mf.brake, v._brakeAmt || 0); // synthesised brake lights follow the brake pedal
       rig.body.visible = false;
       rig.nose.visible = false;
     } else {

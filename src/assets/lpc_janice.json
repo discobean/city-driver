@@ -1,0 +1,61 @@
+{
+  "name": "mustang_69",
+  "label": "Ford Mustang '69",
+  "model": {
+    "file": "lpc_janice.glb",
+    "strip": "^(FRW|FLW|RRW|RLW)$",
+    "brakeLights": "rear"
+  },
+  "modes": {
+    "powerplant": "engine",
+    "gearbox": "manual",
+    "drive": "RWD",
+    "tyre": "sport"
+  },
+  "cfg": {
+    "mass": 1500,
+    "dynamicIndex": 0.9,
+    "cgToFrontAxle": 1.207,
+    "cgToRearAxle": 1.536,
+    "cgToFront": 2.16,
+    "cgToRear": 2.51,
+    "halfWidth": 0.945,
+    "frontTrack": 1.5,
+    "rearTrack": 1.5,
+    "cgHeight": 0.52,
+    "rollFreq": 1.9,
+    "pitchZeta": 0.5,
+    "rollStiffFrac": 0.53,
+    "rollGradient": 0.05,
+    "peakTorque": 515,
+    "peakTorqueRpm": 3400,
+    "peakPowerKw": 216,
+    "peakPowerRpm": 4600,
+    "redlineRpm": 5500,
+    "idleRpm": 650,
+    "engineBraking": 26,
+    "flywheelMass": 15,
+    "clutchMaxTorque": 900,
+    "gearRatios": [
+      2.78,
+      1.93,
+      1.36,
+      1
+    ],
+    "reverseRatio": 2.78,
+    "finalDrive": 3.5,
+    "upshiftRpm": 4950,
+    "downshiftRpm": 2310,
+    "frontDiffLock": 0,
+    "frontDiffPreload": 0,
+    "rearDiffLock": 0.4,
+    "rearDiffPreload": 80,
+    "brakeTorque": 6000,
+    "ebrakeTorque": 1900,
+    "rollResist": 1.8,
+    "rollStatic": 166,
+    "airResist": 0.55,
+    "maxSteer": 0.54,
+    "steeringRatio": 18
+  }
+}

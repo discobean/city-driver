@@ -39,6 +39,8 @@ export const DEFAULTS = {
   bodyModelUrl: null, // optional GLB mesh for the body (renderer.js); null = the procedural box.
   bodyModelStrip: null, // optional regex SOURCE (string): GLB node names matching it are removed before
   // fitting -- used to drop imported wheel/brake meshes so only our procedural cylinders show.
+  bodyBrakeLights: null, // optional GLB pre-load mod (src/gl/modelMods.js): "rear" -> synthesize red brake
+  // lights from the rear faces of the model's Lights/Emission mesh, lit by the brake pedal. null = none.
   // Purely cosmetic: the renderer FITS the model to the dims above -- it never feeds them back, so
   // the physics (weight transfer, track, wheelbase) stays driven by the numbers here, not the mesh.
   // Fit-tuning (also cosmetic -- the mesh is fitted to the envelope, then nudged by these to line its
