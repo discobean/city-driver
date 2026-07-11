@@ -58,23 +58,18 @@ export function buildBrakeLights(scene, region = "rear") {
   if (outNrm) g.setAttribute("normal", new THREE.Float32BufferAttribute(outNrm, 3));
   else g.computeVertexNormals();
   const material = new THREE.MeshStandardMaterial({
-    color: 0x330000, emissive: 0xff2020, emissiveIntensity: 0,
-    metalness: 0, roughness: 0.5, transparent: true, opacity: 0,
-    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, // sit just proud of the lens
+    color: 0x5a0000, emissive: 0xff1a1a, emissiveIntensity: 0, // dark-red lens at rest, glows on brake
+    metalness: 0, roughness: 0.5,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, // sit just proud of the white lens
   });
-  const mesh = new THREE.Mesh(g, material);
-  mesh.visible = false;
+  const mesh = new THREE.Mesh(g, material); // always visible -> the tail lamps read dark red even unlit
   lights.add(mesh); // child of the lights mesh -> same local space + every later transform
   return { mesh, material };
 }
 
-// Drive brake-light brightness from the pedal (0..1). Off (invisible) below a small threshold.
+// Drive brake-light brightness from the pedal (0..1). The lens stays dark red at rest (emissive 0) and
+// glows brighter red as the pedal goes down -- so the tail lamps always read red, lit or not.
 export function setBrake(handle, amt) {
   if (!handle) return;
-  const on = amt > 0.01;
-  handle.mesh.visible = on;
-  if (on) {
-    handle.material.opacity = Math.min(1, 0.25 + amt);
-    handle.material.emissiveIntensity = 0.4 + amt * 2.2;
-  }
+  handle.material.emissiveIntensity = amt * 2.5;
 }
