@@ -481,6 +481,74 @@ export class Tyre {
     return { area, width, length: area / width };
   }
 
+  // QUASI-STATIC vertical radius geometry at a CORNER contact-normal load. `cornerVerticalRate` is the
+  // total spring rate supporting that corner (the exact semantics of cfg.tyreRate and the
+  // QuarterCarChassis `_kt`), not a per-physical-tyre value. For a dual, both the load and
+  // total rate are the sums of two matched tyres, so load/rate already gives the deflection
+  // of either tyre -- dividing by tyreCount again would be wrong.
+  //
+  // Do not feed a spring+damper contact-force transient into N/k: once activated, a dynamic
+  // quarter-car must expose its actual spring compression state instead. This is deliberately
+  // DORMANT geometry: live wheel kinematics still use `radius`. The
+  // compression is bounded by the available sidewall height, so even an invalid overload
+  // cannot put the hub below the rim. No unexplained numerical radius floor is involved.
+  verticalDeflection(load, cornerVerticalRate) {
+    if (!Number.isFinite(load)) throw new RangeError(`tyre load must be finite, got ${load}`);
+    if (!Number.isFinite(cornerVerticalRate) || !(cornerVerticalRate > 0)) {
+      throw new RangeError(`corner tyre rate must be finite and > 0, got ${cornerVerticalRate}`);
+    }
+    if (!(load > 0)) return 0;
+    return Math.min(load / cornerVerticalRate, Math.max(0, this.radius - this.rimRadius));
+  }
+
+  staticLoadedRadius(load, cornerVerticalRate) {
+    return this.radius - this.verticalDeflection(load, cornerVerticalRate);
+  }
+
+  // Keep STATIC loaded radius and EFFECTIVE rolling radius separate. In this explicit IDEAL
+  // inextensible-belt/chord model, flattening a circular belt of free radius R by delta makes a
+  // chord with half-length a = sqrt(2*R*delta - delta^2). Its half belt angle is
+  // theta = asin(a/R), so rolling that belt angle through the chord gives the coefficient-
+  // free candidate effective radius R_e = a/theta = R*sin(theta)/theta (~R - delta/3).
+  // Real radial tyres also depend on tread thickness/coherence, belt compression, speed and
+  // pressure (Pacejka, Tyre and Vehicle Dynamics, sec. 8.3.1); this is the declared reduced
+  // construction model, not a claim that R and delta uniquely determine measured R_e.
+  //
+  // IMPORTANT: this chord length belongs ONLY to rolling-circumference kinematics. It is not
+  // the pressure-membrane footprint length from contactPatch(), which continues to own
+  // relaxation, width strips and camberSlip. They are different reduced mechanisms.
+  //
+  // Activation map (still DORMANT): R_e -> rolling kinematics (Vsx/Vref, gearing/speedo,
+  // camber wind and camberSlip denominator) AND the longitudinal-force torque transformer
+  // arm, so angular/translational power is conserved; R_loaded -> wheel-centre height only;
+  // R_free -> component inertia and undeformed rendering geometry. Using R_loaded for Fx torque
+  // while using R_e for slip would create/lose power (Pacejka sec. 9.4 uses R_e for both).
+  radiusGeometry(load, cornerVerticalRate) {
+    const freeRadius = this.radius;
+    const sidewallHeight = Math.max(0, freeRadius - this.rimRadius);
+    const deflection = this.verticalDeflection(load, cornerVerticalRate);
+    const rawDeflection = load > 0 ? load / cornerVerticalRate : 0;
+    const staticLoadedRadius = freeRadius - deflection;
+    const rollingContactHalfChord = Math.sqrt(Math.max(0, 2 * freeRadius * deflection - deflection * deflection));
+    const chordRatio = freeRadius > 0 ? clamp(rollingContactHalfChord / freeRadius, 0, 1) : 0;
+    const rollingContactArcHalfAngle = Math.asin(chordRatio);
+    const effectiveRollingRadius = rollingContactArcHalfAngle > 1e-12
+      ? rollingContactHalfChord / rollingContactArcHalfAngle : freeRadius;
+    return {
+      freeRadius,
+      staticLoadedRadius,
+      effectiveRollingRadius,
+      effectiveRollingRadiusModel: "ideal-inextensible-belt-chord",
+      effectiveRollingRadiusBounds: { min: staticLoadedRadius, max: freeRadius },
+      rollingContactHalfChord,
+      rollingContactArcHalfAngle,
+      deflection,
+      rawDeflection,
+      sidewallHeight,
+      bottomed: rawDeflection > 0 && rawDeflection >= sidewallHeight,
+    };
+  }
+
   // Relaxation lengths (m) at a given corner contact-normal load: the contact-patch LENGTH
   // (which already carries load, pressure, width and dual-share via contactPatch)
   // times each direction's per-compound construction factor, floored at SIGMA_MIN.
