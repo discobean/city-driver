@@ -1,7 +1,7 @@
 // Stage 4 geometry: free radius, static loaded radius, and coefficient-free effective rolling
 // radius from the inextensible-belt chord model. The live wiring is tested separately in
-// radius-wire-test.mjs. cfg.tyreRate is one TOTAL spring rate per corner;
-// QuarterCarChassis installs it directly as each corner's tyre spring `_kt`.
+// radius-wire-test.mjs. Each tyre derives its TOTAL corner rate from construction,
+// pressure and diameter; matched duals aggregate in parallel.
 
 import { Tyre } from "../src/tyre.js";
 import { Vehicle } from "../src/vehicle.js";
@@ -67,7 +67,8 @@ const rig = (name, axle = 0) => {
   const v = new Vehicle(0, 0, 0); applyPreset(name, v);
   const c = v.cfg, L = c.cgToFrontAxle + c.cgToRearAxle;
   const load = axle === 0 ? (c.mass * 9.81 * c.cgToRearAxle) / L / 2 : (c.mass * 9.81 * c.cgToFrontAxle) / L / 2;
-  return { v, tyre: v.tyres[axle], load, rate: c.tyreRate };
+  const tyre = v.tyres[axle];
+  return { v, tyre, load, rate: tyre.verticalRate() };
 };
 
 // Representative deliverable table and exact agreement with the QuarterCar spring law N/k.
@@ -83,22 +84,21 @@ for (const [name, axle, label] of [["fiat126", 0, "Fiat F"], ["golf_gti", 0, "Go
   console.log(`  ${label.padEnd(12)} ${axle === 0 ? "F" : "R"}      ${tyre.tyreCount}  ${load.toFixed(0).padStart(7)}  ${(rate / 1000).toFixed(0).padStart(10)}  ${(g.freeRadius * 1000).toFixed(1).padStart(8)}  ${(g.staticLoadedRadius * 1000).toFixed(1).padStart(10)}  ${(g.effectiveRollingRadius * 1000).toFixed(1).padStart(13)}  ${(g.deflection * 1000).toFixed(1).padStart(8)}  ${(100 * g.deflection / g.sidewallHeight).toFixed(1).padStart(9)}%`);
 }
 
-// Pressure currently changes patch geometry but NOT cfg.tyreRate. Pin that limitation rather
-// than pretending Stage 4 has a pressure/stiffness law it does not yet possess.
+// Pressure raises the membrane share linearly while the structural intercept stays fixed.
 {
-  const { tyre, load, rate } = rig("golf_gti", 0);
-  const d0 = tyre.verticalDeflection(load, rate);
+  const { tyre, load } = rig("golf_gti", 0);
+  const k0 = tyre.verticalRate(), d0 = tyre.verticalDeflection(load, k0);
   tyre.pressureColdPa *= 1.5;
-  const d1 = tyre.verticalDeflection(load, rate);
-  ok(d0 === d1, "pressure sensitivity is explicitly absent until tyreRate is derived from pressure/construction");
+  const k1 = tyre.verticalRate(), d1 = tyre.verticalDeflection(load, k1);
+  ok(k1 > k0 && d1 < d0, `pressure increase raises derived rate ${(k0 / 1e3).toFixed(0)}→${(k1 / 1e3).toFixed(0)} kN/m and reduces deflection`);
 }
 
-// Preset switching: compare against a fresh target rather than pinning literal tuning values.
+// Preset switching restores both construction terms; no previous fitting leaks.
 {
-  const switched = new Vehicle(0, 0, 0); applyPreset("volvo_bus", switched); switched.cfg.tyreRate = 12345; applyPreset("golf_gti", switched);
+  const switched = new Vehicle(0, 0, 0); applyPreset("volvo_bus", switched); switched.tyres[0].inflationVerticalFactor = 9; applyPreset("golf_gti", switched);
   const fresh = new Vehicle(0, 0, 0); applyPreset("golf_gti", fresh);
-  ok(switched.cfg.tyreRate === fresh.cfg.tyreRate,
-    `preset switch restores target corner tyre rate (${switched.cfg.tyreRate / 1e3} kN/m), matching a fresh target`);
+  ok(switched.tyres[0].verticalRate() === fresh.tyres[0].verticalRate(),
+    `preset switch restores derived corner rate (${(switched.tyres[0].verticalRate() / 1e3).toFixed(0)} kN/m), matching a fresh target`);
 }
 
 console.log(failed ? "\nFAIL" : "\nOK  Stage 4 radius geometry sane (effective rolling radius derived)");

@@ -4,7 +4,7 @@
 // lift, load-dependent lift, dual conservation, no NaN) and prints the tables Codex
 // asked for before the air/structure decomposition decision: strip loads for a car /
 // wide-supercar / bus tyre, shoulder-lift angles vs load, conservation + mirror error,
-// and a sensitivity sweep over 25/50/75/100% of tyreRate as the differential stiffness.
+// and a sensitivity sweep over 25/50/75/100% of structural carcass stiffness.
 
 import { Tyre } from "../src/tyre.js";
 import { Vehicle } from "../src/vehicle.js";
@@ -15,13 +15,14 @@ const STRIP_COUNT_LOCAL = 7; // matches tyre.js STRIP_COUNT
 let failed = false;
 const ok = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`); if (!cond) failed = true; };
 
-// A tyre + its vehicle tyreRate for a preset axle (front=0, rear=2).
+// A tyre + its derived total vertical rate for a preset axle (front=0, rear=2).
 function rig(name, axle = 0) {
   const v = new Vehicle(0, 0, 0); applyPreset(name, v);
   const c = v.cfg, L = c.cgToFrontAxle + c.cgToRearAxle;
   const load = axle === 0 ? (c.mass * 9.81 * c.cgToRearAxle) / L / 2 : (c.mass * 9.81 * c.cgToFrontAxle) / L / 2;
-  v.tyres[axle]._stripTestRate = c.tyreRate;
-  return { tyre: v.tyres[axle], rate: c.tyreRate, load };
+  const tyre = v.tyres[axle], rate = tyre.verticalRate();
+  tyre._stripTestRate = rate;
+  return { tyre, rate, load };
 }
 const strips = (tyre, args, rate = tyre._stripTestRate ?? 250e3) => {
   const geometry = tyre.radiusGeometry(args.load, rate);

@@ -54,8 +54,8 @@ function defaultHubMass({ width, radius, aspectRatio }) { return HUB_PER_RIMDIA 
 // A pneumatic tyre is a pressure vessel: to first order the vertical load is carried
 // by the inflation pressure acting over the contact patch, so patch AREA = load /
 // patch-pressure. This gives real, load- and pressure-dependent geometry with NO
-// tuning -- the physical foundation the later transient (relaxation length) and
-// camber (pressure-across-the-patch) models consume. It changes NO force yet.
+// tuning -- the physical foundation the transient, camber and Stage-9 vertical
+// stiffness models consume.
 //
 // The load is carried by the pressure DIFFERENTIAL across the carcass (atmosphere
 // pushes back on the outside everywhere but the patch), so the load-bearing pressure
@@ -99,6 +99,8 @@ const STRIP_COUNT = 7; // odd, so there is a centre strip
 // + pressure the model has. This default is a placeholder pending a per-construction
 // pressure-sweep intercept; it only drives the width-strip camber gradient (normalStrips).
 const DEFAULT_CARCASS_RATE = 120e3;
+const inflationFactorFromReference = (structuralRate, totalRate = 250e3) =>
+  (totalRate - structuralRate) / (DEFAULT_PRESSURE_PA * 2 * BASE_RADIUS);
 
 // --- Rated load from the tyre's load index (ISO metric) -----------------------
 // A tyre's grip (mu) is quoted at its RATED load, and load sensitivity is measured
@@ -298,12 +300,15 @@ const stage11InputsFromPhysicalTread = (grip, legacyCornering, treadShearStiffne
 // carcass). These are engineering estimates of the ~30-45% structural share of a road tyre's
 // total vertical rate, on the same footing as the other TYRE_TYPES parameters -- exact
 // per-construction values await a pressure-sweep intercept measurement.
+// `carcassRadialRate` is the separate zero-pressure RADIAL-compression intercept.
+// It must not be conflated with the width-tilt rate above: both are carcass modes,
+// but a radial pressure sweep and a camber footprint test measure different DOFs.
 export const TYRE_TYPES = [ // final two helper args are legacy sigma_lat/sigma_long provenance (m)
-  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, ...stage11InputsFromPhysicalTread(1.12, 17, 125e6, 0.55, 0.35), treadCrownRadius: 0.22, damp: 0.4, loadSens: 0.15, carcassVerticalRate: 135e3 }, // legacy trail 32 mm; summer performance
-  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.95, 14, 87.5e6, 0.65, 0.42), treadCrownRadius: 0.20, damp: 0.4, loadSens: 0.12, carcassVerticalRate: 95e3 }, // legacy trail 30 mm; all-season road
-  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, ...stage11InputsFromPhysicalTread(1.50, 22, 209.3e6, 0.42, 0.28), treadCrownRadius: 0.30, damp: 0.4, loadSens: 0.22, carcassVerticalRate: 180e3 }, // legacy trail 36 mm; race slick
-  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, ...stage11InputsFromPhysicalTread(0.95, 12, 84.3e6, 0.60, 0.40), treadCrownRadius: 0.24, damp: 0.4, loadSens: 0.10, carcassVerticalRate: 140e3 }, // legacy trail 30 mm; hard drift construction
-  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.75, 10, 51.9e6, 0.75, 0.50), treadCrownRadius: 0.22, damp: 0.4, loadSens: 0.08, carcassVerticalRate: 80e3 }, // legacy trail 26 mm; flexible A/T
+  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, ...stage11InputsFromPhysicalTread(1.12, 17, 125e6, 0.55, 0.35), treadCrownRadius: 0.22, damp: 0.4, loadSens: 0.15, carcassVerticalRate: 135e3, carcassRadialRate: 135e3, inflationVerticalFactor: inflationFactorFromReference(135e3) }, // legacy trail 32 mm; summer performance
+  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.95, 14, 87.5e6, 0.65, 0.42), treadCrownRadius: 0.20, damp: 0.4, loadSens: 0.12, carcassVerticalRate: 95e3, carcassRadialRate: 95e3, inflationVerticalFactor: inflationFactorFromReference(95e3) }, // legacy trail 30 mm; all-season road
+  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, ...stage11InputsFromPhysicalTread(1.50, 22, 209.3e6, 0.42, 0.28), treadCrownRadius: 0.30, damp: 0.4, loadSens: 0.22, carcassVerticalRate: 180e3, carcassRadialRate: 180e3, inflationVerticalFactor: inflationFactorFromReference(180e3) }, // legacy trail 36 mm; race slick
+  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, ...stage11InputsFromPhysicalTread(0.95, 12, 84.3e6, 0.60, 0.40), treadCrownRadius: 0.24, damp: 0.4, loadSens: 0.10, carcassVerticalRate: 140e3, carcassRadialRate: 140e3, inflationVerticalFactor: inflationFactorFromReference(140e3) }, // legacy trail 30 mm; hard drift construction
+  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.75, 10, 51.9e6, 0.75, 0.50), treadCrownRadius: 0.22, damp: 0.4, loadSens: 0.08, carcassVerticalRate: 80e3, carcassRadialRate: 80e3, inflationVerticalFactor: inflationFactorFromReference(80e3) }, // legacy trail 26 mm; flexible A/T
 ];
 
 // The sliders a tyre presents to the tuning panel (they target the tyre instance,
@@ -318,7 +323,9 @@ const TYRE_CONTROLS = [
   { key: "lockGrip", label: "Sliding grip", min: 0.2, max: 0.95, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "loadSens", label: "Load sens.", min: 0, max: 0.4, step: 0.01, fmt: (v) => v.toFixed(2) },
   { key: "loadIndex", label: "Load index", min: 60, max: 160, step: 1, fmt: (v) => `${Math.round(v)} (${loadIndexToKg(v)} kg)` }, // ISO load index -> rated load; range spans a city car (LI 60) to a truck (LI 160), so no fitted tyre pins the control
-  { key: "pressureColdPa", label: "Tyre pressure", min: 120000, max: 900000, step: 5000, fmt: (v) => `${(v / 1000).toFixed(0)} kPa (${(v / 1e5).toFixed(1)} bar)` }, // cold gauge pressure; range spans a city car (~1.5 bar) to a commercial truck (~8 bar). Feeds contact-patch geometry only (no force yet)
+  { key: "pressureColdPa", label: "Tyre pressure", min: 120000, max: 900000, step: 5000, geom: true, fmt: (v) => `${(v / 1000).toFixed(0)} kPa (${(v / 1e5).toFixed(1)} bar)` },
+  { key: "inflationVerticalFactor", label: "Inflation rate slope", min: 0.2, max: 2.5, step: 0.05, geom: true, fmt: (v) => v.toFixed(2) },
+  { key: "carcassRadialRate", label: "Carcass radial rate", min: 20e3, max: 800e3, step: 10e3, geom: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` },
   { key: "camberGain", label: "Camber gain", min: 0, max: 1.2, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "staticCamber", label: "Static camber", min: -0.06, max: 0.06, step: 0.005, fmt: (v) => `${(v * 57.3).toFixed(1)}°` },
   { key: "radius", label: "Diameter", min: 0.22, max: 0.50, step: 0.005, geom: true, fmt: (v) => `${Math.round(v * 200)} cm` }, // spans a Fiat 126 (~0.25) to a city bus (~0.48). geom -> relayout() so a live radius edit syncs into layout.wheels + the QuarterCar chassis snapshot (gearing already reads the live tyre, but the chassis is rebuilt only on relayout)
@@ -402,6 +409,8 @@ export class Tyre {
     // differs from the compound (the bus). applyType is the sole owner -> every compound swap
     // resets it, so it cannot leak across a preset load (no separate resetSize entry needed).
     this.carcassVerticalRate = t.carcassVerticalRate ?? DEFAULT_CARCASS_RATE;
+    this.carcassRadialRate = t.carcassRadialRate ?? DEFAULT_CARCASS_RATE;
+    this.inflationVerticalFactor = t.inflationVerticalFactor;
   }
 
   // Restore the baseline size (the shared default-size operation). Called on a
@@ -500,6 +509,28 @@ export class Tyre {
 
   // Absolute inflation pressure (Pa): the cold gauge pressure plus one atmosphere.
   get pressureAbs() { return this.pressureColdPa + P_ATM; }
+
+  // Total CORNER vertical tangent stiffness [N/m]. A pneumatic tyre is a tensioned
+  // membrane on a structural carcass; the reduced ring law separates the positive
+  // zero-pressure intercept from the pressure term:
+  //   Kz_corner = tyreCount * (K_structure + c_p * p_gauge * diameter).
+  // c_p is dimensionless and measurable from a pressure sweep:
+  //   c_p = (dKz/dp)/(tyreCount*diameter).
+  // It is identified once at the legacy reference for the initial constructions,
+  // not adjusted per vehicle outcome. Matched duals act in parallel exactly.
+  verticalRate() {
+    if (!Number.isFinite(this.carcassRadialRate) || !(this.carcassRadialRate > 0)) {
+      throw new RangeError(`structural radial rate must be finite and > 0, got ${this.carcassRadialRate}`);
+    }
+    if (!Number.isFinite(this.inflationVerticalFactor) || !(this.inflationVerticalFactor > 0)) {
+      throw new RangeError(`inflation vertical factor must be finite and > 0, got ${this.inflationVerticalFactor}`);
+    }
+    if (!Number.isFinite(this.pressureColdPa) || !(this.pressureColdPa > 0)) {
+      throw new RangeError(`cold gauge pressure must be finite and > 0, got ${this.pressureColdPa}`);
+    }
+    return this.tyreCount * (this.carcassRadialRate
+      + this.inflationVerticalFactor * this.pressureColdPa * 2 * this.radius);
+  }
 
   // LEGACY membrane contact-patch geometry for ONE tyre at this corner, given the corner's
   // contact-NORMAL load (N -- the force pressing the patch; on a slope this is the
@@ -614,8 +645,8 @@ export class Tyre {
   }
 
   // QUASI-STATIC vertical radius geometry at a CORNER contact-normal load. `cornerVerticalRate` is the
-  // total spring rate supporting that corner (the exact semantics of cfg.tyreRate and the
-  // QuarterCarChassis `_kt`), not a per-physical-tyre value. For a dual, both the load and
+  // total spring rate supporting that corner (the exact semantics of verticalRate() and the
+  // QuarterCarChassis `_kt[i]`), not a per-physical-tyre value. For a dual, both the load and
   // total rate are the sums of two matched tyres, so load/rate already gives the deflection
   // of either tyre -- dividing by tyreCount again would be wrong.
   //
@@ -767,7 +798,7 @@ export class Tyre {
     }
     const localSlideRatio = (lo + hi) / 2;
     const { yPeak, peak } = peakForLambda(localSlideRatio);
-    const fullSlideRho = 1 / yPeak;
+    const fullSlideRho = 1 / yPeak; // diagnostic boundary consumed by the curve oracle, not the runtime force path
     const response = (rho) => {
       const y = Math.min(1, Math.max(0, rho) * yPeak);
       if (!(y < 1)) return { force: Lk, trailScale: 0, adhesionFraction: 0 };
@@ -860,14 +891,14 @@ export class Tyre {
       carcassShearStiffnessLat: this.carcassShearStiffnessLat, carcassShearStiffnessLong: this.carcassShearStiffnessLong, damp: this.damp,
       loadSens: this.loadSens,
       loadIndex: this._loadIndex, tyreMass: this._tyreMass, rimMass: this._rimMass, hubMass: this._hubMass,
-      pressureColdPa: this.pressureColdPa, carcassFactor: this.carcassFactor, tyreCount: this.tyreCount, carcassVerticalRate: this.carcassVerticalRate,
+      pressureColdPa: this.pressureColdPa, carcassFactor: this.carcassFactor, tyreCount: this.tyreCount, carcassVerticalRate: this.carcassVerticalRate, carcassRadialRate: this.carcassRadialRate, inflationVerticalFactor: this.inflationVerticalFactor,
       camberGain: this.camberGain, staticCamber: this.staticCamber,
     };
   }
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "treadShearStiffness", "treadCrownRadius", "beltYawStiffness", "carcassShearStiffnessLat", "carcassShearStiffnessLong", "damp", "loadSens", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "camberGain", "staticCamber"]) {
+    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "treadShearStiffness", "treadCrownRadius", "beltYawStiffness", "carcassShearStiffnessLat", "carcassShearStiffnessLong", "damp", "loadSens", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "carcassRadialRate", "inflationVerticalFactor", "camberGain", "staticCamber"]) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
     // Authored overrides: null (derive from size) is a legitimate saved value, so copy

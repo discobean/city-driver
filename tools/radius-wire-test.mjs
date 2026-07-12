@@ -19,13 +19,13 @@ const near = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
     "preset rebuild immediately clears the previous fitting's cached live radii");
 }
 
-// Quasi-static chassis: the live wheel radii equal Tyre.radiusGeometry(N, cfg.tyreRate).
+// Quasi-static chassis: live radii use each fitted tyre's derived corner rate.
 {
   const v = new Vehicle(0, 0, 0); applyPreset("golf_gti", v);
   v.update(PHYSICS_DT, C());
   let match = true;
   for (let i = 0; i < v.wheels.length; i++) {
-    const w = v.wheels[i], g = v.tyres[i].radiusGeometry(w.load, v.cfg.tyreRate);
+    const w = v.wheels[i], g = v.tyres[i].radiusGeometry(w.load, v.tyres[i].verticalRate());
     if (!near(w.loadedRadius, g.staticLoadedRadius) || !near(w.effectiveRadius, g.effectiveRollingRadius) || w.radius !== v.tyres[i].radius) match = false;
   }
   ok(match, "quasi-static chassis wires loaded/effective/free radii to their declared roles");
@@ -38,7 +38,7 @@ const near = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
   v.chassis.vzw[0] = -1.5; // provoke tyre damping so force/rate differs from spring compression
   v.update(PHYSICS_DT, C());
   const dLive = v.chassis.tyreDeflection(0);
-  const dFromForce = v.wheels[0].load / v.cfg.tyreRate;
+  const dFromForce = v.wheels[0].load / v.tyres[0].verticalRate();
   const expected = v.tyres[0].radiusGeometryFromDeflection(dLive);
   ok(Math.abs(dLive - dFromForce) > 1e-5 && near(v.wheels[0].effectiveRadius, expected.effectiveRollingRadius),
     "quarter chassis radius reads live tyre-spring compression, not spring+damper force/rate");

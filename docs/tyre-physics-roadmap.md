@@ -124,13 +124,22 @@ Tests: `camber`, `thrust`, `camber-wire` suites.
 
 Tests: `radius-test.mjs`, `radius-wire-test.mjs`.
 
-## Stage 9 — Pressure-sweep carcass rates ⬜
+## Stage 9 — Pressure-derived vertical rate ✅
 
-- `carcassVerticalRate` is currently a per-compound structural constant
-  (engineering estimate of the ~30–45 % structural share). Derive the total
-  vertical rate as structure + pressure-dependent membrane term validated
-  against a pressure sweep, so changing inflation moves ride rate, patch size
-  and loaded radius **consistently** from one input.
+- Each fitted corner derives its total tangent rate from the reduced ring law
+  `Kz = tyreCount·(K_radial + c_p·p_gauge·diameter)`.
+- `K_radial` is the measurable zero-pressure radial carcass intercept;
+  `c_p=(dK/dp)/(tyreCount·diameter)` is the dimensionless pressure-sweep slope.
+  It remains separate from `carcassVerticalRate`, which measures differential
+  width-tilt stiffness for the camber strip solver.
+- The original construction estimates are identified at the existing reference
+  rate; touring's 216→264 kPa sweep predicts +13.4%, inside the measured 12–14%
+  passenger-radial band.
+- The shared authored `cfg.tyreRate` and its chassis slider are retired. The
+  quarter-car consumes four live rates, so staggered constructions work and a
+  matched dual rear is exactly twice the corresponding single tyre in parallel.
+- Pressure now moves patch area, brush response, ride/wheel-hop rate, loaded
+  radius and effective rolling radius consistently from the same tyre state.
 
 ## Stage 10 — Derived tyre stiffness & peak slips ✅
 
@@ -226,6 +235,7 @@ The "highest-priority removals" from the original audit:
 | Authored pneumatic trail | ✅ removed (Stage 11) |
 | Fitted Magic-Formula force shape | ✅ removed (Stage 12) |
 | Authored longitudinal/lateral grip scales | ✅ removed (Stage 12) |
+| Shared authored vertical `tyreRate` | ✅ removed (Stage 9) |
 
 ## Backlog — non-tyre empirical shortcuts
 

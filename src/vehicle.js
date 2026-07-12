@@ -102,7 +102,6 @@ export const DEFAULTS = {
   // Heavy vehicles MUST rescale these (see lintPreset): the tyre spring carries the
   // corner weight, so a bus on car values squats 13 cm into its tyres.
   unsprungMass: 45, // kg per corner: hub + brake + wheel + tyre (car ~35-55; truck ~300)
-  tyreRate: 250e3, // N/m vertical tyre spring (car radial ~200-300 kN/m; truck ~1-2 MN/m)
   tyreZeta: 0.05, // tyre vertical damping ratio on the wheel-hop mode (rubber is lightly damped)
   reboundRatio: 1.0, // rebound damping vs bump (real dampers run 2-3x; 1 = symmetric)
 
@@ -512,6 +511,10 @@ export class Vehicle {
   // Author the carcass structural vertical rate (N/m) on an axle -- where a preset's
   // construction differs from its compound default (a high-ply truck carcass on the bus).
   setTyreCarcassRate(axle, rate) { if (typeof rate === "number") this.axleTyre(axle).carcassVerticalRate = rate; }
+  // Author the zero-pressure radial intercept independently of width-tilt stiffness.
+  setTyreRadialRate(axle, rate) { if (typeof rate === "number") this.axleTyre(axle).carcassRadialRate = rate; }
+  // Author the pressure-sweep slope c_p=(dK/dp)/(count*diameter) for a construction.
+  setTyreInflationFactor(axle, factor) { if (typeof factor === "number") this.axleTyre(axle).inflationVerticalFactor = factor; }
   // Restore an axle (both sides) to the baseline tyre size. Preset load calls this
   // before applying any per-axle override, so a car with no `modes.wheels` fits
   // the default size instead of keeping the previous car's fitted one.
@@ -920,7 +923,8 @@ export class Vehicle {
     // forces are contact forces), and an AIRBORNE car carries no phantom pitch
     // from drag -- spin is conserved with no flag. The wheel-spin reaction
     // torque (prior substep) is the drive/brake equal-and-opposite on the body.
-    const loads = this.chassis.computeLoads(this._axT, this._ayT, h, roadZ, this._wheelPitchTq);
+    const tyreRates = this.tyres.map((tyre) => tyre.verticalRate());
+    const loads = this.chassis.computeLoads(this._axT, this._ayT, h, roadZ, this._wheelPitchTq, tyreRates);
 
     // ---- Per-wheel tire forces ----
     let Fx = 0; // body-frame total force
@@ -1001,7 +1005,7 @@ export class Vehicle {
       // contact force: that would misread tyre damping as geometry.
       const liveDeflection = N > LOAD_EPSILON ? this.chassis.tyreDeflection(i) : 0;
       const radiusGeom = liveDeflection == null
-        ? tyre.radiusGeometry(N, c.tyreRate)
+        ? tyre.radiusGeometry(N, tyreRates[i])
         : tyre.radiusGeometryFromDeflection(liveDeflection);
       const r = radiusGeom.effectiveRollingRadius;
       w.radius = tyre.radius; // FREE radius: undeformed mesh geometry

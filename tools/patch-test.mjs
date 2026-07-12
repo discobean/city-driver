@@ -92,8 +92,8 @@ for (const name of ["aventador", "golf_gti", "fiat126", "volvo_bus"]) {
   // pressure/count/carcassFactor reset via resetSize; carcassVerticalRate re-applied by
   // applyType to the golf's SPORT-compound default (135 kN/m) -- NOT the bus's 450, NOT a
   // universal placeholder. Either way, no leak of the bus's setup.
-  ok(t.pressureColdPa === 230000 && t.tyreCount === 1 && t.carcassFactor === 1 && t.carcassVerticalRate === 135e3,
-    `bus -> golf resets tyre setup (pressure ${t.pressureColdPa}, count ${t.tyreCount}, carcass ${t.carcassFactor}, carcassRate ${t.carcassVerticalRate})`);
+  ok(t.pressureColdPa === 230000 && t.tyreCount === 1 && t.carcassFactor === 1 && t.carcassVerticalRate === 135e3 && t.carcassRadialRate === 135e3,
+    `bus -> golf resets tyre setup (pressure ${t.pressureColdPa}, count ${t.tyreCount}, carcass ${t.carcassFactor}, tilt/radial rates ${t.carcassVerticalRate}/${t.carcassRadialRate})`);
 }
 
 console.log(failed ? "\nFAIL" : "\nOK  contact-patch geometry sane");

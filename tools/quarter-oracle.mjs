@@ -36,9 +36,17 @@ function statics(c) {
 
 function quarterChassis(mutate) {
   const v = new Vehicle(0, 0, 0);
-  if (mutate) mutate(v.cfg);
+  if (mutate) mutate(v.cfg, v);
   v.setChassis("quarter");
+  const compute = v.chassis.computeLoads.bind(v.chassis);
+  v.chassis.computeLoads = (ax, ay, h, roadZ, wheelPitchTorque = 0) =>
+    compute(ax, ay, h, roadZ, wheelPitchTorque, v.tyres.map((t) => t.verticalRate()));
   return { ch: v.chassis, cfg: v.cfg };
+}
+function setCornerRate(v, rate) {
+  for (const t of v.tyres) {
+    t.inflationVerticalFactor = (rate / t.tyreCount - t.carcassRadialRate) / (t.pressureColdPa * 2 * t.radius);
+  }
 }
 
 // Interpolated zero-crossing times of a sampled signal -> mean period -> Hz.
@@ -103,7 +111,7 @@ function measureFreq(samples, dt, tStart, tEnd) {
   for (let i = 0; i < 480; i++) { ch.computeLoads(0, 0, H, null); trace.push(ch.zw[0]); }
   const ms = cfg.mass - 4 * cfg.unsprungMass;
   const ks = (ms * (2 * Math.PI * cfg.rideFreq) ** 2) / 4;
-  const predict = Math.sqrt((cfg.tyreRate + ks) / cfg.unsprungMass) / (2 * Math.PI);
+  const kt = ch._kt[0], predict = Math.sqrt((kt + ks) / cfg.unsprungMass) / (2 * Math.PI);
   const f = measureFreq(trace, H, 0, 0.6);
   check("hop-freq", Math.abs(f - predict) / predict < 0.05, `measured ${f.toFixed(2)} Hz vs sqrt((kt+ks)/mus)/2pi = ${predict.toFixed(2)} Hz`);
 }
@@ -120,7 +128,7 @@ function measureFreq(samples, dt, tStart, tEnd) {
   for (let i = 0; i < 480 * 3; i++) { ch.computeLoads(0, 0, H, null); trace.push(ch.z); }
   const ms = cfg.mass - 4 * cfg.unsprungMass;
   const ks = (ms * (2 * Math.PI * cfg.rideFreq) ** 2) / 4;
-  const predict = cfg.rideFreq * Math.sqrt(cfg.tyreRate / (cfg.tyreRate + ks));
+  const kt = ch._kt[0], predict = cfg.rideFreq * Math.sqrt(kt / (kt + ks));
   const f = measureFreq(trace, H, 0, 2.5);
   check("ride-freq", Math.abs(f - predict) / predict < 0.05, `measured ${f.toFixed(3)} Hz vs rideFreq*sqrt(kt/(kt+ks)) = ${predict.toFixed(3)} Hz (naive rideFreq would be ${cfg.rideFreq})`);
 }
@@ -224,9 +232,9 @@ function measureFreq(samples, dt, tStart, tEnd) {
 // driven deep into the bump-stop's linear range. The implicit dampers and the
 // C1-capped stop tangent must keep it finite and bring it to rest.
 {
-  const { ch, cfg } = quarterChassis((c) => {
+  const { ch, cfg } = quarterChassis((c, v) => {
     c.mass = 13500; c.rideFreq = 3.0; c.rideZeta = 0.1; c.reboundRatio = 3;
-    c.unsprungMass = 20; c.tyreRate = 2000e3; c.tyreZeta = 0;
+    c.unsprungMass = 20; c.tyreZeta = 0; setCornerRate(v, 2000e3);
   });
   ch.computeLoads(0, 0, H, null);
   ch.vz = -4.4; ch.vzw.fill(-4.4); // ~1 m of free fall arriving as one assembly
@@ -267,11 +275,11 @@ function measureFreq(samples, dt, tStart, tEnd) {
   const mus = 4;
   const ms = 1300 - 4 * mus;
   const ks = (ms * (2 * Math.PI * 1.5) ** 2) / 4;
-  const limit = (c) => { c.unsprungMass = mus; c.tyreRate = 30 * ks; };
+  const limit = (c, v) => { c.unsprungMass = mus; setCornerRate(v, 30 * ks); };
 
   // (a) prescribed accel: lateral + longitudinal waves through zero crossings.
   const mkA = () => { const v = new Vehicle(0, 0, 0); v.setChassis("compliant"); return v.chassis; };
-  const mkB = () => { const v = new Vehicle(0, 0, 0); limit(v.cfg); v.setChassis("quarter"); return v.chassis; };
+  const mkB = () => quarterChassis(limit).ch;
   const A = mkA(), B = mkB();
   let sumD = 0, maxD = 0, n = 0;
   const W0 = statics({ mass: 1300, cgToFrontAxle: 1.32, cgToRearAxle: 1.42 })[0];
@@ -297,7 +305,7 @@ function measureFreq(samples, dt, tStart, tEnd) {
   });
   const run = (name, mutate) => {
     const v = new Vehicle(0, 0, 0);
-    if (mutate) mutate(v.cfg);
+    if (mutate) mutate(v.cfg, v);
     v.setChassis(name);
     const pos = [];
     for (let f = 0; f < 600; f++) {
@@ -307,10 +315,8 @@ function measureFreq(samples, dt, tStart, tEnd) {
     }
     return pos;
   };
-  // Stage 5 makes cfg.tyreRate part of the quasi-static footprint geometry, so BOTH
-  // sides of this reduction must carry the same stiff-tyre limit. Comparing a default-
-  // rate compliant tyre with the limit-rate quarter tyre would change the tyre model,
-  // not isolate convergence of the chassis DOFs.
+  // Both sides carry the same construction-derived stiff-tyre limit, isolating
+  // convergence of the chassis DOFs rather than changing the tyre model.
   const pa = run("compliant", limit);
   const pb = run("quarter", limit);
   const dPos = Math.max(...pa.map((p, f) => Math.hypot(p[0] - pb[f][0], p[1] - pb[f][1])));
@@ -536,9 +542,9 @@ function measureFreq(samples, dt, tStart, tEnd) {
   };
   const softDrop = () => {
     const v = new Vehicle(0, 0, 0); v.cfg.rideFreq = 0.8; v.setChassis("quarter");
-    const ch = v.chassis; ch.computeLoads(0, 0, H, null);
+    const ch = v.chassis, rates = () => v.tyres.map((t) => t.verticalRate()); ch.computeLoads(0, 0, H, null, 0, rates());
     const v0 = -Math.sqrt(2 * G * 1.0); ch.vz = v0; ch.vzw.fill(v0);
-    for (let i = 0; i < 480 * 3; i++) ch.computeLoads(0, 0, H, null);
+    for (let i = 0; i < 480 * 3; i++) ch.computeLoads(0, 0, H, null, 0, rates());
     return ch.domainExceeded;
   };
   // Sustained DOWNHILL driving: descending passes the velocity qualifier by

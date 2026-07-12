@@ -67,7 +67,6 @@
     "maxSteer": 0.6,
     "steerSpeed": 4,
     "steeringRatio": 17,
-    "unsprungMass": 29,
-    "tyreRate": 120000
+    "unsprungMass": 29
   }
 }

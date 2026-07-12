@@ -323,7 +323,6 @@ export class SuspendedChassis extends Chassis {
 const QUARTER_CONTROLS = [
   ...SUSPENDED_CONTROLS,
   { key: "unsprungMass", label: "Unsprung mass", min: 20, max: 350, step: 5, fmt: (v) => `${Math.round(v)} kg` },
-  { key: "tyreRate", label: "Tyre rate", min: 100e3, max: 2000e3, step: 10e3, fmt: (v) => `${Math.round(v / 1000)} kN/m` },
   { key: "tyreZeta", label: "Tyre damping", min: 0, max: 0.2, step: 0.01, fmt: (v) => v.toFixed(2) },
   { key: "reboundRatio", label: "Rebound ratio", min: 1, max: 3, step: 0.1, fmt: (v) => `${v.toFixed(1)}x` },
 ];
@@ -405,10 +404,13 @@ export class QuarterCarChassis extends Chassis {
   }
   // Step-invariant constants, re-derived only when cfg/layout actually change
   // (same signature-guard pattern as the compliant chassis).
-  _ensureConstants() {
+  _ensureConstants(tyreRates) {
     const c = this.cfg, N = this.layout.wheelCount, m = c.mass;
+    if (!Array.isArray(tyreRates) || tyreRates.length !== N || tyreRates.some((k) => !Number.isFinite(k) || !(k > 0))) {
+      throw new RangeError("one finite positive derived tyre rate is required per corner");
+    }
     const L = this.layout.wheelBase, W = (c.frontTrack + c.rearTrack) / 2;
-    const sig = `${m},${c.rideFreq},${c.rideZeta},${c.reboundRatio},${c.unsprungMass},${c.tyreRate},${c.tyreZeta},${c.cgHeight},${W},${c.cgToRearAxle},${c.cgToFrontAxle},${L},${c.cgToFront + c.cgToRear}`;
+    const sig = `${m},${c.rideFreq},${c.rideZeta},${c.reboundRatio},${c.unsprungMass},${tyreRates.join(",")},${c.tyreZeta},${c.cgHeight},${W},${c.cgToRearAxle},${c.cgToFrontAxle},${L},${c.cgToFront + c.cgToRear}`;
     if (sig === this._sig) return;
     this._sig = sig;
     // Mass split. The unsprung mass (hub + brake + wheel + tyre) leaves the springs;
@@ -444,9 +446,10 @@ export class QuarterCarChassis extends Chassis {
     const w0 = 2 * Math.PI * c.rideFreq;
     this._ks = (ms * w0 * w0) / N;
     this._cs = (2 * c.rideZeta * ms * w0) / N;
-    // Tyre vertical spring; light damping quoted on the wheel-hop mode.
-    this._kt = c.tyreRate;
-    this._ct = 2 * c.tyreZeta * Math.sqrt(c.tyreRate * mus);
+    // Per-corner tyre springs come from each fitted construction's structural +
+    // pressure membrane law. Light damping is quoted on each wheel-hop mode.
+    this._kt = tyreRates.slice();
+    this._ct = tyreRates.map((k) => 2 * c.tyreZeta * Math.sqrt(k * mus));
     // Preloads. The SPRUNG static corner loads solve the sprung body's own statics
     // (force + pitch moment about x_s); the tyre then carries that plus the wheel's
     // weight. Summed they reproduce the whole-car static corner weights exactly
@@ -510,8 +513,8 @@ export class QuarterCarChassis extends Chassis {
   // equal-and-opposite of the spin-up torque the chassis applies to the wheels
   // (drive/brake through mounts and calipers), + nose-up -- the real mechanism
   // behind throttle-wheelies and in-air pitch authority.
-  computeLoads(ax, ay, h, roadZ, wheelPitchTorque = 0) {
-    this._ensureConstants();
+  computeLoads(ax, ay, h, roadZ, wheelPitchTorque = 0, tyreRates) {
+    this._ensureConstants(tyreRates);
     if (this._reseat) { this._seat(roadZ); this._reseat = false; }
     const N = this.layout.wheelCount;
     const mus = this._mus, ms = this._ms;
@@ -565,7 +568,7 @@ export class QuarterCarChassis extends Chassis {
       const fSpringS = this._preS[i] - ks * us + fStop; // non-damper suspension force
       // Tyre spring: in contact only while compressed past its preload deflection
       // (fSpring > 0); an airborne tyre makes no force and damps nothing.
-      const fSpringT = this._preT[i] - kt * (this.zw[i] - zr);
+      const fSpringT = this._preT[i] - kt[i] * (this.zw[i] - zr);
       const contact = fSpringT > 0;
       // Damper coefficients this substep. Rebound -- the suspension EXTENDING,
       // u_dot = vzb - vzw > 0, the wheel dropping away from the body -- can run
@@ -573,7 +576,7 @@ export class QuarterCarChassis extends Chassis {
       // 1.0 is symmetric. Selection is by current stroke direction; the MAGNITUDE
       // is integrated implicitly below, so any setting is stable.
       const csi = (vzb - this.vzw[i] > 0 ? this._cs * this.cfg.reboundRatio : this._cs) + cStop;
-      const cti = contact ? ct : 0;
+      const cti = contact ? ct[i] : 0;
       // Unsprung inertial transfer force (state-independent; see _ensureConstants).
       const fu = this._coefLat[i] * ay + this._coefLong[i] * ax;
       // Wheel velocity update, dampers IMPLICIT in the wheel's own velocity:
@@ -721,7 +724,7 @@ export class QuarterCarChassis extends Chassis {
   tyreDeflection(i) {
     if (!this._preT || !this._kt || !this.zw) return null;
     const zr = this._prevRoadZ ? this._prevRoadZ[i] : 0;
-    return Math.max(0, this._preT[i] / this._kt - (this.zw[i] - zr));
+    return Math.max(0, this._preT[i] / this._kt[i] - (this.zw[i] - zr));
   }
   get label() { return "Quarter-car (ride)"; }
   get controls() { return QUARTER_CONTROLS; }

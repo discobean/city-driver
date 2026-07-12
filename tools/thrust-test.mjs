@@ -53,8 +53,8 @@ const slip = (t, load, camber, rate = 250e3) => { if (!(load > 1) || camber === 
     const v = new Vehicle(0, 0, 0); applyPreset(name, v);
     const c = v.cfg, L = c.cgToFrontAxle + c.cgToRearAxle;
     const load = axle === 0 ? (c.mass * 9.81 * c.cgToRearAxle) / L / 2 : (c.mass * 9.81 * c.cgToFrontAxle) / L / 2;
-    const t = v.tyres[axle], s = state(t, load, c.tyreRate), a = s.patch.length / 2;
-    const ratio = slip(t, load, 1 * DEG, c.tyreRate) / Math.sin(1 * DEG);
+    const t = v.tyres[axle], rate = t.verticalRate(), s = state(t, load, rate), a = s.patch.length / 2;
+    const ratio = slip(t, load, 1 * DEG, rate) / Math.sin(1 * DEG);
     const inBand = ratio >= 0.05 && ratio <= 0.15;
     if (!inBand) allInBand = false;
     console.log(`  ${name.padEnd(11)} ${(a * 100).toFixed(2).padStart(9)}  ${(t.radius * 100).toFixed(1).padStart(5)}   ${ratio.toFixed(4).padStart(6)}   ${inBand ? "yes" : "NO"}`);

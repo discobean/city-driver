@@ -38,6 +38,7 @@ function crossBump(chassisName, bi, V) {
   const terrain = makeTerrain("bumps", { x: 0, y: 0, heading: 0 });
   const bump = terrain.visualBumps[bi];
   const ch = v.chassis;
+  const tyreRates = v.tyres.map((t) => t.verticalRate());
   const wpos = v.layout.wheels.map((w) => w.pos); // [px, py] body frame
   const W = statics(v.cfg);
   const staticTotal = W.reduce((a, b) => a + b, 0);
@@ -52,7 +53,7 @@ function crossBump(chassisName, bi, V) {
   for (let i = 0; i < steps; i++) {
     const X = x0 + V * H * i; // front-of-car reference travels at V
     const roadZ = wpos.map(([px, py]) => terrain.sample(X + px, py).height);
-    const loads = ch.computeLoads(0, 0, H, roadZ);
+    const loads = ch.computeLoads(0, 0, H, roadZ, 0, tyreRates);
     for (const l of loads) { peakLoad = Math.max(peakLoad, l); minLoad = Math.min(minLoad, l); }
     if (loads[0] === 0 || loads[1] === 0 || loads[2] === 0 || loads[3] === 0) airborne = true;
     maxAsym = Math.max(maxAsym, Math.abs(loads[0] - loads[1]), Math.abs(loads[2] - loads[3]));
@@ -64,7 +65,7 @@ function crossBump(chassisName, bi, V) {
   // several seconds -- give it 8 s to drain (the PRECISE static fixed point is
   // locked separately in quarter-oracle; here it's a "did it come back" sanity).
   let settleErr = 0, finalLoads;
-  for (let i = 0; i < 480 * 8; i++) finalLoads = ch.computeLoads(0, 0, H, wpos.map(() => 0));
+  for (let i = 0; i < 480 * 8; i++) finalLoads = ch.computeLoads(0, 0, H, wpos.map(() => 0), 0, tyreRates);
   settleErr = Math.max(...finalLoads.map((l, k) => Math.abs(l - W[k])));
 
   return {
