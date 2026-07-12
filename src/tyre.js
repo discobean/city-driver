@@ -82,6 +82,24 @@ const DEFAULT_PRESSURE_PA = 230000; // Pa gauge (~2.3 bar): a sane car cold plac
 // load/pressure-dependent widening + camber-driven narrowing arrive with the strip model.
 const PATCH_WIDTH_FRAC = 0.8;
 
+// --- Width strips: normal-load distribution across the patch under camber ---------
+// ACTIVE: drives the camber capacity ratio (camberCapacityRatio -> the common force
+// capacity), which REPLACED the old camberGripGain shortcut. The patch cross-section is a
+// Winkler bed of K vertical springs across the width: a cambered rim tilts, so strip k's
+// compression is delta0 - y_k*tan(camber) and its load is k_k*max(0, compression) -- a
+// shoulder LIFTS where the compression goes non-positive. delta0 is solved (active set) so
+// the strip loads sum to the per-tyre load. Uniform at zero camber, mirrored for +/-camber,
+// load conserved exactly, shoulder-lift emergent -- and NO camber-pressure-gain knob.
+const STRIP_COUNT = 7; // odd, so there is a centre strip
+// Default carcass STRUCTURAL vertical rate (N/m): the stiffness that resists DIFFERENTIAL
+// (camber) compression across the tread width -- the belt/sidewall, NOT the air spring
+// (~65-80% of the whole vertical rate, which holds a near-uniform pressure and barely
+// resists a width tilt). An EXPLICIT construction property -- deliberately NOT a fraction
+// of the vehicle's vertical tyre rate hidden in the solver, and NOT derivable from the size
+// + pressure the model has. This default is a placeholder pending a per-construction
+// pressure-sweep intercept; it only drives the width-strip camber gradient (normalStrips).
+const DEFAULT_CARCASS_RATE = 120e3;
+
 // --- Rated load from the tyre's load index (ISO metric) -----------------------
 // A tyre's grip (mu) is quoted at its RATED load, and load sensitivity is measured
 // relative to it -- so rated load is a TYRE property (fixed by construction/size),
@@ -219,12 +237,21 @@ const REF_PATCH_LENGTH =
   / DEFAULT_PRESSURE_PA / (PATCH_WIDTH_FRAC * BASE_WIDTH); // ~0.146 m
 const rf = (legacySigma) => legacySigma / REF_PATCH_LENGTH; // legacy sigma (m) -> construction factor
 
+// `carcassVerticalRate` (N/m) is the belt/sidewall STRUCTURAL vertical stiffness that
+// resists differential (camber) compression across the tread -- the width-strip camber
+// gradient (normalStrips) reads it. It is a CONSTRUCTION property; the sim has no separate
+// construction axis, so it defaults per COMPOUND here as a construction-class proxy (a stiff
+// race slick vs a compliant all-season vs a soft A/T carcass differ substantially) and is
+// OVERRIDDEN per preset where construction diverges from compound (the bus's high-ply truck
+// carcass). These are engineering estimates of the ~30-45% structural share of a road tyre's
+// total vertical rate, on the same footing as the other TYRE_TYPES parameters -- exact
+// per-construction values await a pressure-sweep intercept measurement.
 export const TYRE_TYPES = [ // relaxLat/LongFactor derived from the legacy fixed sigmas (m) at the reference above
-  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, cornering: 17, longitudinal: 18, relaxLatFactor: rf(0.55), relaxLongFactor: rf(0.35), damp: 0.4, loadSens: 0.15, trail: 0.032 }, // summer performance (Model 3 P etc.): ~1.0 g, peak 7.4 deg
-  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, cornering: 14, longitudinal: 15, relaxLatFactor: rf(0.65), relaxLongFactor: rf(0.42), damp: 0.4, loadSens: 0.12, trail: 0.030 }, // all-season road: ~0.85-0.9 g, peak 8.9 deg
-  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, cornering: 22, longitudinal: 23, relaxLatFactor: rf(0.42), relaxLongFactor: rf(0.28), damp: 0.4, loadSens: 0.22, trail: 0.036 }, // race slick: ~1.5 g, sharp peak 5.7 deg
-  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, cornering: 12, longitudinal: 14, relaxLatFactor: rf(0.6),  relaxLongFactor: rf(0.4),  damp: 0.4, loadSens: 0.10, trail: 0.030 }, // hard, slide-friendly: ~0.95 g, broad/forgiving peak 10.4 deg
-  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, cornering: 10, longitudinal: 11, relaxLatFactor: rf(0.75), relaxLongFactor: rf(0.5),  damp: 0.4, loadSens: 0.08, trail: 0.026 }, // A/T on tarmac: ~0.7 g, vague peak 12.4 deg
+  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, cornering: 17, longitudinal: 18, relaxLatFactor: rf(0.55), relaxLongFactor: rf(0.35), damp: 0.4, loadSens: 0.15, trail: 0.032, carcassVerticalRate: 135e3 }, // summer performance: stiff-ish carcass
+  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, cornering: 14, longitudinal: 15, relaxLatFactor: rf(0.65), relaxLongFactor: rf(0.42), damp: 0.4, loadSens: 0.12, trail: 0.030, carcassVerticalRate: 95e3 }, // all-season road: compliant carcass
+  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, cornering: 22, longitudinal: 23, relaxLatFactor: rf(0.42), relaxLongFactor: rf(0.28), damp: 0.4, loadSens: 0.22, trail: 0.036, carcassVerticalRate: 180e3 }, // race slick: very stiff low-profile construction
+  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, cornering: 12, longitudinal: 14, relaxLatFactor: rf(0.6),  relaxLongFactor: rf(0.4),  damp: 0.4, loadSens: 0.10, trail: 0.030, carcassVerticalRate: 140e3 }, // hard drift construction: stiff sidewall
+  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, cornering: 10, longitudinal: 11, relaxLatFactor: rf(0.75), relaxLongFactor: rf(0.5),  damp: 0.4, loadSens: 0.08, trail: 0.026, carcassVerticalRate: 80e3 }, // tall flexible A/T sidewall: soft carcass
 ];
 
 // The sliders a tyre presents to the tuning panel (they target the tyre instance,
@@ -241,7 +268,6 @@ const TYRE_CONTROLS = [
   { key: "camberStiff", label: "Camber stiff.", min: 0, max: 5, step: 0.1, fmt: (v) => (v === 0 ? "off" : v.toFixed(1)) },
   { key: "camberGain", label: "Camber gain", min: 0, max: 1.2, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "staticCamber", label: "Static camber", min: -0.06, max: 0.06, step: 0.005, fmt: (v) => `${(v * 57.3).toFixed(1)}°` },
-  { key: "camberGripGain", label: "Camber grip", min: 0, max: 5, step: 0.1, fmt: (v) => v.toFixed(1) },
   { key: "muLongScale", label: "Long grip ×", min: 0.7, max: 1.3, step: 0.01, fmt: (v) => v.toFixed(2) },
   { key: "muLatScale", label: "Lat grip ×", min: 0.7, max: 1.3, step: 0.01, fmt: (v) => v.toFixed(2) },
   { key: "peakSlipLoadGain", label: "Peak-slip load gain", min: 0, max: 0.6, step: 0.05, fmt: (v) => (v === 0 ? "off" : v.toFixed(2)) },
@@ -292,6 +318,13 @@ export class Tyre {
     // returns ONE tyre's patch. Patch-geometry only for now (grip-neutral); folding it
     // into rated-load capacity / grip is a later, force-changing step.
     this.tyreCount = 1;
+    // Carcass STRUCTURAL vertical rate (N/m): the stiffness that resists DIFFERENTIAL
+    // (camber) compression across the tread width -- the belt/sidewall, NOT the air spring
+    // (which holds a near-uniform pressure and doesn't resist a width tilt). An explicit
+    // construction property, not derivable from the size + pressure the model currently has;
+    // this default is a placeholder pending a per-construction pressure-sweep intercept.
+    // It drives the width-strip camber gradient (normalStrips), nothing else. Set by
+    // applyType (per-compound construction default), so it is NOT initialised here.
     // Camber: a leaned wheel makes a sideways "camber thrust". camberStiff is the
     // thrust per radian of camber (x load); 0 = OFF (default, byte-identical). Body
     // roll tilts the wheel by camberGain*roll; staticCamber is a constant alignment
@@ -299,7 +332,8 @@ export class Tyre {
     this.camberStiff = 0;
     this.camberGain = 0.8;
     this.staticCamber = 0;
-    this.camberGripGain = 2.0; // how much INTO-turn camber widens the lateral grip ceiling
+    // (camberGripGain removed: the crude "into-turn camber widens grip" shortcut is
+    // replaced by the physical width-strip capacity ratio, see camberCapacityRatio.)
     // Friction-envelope shape. muLongScale / muLatScale turn the friction CIRCLE
     // into an ellipse (e.g. 1.1 / 0.95 = more longitudinal than lateral grip).
     // peakSlipLoadGain grows the slip-at-peak with load (real tyres need more slip
@@ -324,6 +358,10 @@ export class Tyre {
     this.damp = t.damp;
     this.loadSens = t.loadSens;
     this.trail = t.trail;
+    // Construction default (a compound proxy); a preset overrides it where its construction
+    // differs from the compound (the bus). applyType is the sole owner -> every compound swap
+    // resets it, so it cannot leak across a preset load (no separate resetSize entry needed).
+    this.carcassVerticalRate = t.carcassVerticalRate ?? DEFAULT_CARCASS_RATE;
   }
 
   // Restore the baseline size (the shared default-size operation). Called on a
@@ -347,6 +385,9 @@ export class Tyre {
     this.pressureColdPa = DEFAULT_PRESSURE_PA;
     this.carcassFactor = 1.0;
     this.tyreCount = 1;
+    // (carcassVerticalRate is NOT reset here -- it is a compound/construction property owned
+    // by applyType, not a size property; resetSize is size-only. Each preset's setTyre() call
+    // re-applies the compound value, so it can't leak.)
     return this;
   }
 
@@ -457,6 +498,47 @@ export class Tyre {
     };
   }
 
+  // Normal-load distribution across the patch WIDTH under camber -- the Winkler strip
+  // solver documented above. `load` is the corner contact-normal load, `camber` the
+  // wheel's inclination (rad); the DIFFERENTIAL (camber) stiffness is the tyre's explicit
+  // `carcassVerticalRate` (N/m, a construction property -- NOT the whole vertical tyre
+  // rate, whose air-spring share doesn't resist differential compression). Returns
+  // per-strip {y, load, pressure, area} plus totals; a dual (tyreCount>1) solves ONE tyre
+  // at its share of the load. `stiffnessScale` (default 1) scales the differential stiffness
+  // for the sensitivity sweep only; it re-solves the active set, so lift is handled at every
+  // fraction (not a blend). `rate` overrides carcassVerticalRate (also for the sweep).
+  normalStrips({ load, camber = 0, stiffnessScale = 1, rate = this.carcassVerticalRate }) {
+    const K = STRIP_COUNT;
+    const patch = this.contactPatch(load); // per-tyre width/length (load already per corner)
+    const w = patch.width, dy = w / K, nominalArea = dy * patch.length; // cell geometry (NOT real contact area for a lifted strip)
+    const y = Array.from({ length: K }, (_, k) => (k - (K - 1) / 2) * dy); // strip centres
+    const perTyreLoad = load / this.tyreCount;
+    if (!(perTyreLoad > LOAD_EPSILON) || !(w > 0) || !(rate > 0)) {
+      return { strips: y.map((yc) => ({ y: yc, load: 0, pressure: 0, area: 0, nominalArea })), totalLoad: 0, loadedWidth: 0, centreOfPressure: 0, loadVariance: 0 };
+    }
+    const kStiff = (stiffnessScale * rate) / K; // per-strip carcass structural stiffness (per single tyre)
+    const c = y.map((yc) => yc * Math.tan(camber)); // per-strip lift threshold
+    // Active set: solve delta0 over the loaded strips, drop any that come out non-positive,
+    // repeat (<= K passes; exact ΣFz = perTyreLoad; deterministic with fixed strip order).
+    let active = y.map((_, k) => k), delta0 = 0;
+    for (let it = 0; it < K; it++) {
+      let sumC = 0; for (const k of active) sumC += c[k];
+      delta0 = (perTyreLoad / kStiff + sumC) / active.length;
+      const next = active.filter((k) => delta0 - c[k] > 0);
+      if (next.length === active.length) break;
+      active = next;
+    }
+    const strips = y.map((yc, k) => {
+      const fz = Math.max(0, kStiff * (delta0 - c[k]));
+      const loaded = fz > 0; // a lifted strip carries no load and touches nothing -> zero CONTACT area
+      return { y: yc, load: fz, pressure: loaded ? fz / nominalArea : 0, area: loaded ? nominalArea : 0, nominalArea };
+    });
+    let total = 0, copNum = 0, loMin = Infinity, loMax = -Infinity;
+    for (const s of strips) { total += s.load; copNum += s.y * s.load; if (s.load > 0) { loMin = Math.min(loMin, s.y - dy / 2); loMax = Math.max(loMax, s.y + dy / 2); } }
+    const mean = total / K; let variance = 0; for (const s of strips) variance += (s.load - mean) ** 2; variance /= K;
+    return { strips, totalLoad: total, loadedWidth: loMax > loMin ? loMax - loMin : 0, centreOfPressure: total > 0 ? copNum / total : 0, loadVariance: variance };
+  }
+
   // Rim (alloy) radius: the outer radius less the sidewall (width * aspect).
   // Floored so a fat/low-profile combination can't invert the rim. Baseline
   // geometry for rendering; the eventual sidewall-stiffness / pressure model
@@ -499,18 +581,61 @@ export class Tyre {
     return this._curve;
   }
 
-  // Effective grip at a given vertical load. `grip` is the μ at the tyre's RATED
-  // load; load sensitivity bends μ down as the tyre is pressed harder than that
-  // and up as it goes light -- a linear falloff, floored/capped so μ stays sane
-  // at extreme load. This concavity is the mechanism behind weight-transfer
-  // handling: an overloaded outer tyre can't repay the grip its lightened inner
-  // partner lost, so an axle (or the car) that piles on transfer makes less total
-  // grip. Referencing the RATED load (a tyre constant) rather than the live
-  // static corner load decouples this from where the CG sits.
-  gripAt(load) {
-    if (!(this.ratedLoad > 0)) return this.grip;
-    const rel = load / this.ratedLoad - 1; // 0 at the rated load
-    return this.grip * clamp(1 - this.loadSens * rel, 0.35, 1.6);
+  // Lateral force CAPACITY (N) a load Fz can carry, referenced to a rated load `rated`.
+  // A globally-concave POWER LAW: C(Fz) = grip*rated*(Fz/rated)^(1-loadSens). This is the
+  // single kernel behind BOTH the ordinary tyre force and the width-strip integration.
+  // Properties: C(0)=0; positive and increasing; globally concave for Fz>0 (so uniform
+  // loading is the MAXIMUM -- no clamp needed, no non-concave region a player could reach);
+  // C(rated)=grip*rated exactly; and its value AND slope at rated match the old clamped
+  // LINEAR law (slope grip*(1-loadSens)), so near-operating behaviour barely moves. It
+  // replaces the arbitrary 0.35/1.6 mu clamps entirely. (mu = C/Fz blows up at Fz->0, so
+  // callers use the CAPACITY directly and never evaluate mu at zero load.)
+  _capAt(Fz, rated) {
+    return Fz > 0 ? this.grip * rated * (Fz / rated) ** (1 - this.loadSens) : 0;
+  }
+  // Whole-corner force scale (N): tyreCount tyres each carrying their share of the corner
+  // load N, referenced to one tyre's rated load. Replaces the old gripAt(N)*N in the force
+  // model -- dual-aware (each tyre at N/tyreCount) by construction.
+  capacityAt(N) {
+    if (!(this.ratedLoad > 0)) return this.grip * N; // no rated load -> flat coefficient
+    return this.tyreCount * this._capAt(N / this.tyreCount, this.ratedLoad);
+  }
+
+  // Camber capacity ratio: the width-strip-integrated capacity over the SAME strips at
+  // uniform load, using the identical concave kernel _capAt. 1.0 at zero camber AND at
+  // loadSens 0 (exact no-op); < 1 as camber overloads a shoulder -- and, because _capAt is
+  // globally concave, provably <= 1 for EVERY load/camber (Jensen), with no domain caveat.
+  // A pure dimensionless redistribution factor applied to the common force capacity. The
+  // strip stiffness is the tyre's explicit carcass structural rate (see carcassVerticalRate).
+  camberCapacityRatio(load, camber) {
+    if (camber === 0) return 1; // exact no-op (and skips the solve) when the tyre is upright
+    if (!(this.ratedLoad > 0) || !(load > LOAD_EPSILON) || !(this.carcassVerticalRate > 0)) return 1;
+    const { strips } = this.normalStrips({ load, camber });
+    const K = strips.length, ratedStrip = this.ratedLoad / K, uniform = load / this.tyreCount / K;
+    let cap = 0;
+    for (const s of strips) cap += this._capAt(s.load, ratedStrip);
+    const baseline = K * this._capAt(uniform, ratedStrip); // same strips at uniform load
+    return baseline > 0 ? cap / baseline : 1;
+  }
+
+  // Camber-equivalent lateral SLIP ANGLE (rad): the slip that, injected into the LIVE lateral
+  // force path, reproduces the brush-model camber thrust (DORMANT so far -- not wired; the
+  // linear camberStiff placeholder still owns the wired thrust). Brush model:
+  //   slip angle -> LINEAR bristle deflection -> cornering stiffness C_Fα = 2·k_t·w·a²
+  //   camber     -> PARABOLIC deflection (contact path curves at κ = sinγ/R_e)
+  //              -> camber thrust F_γ = (4/3)·k_t·w·a³·sinγ/R_e = (2/3)·C_Fα·(a/R_e)·sinγ.
+  // Since a slip-angle force is ≈ C_Fα·α, that thrust is the force of an EQUIVALENT slip
+  //              α_γ = (2/3)·(a/R_e)·sinγ.
+  // Returning α_γ (pure geometry -- NO stiffness/capacity here) and adding it to the lateral
+  // slip means camber thrust EMERGES from the same curve as slip-angle force: it automatically
+  // carries the LIVE capacity (terrain + Stage-2 camber-reduced), muLatScale, the load-dependent
+  // saPeak, the relaxation transient, and combined-slip/ellipse saturation -- with no separate
+  // force, no gain, and no speed gate. `a` = half contact length; R is the FREE radius (the
+  // effective rolling radius R_e, ~2-3% smaller, is a documented refinement).
+  camberSlip(load, camber) {
+    if (camber === 0 || !(load > LOAD_EPSILON)) return 0;
+    const a = this.contactPatch(load).length / 2; // half contact length (m)
+    return (2 / 3) * (a / this.radius) * Math.sin(camber); // camber-equivalent slip angle (rad), signed
   }
 
   get controls() { return TYRE_CONTROLS; }
@@ -526,16 +651,15 @@ export class Tyre {
       relaxLatFactor: this.relaxLatFactor, relaxLongFactor: this.relaxLongFactor, damp: this.damp,
       loadSens: this.loadSens, trail: this.trail,
       loadIndex: this._loadIndex, tyreMass: this._tyreMass, rimMass: this._rimMass, hubMass: this._hubMass,
-      pressureColdPa: this.pressureColdPa, carcassFactor: this.carcassFactor, tyreCount: this.tyreCount,
+      pressureColdPa: this.pressureColdPa, carcassFactor: this.carcassFactor, tyreCount: this.tyreCount, carcassVerticalRate: this.carcassVerticalRate,
       camberStiff: this.camberStiff, camberGain: this.camberGain, staticCamber: this.staticCamber,
-      camberGripGain: this.camberGripGain,
       muLongScale: this.muLongScale, muLatScale: this.muLatScale, peakSlipLoadGain: this.peakSlipLoadGain,
     };
   }
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "cornering", "longitudinal", "relaxLatFactor", "relaxLongFactor", "damp", "loadSens", "trail", "pressureColdPa", "carcassFactor", "tyreCount", "camberStiff", "camberGain", "staticCamber", "camberGripGain", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
+    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "cornering", "longitudinal", "relaxLatFactor", "relaxLongFactor", "damp", "loadSens", "trail", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "camberStiff", "camberGain", "staticCamber", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
     // Authored overrides: null (derive from size) is a legitimate saved value, so copy

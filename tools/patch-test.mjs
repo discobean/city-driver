@@ -85,11 +85,15 @@ for (const name of ["aventador", "golf_gti", "fiat126", "volvo_bus"]) {
 //    that authors neither must reset to defaults (resetSize's clean-slate contract).
 {
   const v = new Vehicle(0, 0, 0);
-  applyPreset("volvo_bus", v);
-  applyPreset("golf_gti", v); // authors no pressure / count
+  applyPreset("volvo_bus", v); // authors 8 bar, dual rear, 450 kN/m truck carcass
+  for (const t of v.tyres) t.carcassFactor = 1.3; // perturb the un-authored setup too
+  applyPreset("golf_gti", v); // sport compound, authors no pressure/count/carcassRate
   const t = v.tyres[2];
-  ok(t.pressureColdPa === 230000 && t.tyreCount === 1 && t.carcassFactor === 1,
-    `bus -> golf resets tyre setup (pressure ${t.pressureColdPa}, count ${t.tyreCount}, carcass ${t.carcassFactor})`);
+  // pressure/count/carcassFactor reset via resetSize; carcassVerticalRate re-applied by
+  // applyType to the golf's SPORT-compound default (135 kN/m) -- NOT the bus's 450, NOT a
+  // universal placeholder. Either way, no leak of the bus's setup.
+  ok(t.pressureColdPa === 230000 && t.tyreCount === 1 && t.carcassFactor === 1 && t.carcassVerticalRate === 135e3,
+    `bus -> golf resets tyre setup (pressure ${t.pressureColdPa}, count ${t.tyreCount}, carcass ${t.carcassFactor}, carcassRate ${t.carcassVerticalRate})`);
 }
 
 console.log(failed ? "\nFAIL" : "\nOK  contact-patch geometry sane");

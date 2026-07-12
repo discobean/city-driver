@@ -1,0 +1,62 @@
+// Stage 3 (DORMANT): derived brush-model camber thrust as a camber-equivalent lateral SLIP,
+// tyre.camberSlip(load, camber). Not wired (the linear camberStiff placeholder still owns the
+// off-everywhere thrust), so replay goldens stay bit-identical. On activation this slip is
+// ADDED to the lateral slip so camber thrust emerges from the live force curve (live capacity,
+// muLatScale, saPeak, relaxation, ellipse). These validate the geometry curve before wiring.
+
+import { Tyre } from "../src/tyre.js";
+import { Vehicle } from "../src/vehicle.js";
+import { applyPreset } from "../src/presets.js";
+
+const DEG = Math.PI / 180;
+let failed = false;
+const ok = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`); if (!cond) failed = true; };
+
+{
+  const t = new Tyre("sport", 0.32);
+  ok(t.camberSlip(4000, 0) === 0, `zero camber -> zero equivalent slip`);
+  ok(t.camberSlip(0, 5 * DEG) === 0 && t.camberSlip(-10, 5 * DEG) === 0, `zero/negative load -> zero`);
+  ok(t.camberSlip(4000, 3 * DEG) === -t.camberSlip(4000, -3 * DEG), `+/-camber mirrors direction exactly`);
+
+  // small-camber linearity: alpha_gamma / sin(camber) is constant (= (2/3)(a/R))
+  const r1 = t.camberSlip(4000, 1 * DEG) / Math.sin(1 * DEG);
+  const r4 = t.camberSlip(4000, 4 * DEG) / Math.sin(4 * DEG);
+  ok(Math.abs(r1 - r4) / r1 < 1e-9, `alpha_gamma proportional to sin(camber) (ratio ${r1.toFixed(4)} == ${r4.toFixed(4)})`);
+
+  // load scaling: more load -> longer patch -> larger equivalent slip
+  ok(t.camberSlip(6000, 4 * DEG) > t.camberSlip(2000, 4 * DEG) && t.camberSlip(2000, 4 * DEG) > 0,
+    `equivalent slip rises with load (2000 N ${(t.camberSlip(2000, 4 * DEG) / DEG).toFixed(3)}deg < 6000 N ${(t.camberSlip(6000, 4 * DEG) / DEG).toFixed(3)}deg)`);
+
+  // patch-length scaling: lower pressure -> longer patch -> larger equivalent slip
+  const t2 = new Tyre("sport", 0.32); t2.pressureColdPa = 350000;
+  ok(t.camberSlip(4000, 4 * DEG) > t2.camberSlip(4000, 4 * DEG), `longer patch (lower pressure) gives more equivalent slip`);
+
+  // ALGEBRAIC CONSISTENCY (labeled as such -- this is a code-matches-formula unit test, NOT a
+  // physical-credibility claim): camberSlip == (2/3)(a/R)sin(camber).
+  const a = t.contactPatch(4000).length / 2, expect = (2 / 3) * (a / t.radius) * Math.sin(4 * DEG);
+  ok(Math.abs(t.camberSlip(4000, 4 * DEG) - expect) < 1e-15, `algebraic consistency: camberSlip == (2/3)(a/R)sin(camber)`);
+}
+
+// PHYSICAL CREDIBILITY (INDEPENDENT range): alpha_gamma/sin(gamma) = (2/3)(a/R) equals the
+// camber-thrust/cornering-stiffness ratio C_Fγ/C_Fα (since thrust = C_Fα·alpha_gamma). Real
+// radials measure that ratio at ~0.05-0.15 -- an EXTERNALLY sourced band, not our formula. If
+// a tyre falls outside it, the patch length / radius (hence the model) is off.
+{
+  let allInBand = true;
+  console.log("\n=== camber-thrust ratio C_Fγ/C_Fα = alpha_gamma/sin(gamma) vs real-radial 0.05-0.15 ===");
+  console.log("  car          patch a(cm)  R(cm)   ratio     in band?");
+  for (const [name, axle] of [["aventador", 0], ["golf_gti", 0], ["gtr_r35", 2], ["volvo_bus", 2], ["fiat126", 0]]) {
+    const v = new Vehicle(0, 0, 0); applyPreset(name, v);
+    const c = v.cfg, L = c.cgToFrontAxle + c.cgToRearAxle;
+    const load = axle === 0 ? (c.mass * 9.81 * c.cgToRearAxle) / L / 2 : (c.mass * 9.81 * c.cgToFrontAxle) / L / 2;
+    const t = v.tyres[axle], a = t.contactPatch(load).length / 2;
+    const ratio = t.camberSlip(load, 1 * DEG) / Math.sin(1 * DEG);
+    const inBand = ratio >= 0.05 && ratio <= 0.15;
+    if (!inBand) allInBand = false;
+    console.log(`  ${name.padEnd(11)} ${(a * 100).toFixed(2).padStart(9)}  ${(t.radius * 100).toFixed(1).padStart(5)}   ${ratio.toFixed(4).padStart(6)}   ${inBand ? "yes" : "NO"}`);
+  }
+  ok(allInBand, `every tyre's camber-thrust ratio lands in the externally-sourced real-radial band 0.05-0.15`);
+}
+
+console.log(failed ? "\nFAIL" : "\nOK  derived camber equivalent-slip curve credible (dormant)");
+process.exit(failed ? 1 : 0);

@@ -93,8 +93,8 @@ function set(v, over, modes, gbKey) {
   v.resetTyreSize("rear");
   const wh = modes.wheels;
   if (wh) {
-    if (wh.front) { v.setTyreSize("front", wh.front.size, wh.front.rimWidth); if (wh.front.offset != null) v.cfg.frontOffset = wh.front.offset; if (wh.front.masses) v.setTyreComponentMasses("front", wh.front.masses); if (wh.front.pressure != null) v.setTyrePressure("front", wh.front.pressure); if (wh.front.count != null) v.setTyreCount("front", wh.front.count); }
-    if (wh.rear)  { v.setTyreSize("rear",  wh.rear.size,  wh.rear.rimWidth);  if (wh.rear.offset  != null) v.cfg.rearOffset  = wh.rear.offset;  if (wh.rear.masses)  v.setTyreComponentMasses("rear",  wh.rear.masses);  if (wh.rear.pressure  != null) v.setTyrePressure("rear",  wh.rear.pressure);  if (wh.rear.count  != null) v.setTyreCount("rear",  wh.rear.count); }
+    if (wh.front) { v.setTyreSize("front", wh.front.size, wh.front.rimWidth); if (wh.front.offset != null) v.cfg.frontOffset = wh.front.offset; if (wh.front.masses) v.setTyreComponentMasses("front", wh.front.masses); if (wh.front.pressure != null) v.setTyrePressure("front", wh.front.pressure); if (wh.front.count != null) v.setTyreCount("front", wh.front.count); if (wh.front.carcassRate != null) v.setTyreCarcassRate("front", wh.front.carcassRate); }
+    if (wh.rear)  { v.setTyreSize("rear",  wh.rear.size,  wh.rear.rimWidth);  if (wh.rear.offset  != null) v.cfg.rearOffset  = wh.rear.offset;  if (wh.rear.masses)  v.setTyreComponentMasses("rear",  wh.rear.masses);  if (wh.rear.pressure  != null) v.setTyrePressure("rear",  wh.rear.pressure);  if (wh.rear.count  != null) v.setTyreCount("rear",  wh.rear.count); if (wh.rear.carcassRate != null) v.setTyreCarcassRate("rear", wh.rear.carcassRate); }
   }
   v.relayout(); // recompile layout (now carrying the fitted radii) + driveline + chassis + inertia + static loads
 }
@@ -282,9 +282,10 @@ const INLINE_PRESETS = [
         // (vs the ~20/15/10 kg a passenger-size default estimates) -- authored so the rotating inertia is
         // real; the size-derived defaults assume a car-pressure alloy assembly, which underreads a truck's.
         // Commercial tyres run ~8 bar cold vs a car's ~2.3 (small stiff patch under the axle load).
-        // The rear is a DUAL (two tyres per corner sharing the drive-axle load) -> count 2.
-        wheels: { front: { size: "275/70R22.5 148", rimWidth: 9, offset: 120, masses: { tyre: 55, rim: 45, hub: 40 }, pressure: 800000 },
-                  rear:  { size: "275/70R22.5 148", rimWidth: 9, offset: 120, masses: { tyre: 55, rim: 45, hub: 40 }, pressure: 800000, count: 2 } } }) }, // commercial bus tyres, low grip
+        // The rear is a DUAL (two tyres per corner sharing the drive-axle load) -> count 2. A high-ply
+        // truck carcass is far stiffer than the touring-compound default -> carcassRate ~450 kN/m.
+        wheels: { front: { size: "275/70R22.5 148", rimWidth: 9, offset: 120, masses: { tyre: 55, rim: 45, hub: 40 }, pressure: 800000, carcassRate: 450e3 },
+                  rear:  { size: "275/70R22.5 148", rimWidth: 9, offset: 120, masses: { tyre: 55, rim: 45, hub: 40 }, pressure: 800000, count: 2, carcassRate: 450e3 } } }) }, // commercial bus tyres, low grip
 
   // 1995 Mazda RX-7 FD: 13B-REW twin-rotor sequential twin-turbo -- modest torque, revs to 8000, a
   // LIGHT flywheel (snappy rotary pickup), near 50/50 front-mid layout (low polar moment + low CG), RWD.

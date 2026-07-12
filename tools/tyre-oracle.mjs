@@ -60,7 +60,7 @@ const sd = (v, c) => ({ ...c, steerDeg: (c.steer ?? 0) * ((v.cfg.maxSteer * 180)
       if (w.omega !== 0 || w.load === 0) continue; // locked wheels only
       const tyre = v.tyres[i];
       const rho = Math.hypot(w.slipRatio / (2.0 / tyre.longitudinal), Math.tan(w.slipAngle) / (2.2 / tyre.cornering));
-      const expect = tyre.curve.f(Math.max(rho, 1e-6)) * tyre.gripAt(w.load) * tyre.muLongScale;
+      const expect = tyre.curve.f(Math.max(rho, 1e-6)) * (tyre.capacityAt(w.load) / w.load) * tyre.muLongScale;
       const got = Math.abs(w.fLong) / w.load;
       worst = Math.max(worst, Math.abs(got - expect) / expect);
       checked++;
@@ -146,7 +146,7 @@ const sd = (v, c) => ({ ...c, steerDeg: (c.steer ?? 0) * ((v.cfg.maxSteer * 180)
         const tyre = v.tyres[i];
         const rho = Math.hypot(w.slipRatio / (2.0 / tyre.longitudinal), Math.tan(w.slipAngle) / (2.2 / tyre.cornering));
         if (rho > 2) {
-          const expect = tyre.curve.f(rho) * tyre.gripAt(w.load);
+          const expect = tyre.curve.f(rho) * (tyre.capacityAt(w.load) / w.load);
           const got = Math.hypot(w.fLong / tyre.muLongScale, w.fLat / tyre.muLatScale) / w.load;
           worst = Math.max(worst, Math.abs(got - expect) / expect);
           n++;

@@ -20,6 +20,29 @@ import { makeTerrain } from "./terrain.js";
 
 const GRAVITY = 9.81;
 
+// Contact-relative camber (rad): the wheel's inclination measured against the LOCAL road
+// normal, not the chassis vertical -- so banking / uneven terrain is handled correctly. A
+// wheel standing chassis-vertical (chassisCamber 0) on a bank IS cambered w.r.t. the road by
+// the bank angle. `chassisCamber` (static + body roll) tilts the wheel about its rolling axis;
+// `wheelHeading` (body heading + steer) orients it in world; `roadNormal` is the world contact
+// normal (== [0,0,1] on flat). Build the wheel's spin axis S (horizontal lateral S0 tilted by
+// chassisCamber about the rolling axis); the signed inclination of S out of the road plane --
+// i.e. contact camber -- is asin(n.S) for unit vectors (the component of S along the normal is
+// sin of its angle to the plane). This holds for ANY normal, including combined longitudinal
+// grade + bank + steer; atan2(n.S, n.U) was only equivalent when the normal had no rolling-axis
+// component. Flat (n=Z): asin(sinγ)=chassisCamber; a bank adds its lateral component; a
+// longitudinal grade slightly reduces it by cos(grade) (the vertical camber-lean projected onto
+// a tilted normal). DORMANT: not read by the force path yet -- for Stage 3 activation; sign
+// convention confirmed at the rolling-test wiring.
+export function contactRelativeCamber(chassisCamber, wheelHeading, roadNormal) {
+  const cs = Math.cos(wheelHeading), sn = Math.sin(wheelHeading);
+  const s0x = -sn, s0y = cs; // horizontal lateral (spin axis, un-cambered) = left of the rolling dir
+  const cg = Math.cos(chassisCamber), sg = Math.sin(chassisCamber);
+  const Sx = s0x * cg, Sy = s0y * cg, Sz = sg; // wheel spin axis  S = S0*cosγ + Z*sinγ (unit)
+  const [nx, ny, nz] = roadNormal;
+  return Math.asin(clamp(nx * Sx + ny * Sy + nz * Sz, -1, 1));
+}
+
 // (Engine torque curve, cranking/idle/limiter constants -> powerplant.js)
 
 // Pristine defaults (never mutated) so the tuning panel can reset.
@@ -467,6 +490,9 @@ export class Vehicle {
   setTyrePressure(axle, pa) { if (typeof pa === "number") this.axleTyre(axle).pressureColdPa = pa; }
   // Author how many tyres share the load at each corner of an axle (a truck's dual rear = 2).
   setTyreCount(axle, n) { if (typeof n === "number") this.axleTyre(axle).tyreCount = n; }
+  // Author the carcass structural vertical rate (N/m) on an axle -- where a preset's
+  // construction differs from its compound default (a high-ply truck carcass on the bus).
+  setTyreCarcassRate(axle, rate) { if (typeof rate === "number") this.axleTyre(axle).carcassVerticalRate = rate; }
   // Restore an axle (both sides) to the baseline tyre size. Preset load calls this
   // before applying any per-axle override, so a car with no `modes.wheels` fits
   // the default size instead of keeping the previous car's fitted one.
@@ -900,10 +926,11 @@ export class Vehicle {
       const vFwd = vwx * cd + vwy * sd;
       const vLatW = -vwx * sd + vwy * cd;
 
-      // Grip coefficient, load-sensitive: the tyre makes less grip-per-kg the
-      // harder it's pressed past its RATED load, so dynamic weight transfer (and
-      // its front/rear split) shifts the handling balance.
-      let mu = tyre.gripAt(load);
+      // Force CAPACITY (N), load-sensitive: the tyre makes less grip-per-kg the harder
+      // it's pressed past its RATED load (globally-concave power law -> weight transfer and
+      // its front/rear split shift the handling balance). Carried as a FORCE, not a mu
+      // coefficient, so it stays finite at zero load (mu = cap/N would blow up).
+      let cap = tyre.capacityAt(load);
       if (!this.terrain.flat) {
         const s = this.terrain.sample(this.x + cs * px - sn * py, this.y + sn * px + cs * py);
         const n = s.normal;
@@ -915,7 +942,7 @@ export class Vehicle {
         // distributor (loads sum to mg). This is what makes grip fall ~cos and the
         // hold condition mu >= tan(tilt) EMERGE instead of the wrong mu >= sin(tilt).
         N = load * n[2];
-        mu = tyre.gripAt(N) * s.mu; // grip at the NORMAL load, x per-corner surface mu
+        cap = tyre.capacityAt(N) * s.mu; // capacity at the NORMAL load, x per-corner surface mu
         // Down-slope gravity, applied at THIS contact point with its CG moment, so a
         // wheel on a tilted bump pushes AND yaws the car (not just the body). Driven
         // by the FULL vertical load, NOT N -- load*nz*(nx,ny) would be the old R4
@@ -936,7 +963,7 @@ export class Vehicle {
       // Hoisted above the deflection update so the anti-windup clamp can use them.
       // Peak-slip grows with load (a heavily loaded tyre needs more slip to reach
       // peak). peakSlipLoadGain 0 -> load-independent, unchanged.
-      const slipLoadFac = tyre.ratedLoad > 0 ? 1 + tyre.peakSlipLoadGain * (N / tyre.ratedLoad - 1) : 1;
+      const slipLoadFac = tyre.ratedLoad > 0 ? 1 + tyre.peakSlipLoadGain * (N / tyre.tyreCount / tyre.ratedLoad - 1) : 1; // per-tyre load vs one tyre's rated (dual-aware)
       const saPeak = clamp(2.2 / tyre.cornering, 0.07, 0.6) * slipLoadFac;
       const srPeak = clamp(2.0 / tyre.longitudinal, 0.04, 0.35) * slipLoadFac;
 
@@ -1036,35 +1063,36 @@ export class Vehicle {
         sy = dirY * Math.min(rho, 1e9);
       }
 
-      // Camber, computed BEFORE the force so helpful camber can WIDEN lateral grip
-      // (raise the coefficient), not merely re-budget it. Static camber is mirrored
-      // L/R (side sign); body roll tilts every wheel the same world way (no side).
-      // Helpful camber points INTO the turn -- opposite the lateral slip sy (the
-      // force opposes the slip) -- and lifts the lateral grip coefficient; harmful
-      // (out-of-turn) camber does not. The thrust + boost are rolling effects that
-      // fade at a standstill. Off by default (camberStiff 0) -> muLatEff = muLatScale,
-      // thrust 0 -> exact no-op.
-      let muLatEff = tyre.muLatScale;
+      // Chassis-relative camber: static alignment (mirrored L/R by side sign) minus the
+      // body-roll tilt (same world way for every wheel). Flat-terrain-exact -- the
+      // contact-normal (bank/slope) component is deferred, exactly like the normal-load
+      // resolution N = load*nz above.
+      const side = this.layout.wheels[i].side; // +1 left, -1 right
+      const chassisCamber = tyre.staticCamber * side - tyre.camberGain * rollAngle;
+      // Camber capacity: the width-strip normal-load redistribution reduces TOTAL friction
+      // capacity (the concave load-sensitivity kernel makes an overloaded shoulder lose more
+      // than the lightened one gains), so it scales the COMMON force capacity -- braking AND
+      // cornering. 1.0 at zero camber (exact no-op). Its differential stiffness is the tyre's
+      // explicit carcassVerticalRate. Geometric -> NOT rollGated.
+      const camberCap = tyre.camberCapacityRatio(N, chassisCamber);
+      cap *= camberCap;
+      w.camberCap = camberCap; // telemetry (not in the golden trace)
+      w.capEff = cap;          // final post-terrain, post-camber force capacity (N)
+      // Camber THRUST: linear placeholder, still behind the camberStiff gate + rollGate
+      // (a kinematic rolling effect, fades at rest), OFF by default. Replaced by the brush
+      // model in a later stage, where it must sit inside this (reduced) friction ellipse.
       let fCam = 0;
-      if (tyre.camberStiff !== 0) {
-        const side = this.layout.wheels[i].side; // +1 left, -1 right
-        const camber = tyre.staticCamber * side - tyre.camberGain * rollAngle;
-        const rollGate = Math.tanh(Vabs / 1.5); // 0 at rest -> 1 once rolling
-        const helpful = camber * sy < 0 ? Math.abs(camber) * rollGate : 0; // into-turn
-        muLatEff = tyre.muLatScale * (1 + tyre.camberGripGain * helpful);
-        fCam = tyre.camberStiff * N * camber * rollGate; // camber thrust (normal-load), added below
-      }
+      if (tyre.camberStiff !== 0) fCam = tyre.camberStiff * N * chassisCamber * Math.tanh(Vabs / 1.5);
 
-      // Combined-slip force: rises to mu*load at normalized slip = 1, then falls
-      // toward the sliding plateau. Past the peak the tire LETS GO and slides.
-      // Elliptical: scale long/lat components (1/1 = isotropic circle); helpful
-      // camber additionally lifts the lateral coefficient (muLatEff).
+      // Combined-slip force: rises to the capacity at normalized slip = 1, then falls toward
+      // the sliding plateau. Past the peak the tyre LETS GO and slides. Elliptical: scale
+      // long/lat components by the construction anisotropy (1/1 = isotropic circle).
       let fLong = 0;
       let fLat = 0;
       if (rho > 1e-5) {
-        const Fmag = mu * N * tyre.curve.f(rho); // Inf-safe: f(Infinity) = lockGrip exactly
+        const Fmag = cap * tyre.curve.f(rho); // cap = force capacity (N); Inf-safe: f(Infinity) = lockGrip
         fLong = Fmag * dirX * tyre.muLongScale;
-        fLat = -Fmag * dirY * muLatEff;
+        fLat = -Fmag * dirY * tyre.muLatScale;
       }
       fLat += fCam; // camber thrust
 
@@ -1080,12 +1108,12 @@ export class Vehicle {
       fLong += (tyre.damp * N * (w.ux - uxPrev)) / h;
       fLat -= (tyre.damp * N * (w.uy - uyPrev)) / h;
 
-      // ONE friction-envelope clamp (elliptical), against the same axes the base
-      // force uses: long = muLongScale, lateral = muLatEff. Replaces the two earlier
-      // per-step circle clamps and their order-dependence; at defaults it is the
-      // isotropic circle.
-      const aLong = mu * tyre.muLongScale * N;
-      const aLat = mu * muLatEff * N;
+      // ONE friction-envelope clamp (elliptical), against the same axes the base force uses
+      // (long = muLongScale, lat = muLatScale) and the SAME post-camber capacity `cap` -- so
+      // the camber capacity reduction shrinks the envelope and this clamp holds the combined
+      // (slip + damping + any thrust) force inside it. At defaults it is the isotropic circle.
+      const aLong = cap * tyre.muLongScale;
+      const aLat = cap * tyre.muLatScale;
       if (aLong > 1e-9 && aLat > 1e-9) {
         const q = (fLong / aLong) ** 2 + (fLat / aLat) ** 2;
         if (q > 1) { const s = 1 / Math.sqrt(q); fLong *= s; fLat *= s; }
