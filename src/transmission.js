@@ -9,9 +9,9 @@
 //
 // Shift intent is CAPABILITY-NEUTRAL: the controller layer always offers both a sequential request
 // (controls.shiftUp / shiftDown) AND an absolute H-gate (controls.gear: -1 = R, 0 = N, 1..N, or null =
-// no gate). Each box consumes only what its mechanism has -- the full manual reads the H-gate; the AMT
-// and DCT-sport read up/down; the autos/EV ignore both (they pick their own gear). That's the seam that
-// keeps devices and gearboxes decoupled -- see src/controllers/.
+// no gate). Each box consumes the intents according to its mechanism. The full manual accepts an
+// absolute gate or translates up/down into a neighbouring gate; the AMT and DCT interpret up/down
+// through their own selectors; autos/EV may ignore them. This keeps devices and gearboxes decoupled.
 //
 // Contract the Vehicle relies on (see vehicle.js `update` / `_step`):
 //   update(controls, s, dt)  once per step: choose gear + drive direction; may set `event`
@@ -110,10 +110,10 @@ class Transmission {
 
 // ---------------------------------------------------------------------------
 // Full manual: an H-PATTERN box with a real neutral. Stallable; you work the clutch and match the revs
-// yourself. It is driven by the controller's ABSOLUTE H-gate (`controls.gear`: -1 = R, 0 = N, 1..N) --
-// NOT sequential up/down, which a real H-gate manual has no lever for. So a device with no gate (a
-// standard pad, or a keyboard before you touch the number row) leaves it in neutral; a G29 shifter or
-// the keyboard number row selects a gear directly.
+// yourself. An absolute H-gate (`controls.gear`: -1 = R, 0 = N, 1..N) selects a gear directly. Relative
+// up/down intent is also accepted as a usability control: it chooses the neighbouring forward gate but
+// still goes through the same unload, clutch and rev-match mechanics. Down from first stops at N;
+// reverse remains explicit so an extra downshift can never engage it accidentally.
 //
 // Selecting a gear tries to slot it: it first comes OUT into neutral (only when the box is unloaded --
 // off-throttle, or clutch in), then drops INTO the gear once the dogs line up (rev-matched, or clutch
@@ -125,6 +125,8 @@ export class ManualGearbox extends Transmission {
     this._neutral = true; // start out of gear (N)
     this._target = null; // gear being attempted (the selected gate, until it slots)
     this._prevGate = null; // last H-gate value, to detect a change of selection
+    this._prevUp = false;
+    this._prevDown = false;
   }
 
   reset() {
@@ -132,6 +134,7 @@ export class ManualGearbox extends Transmission {
     this._neutral = true;
     this._target = null;
     this._prevGate = null;
+    this._prevUp = this._prevDown = false;
     this.event = null;
   }
 
@@ -147,8 +150,21 @@ export class ManualGearbox extends Transmission {
     // Absolute H-gate selection (null = no gate device / nothing selected -> leave the box alone).
     const raw = controls.gear;
     const gate = raw == null ? null : Math.max(-1, Math.min(MAXG, raw));
-    if (gate != null && gate !== this._prevGate) this._target = gate; // a new selection to go for
+    const gateChanged = gate != null && gate !== this._prevGate;
+    if (gateChanged) this._target = gate; // absolute selection wins if both arrive this frame
     this._prevGate = gate;
+
+    // Relative selection is edge-triggered, while its target stays latched until the normal manual
+    // shift succeeds. A second quick press steps from the pending target, so requests can be queued.
+    const upEdge = !!controls.shiftUp && !this._prevUp;
+    const downEdge = !!controls.shiftDown && !this._prevDown;
+    this._prevUp = !!controls.shiftUp;
+    this._prevDown = !!controls.shiftDown;
+    if (!gateChanged && (upEdge || downEdge)) {
+      const current = this._target ?? (this._neutral ? 0 : this._seqGear);
+      if (upEdge) this._target = current < 0 ? 0 : Math.min(MAXG, current + 1);
+      else this._target = current > 1 ? current - 1 : 0;
+    }
 
     // No clutch means no shortcut: you can't unload a torque-locked box under power, and you can't slot
     // a gear without matching revs. So clutchless => clutchIn false -> LIFT off (to come out) and

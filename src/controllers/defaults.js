@@ -13,14 +13,14 @@ export const PROFILES = [
     label: "Keyboard",
     icon: "⌨️",
     description: "WASD / arrows to drive. Digital keys are shaped into analog steering. " +
-      "Number row is an H-gate (1-6, 0 = N, reverse key) so you can drive a full manual; Q/E paddle-shift the rest.",
+      "Number row selects H-gate positions (1-6, 0 = N, reverse key); Q/E also step through manual gears for convenience.",
   },
   {
     id: "gamepad",
     label: "PS5 Controller",
     icon: "🎮",
     description: "DualSense / Xbox / any standard-mapping pad. Analog triggers + left stick, " +
-      "L1/R1 sequential paddles. No H-gate, so it can't drive a full manual (that's intentional).",
+      "L1/R1 relative shifting works with sequential and full-manual gearboxes.",
   },
   {
     id: "g29",
@@ -45,8 +45,8 @@ export const CONTROLLER_DEFAULTS = {
   keyboard: {
     steerRate: 3.2,     // how fast the steer COMMAND ramps toward full lock while a key is held (1/s)
     steerReturn: 4.5,   // how fast it recentres when you let go (1/s) -- a touch quicker than turn-in
-    // Key bindings (KeyboardEvent.code). Steering/pedals are held; the H-gate keys are momentary
-    // presses that LATCH the selected gear (a keyboard has no physical gate).
+    // Key bindings (KeyboardEvent.code). Steering/pedals are held; H-gate keys are momentary absolute
+    // selections because a keyboard has no physical lever whose position can be reported continuously.
     keys: {
       throttle: ["KeyW", "ArrowUp"],
       brake: ["KeyS", "ArrowDown"],
@@ -112,7 +112,7 @@ export const CONTROLLER_DEFAULTS = {
       gears: [12, 13, 14, 15, 16, 17], // 1st .. 6th
       reverse: 18,                       // push-down + right gate
     },
-    // Wheel paddles (sequential -- used by DCT-sport / AMT, ignored by a full manual).
+    // Wheel paddles provide relative shift intent; the H-shifter still provides absolute selection.
     paddles: { up: 4, down: 5 },
     // Wheel face buttons.
     buttons: { ebrake: 0, reset: 3 }, // triangle

@@ -1,8 +1,7 @@
 // Standard-mapping gamepad controller (PS5 DualSense, Xbox, ...). An analog device: the sticks and
 // triggers pass straight through with a small deadzone + steer expo for fine control near centre.
-// Button/axis indices come from the `gamepad` profile (W3C standard mapping). It exports sequential
-// up/down paddles (L1/R1) but NO H-gate -- a pad honestly can't drive a full manual, which is the
-// intended separation of concerns (the full manual only listens to the H-gate).
+// Button/axis indices come from the `gamepad` profile (W3C standard mapping). It exports relative
+// up/down requests (L1/R1) but no absolute H-gate; each gearbox interprets those requests itself.
 
 import { CONTROLLER_DEFAULTS, shapeSteer, neutralState } from "./defaults.js";
 import { firstPad } from "../gamepad.js";

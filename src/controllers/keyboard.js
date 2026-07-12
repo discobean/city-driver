@@ -2,8 +2,8 @@
 // into the normalized driver-intent state. A keyboard is a DIGITAL device, so its job is to model the
 // analog that the hardware lacks: a "hand model" ramps the steer command toward full lock (the tunable
 // the user thinks of as keyboard "steer speed"), and the pedals read 1 while held (the vehicle's
-// actuator-rate limits make them progressive). It also exposes an H-gate on the number row so a
-// keyboard CAN drive a full manual -- Q/E stay as sequential paddles for the other boxes.
+// actuator-rate limits make them progressive). It also exposes absolute gear selections on the number
+// row; Q/E remain relative shift requests that every multi-speed gearbox may interpret.
 
 import { CONTROLLER_DEFAULTS } from "./defaults.js";
 import { approach } from "../utils.js";
@@ -16,7 +16,7 @@ export class KeyboardController {
     this.cfg = cfg;
     this.keys = new Set();
     this._steer = 0;    // ramped steer command (-1..1)
-    this._gear = null;  // latched H-gate selection: null until first gate press, then -1/0/1..N
+    this._gear = null;  // one-shot absolute gear request: -1/0/1..N, consumed by sample()
     this.onInput = null; // fired on the first keydown (manager wires the UI wake to it)
 
     window.addEventListener("keydown", (e) => this._onKey(e, true));
@@ -32,8 +32,9 @@ export class KeyboardController {
   _onKey(e, down) {
     if (down && NO_SCROLL.has(e.key)) e.preventDefault();
     if (down) {
+      const fresh = !this.keys.has(e.code);
       this.keys.add(e.code);
-      this._latchGate(e.code);
+      if (fresh) this._selectGear(e.code);
       if (this.onInput) this.onInput();
     } else {
       this.keys.delete(e.code);
@@ -42,9 +43,9 @@ export class KeyboardController {
 
   _has(codes) { return codes.some((c) => this.keys.has(c)); }
 
-  // Number row is a virtual H-gate: latch the selected gear on keydown (a keyboard has no physical
-  // gate that stays put, so we remember the last selection).
-  _latchGate(code) {
+  // A number-row press is an absolute selection event, rather than persistent gate state. This lets
+  // Q/E move away and a later press of the same number select it again cleanly.
+  _selectGear(code) {
     const c = this.cfg;
     const fwd = c.gateForward.indexOf(code);
     if (fwd >= 0) { this._gear = fwd + 1; return; }
@@ -61,6 +62,8 @@ export class KeyboardController {
     // a touch quicker. Then express it as degrees of THIS car's lock for the physics.
     const rate = (dir === 0 ? this.cfg.steerReturn : this.cfg.steerRate) * Math.max(0, dt);
     this._steer = approach(this._steer, dir, rate);
+    const gear = this._gear;
+    this._gear = null;
     return {
       throttle: this._has(k.throttle) ? 1 : 0,
       brake: this._has(k.brake) ? 1 : 0,
@@ -69,7 +72,7 @@ export class KeyboardController {
       ebrake: this._has(k.ebrake) ? 1 : 0,
       shiftUp: this._has(k.shiftUp),
       shiftDown: this._has(k.shiftDown),
-      gear: this._gear,
+      gear,
       reset: this._has(k.reset),
     };
   }
