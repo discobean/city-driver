@@ -8,6 +8,7 @@
 //  5. landing-chirp: touchdown after the jump deposits briefly (real chirp).
 import { Vehicle } from "../src/vehicle.js";
 import { PHYSICS_DT } from "../src/config.js";
+import { applyPreset } from "../src/presets.js";
 
 let failed = false;
 const check = (name, ok, detail) => {
@@ -91,6 +92,10 @@ const MIN = 2.0; // SKID_MIN_SLIP in main.js
 // ---- 4: standing burnout marks ----------------------------------------------
 {
   const v = new Vehicle(0, 0, 0);
+  // Use a car that genuinely exceeds rear-tyre adhesion at launch. The generic default can
+  // legitimately hook up as tyre/radius physics evolves; that is not a burnout and must not be
+  // forced to mark merely to satisfy this rendering-signal oracle.
+  applyPreset("carrera_s_997", v);
   v.setChassis("quarter");
   let peak = 0;
   for (let f = 0; f < 3 / PHYSICS_DT; f++) {

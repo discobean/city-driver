@@ -294,9 +294,12 @@ export class Vehicle {
       spin: 0, // |slip| magnitude, for the renderer
       driven: false,
       radius: lw.radius, // tyre radius (m); set per axle each step, used by the renderer
+      loadedRadius: lw.radius, // live wheel-centre height radius (m)
+      effectiveRadius: lw.radius, // live rolling/torque transformer radius (m)
       ux: 0, // longitudinal contact-patch deflection (m); transient slip ratio = ux/sigmaX
       uy: 0, // lateral contact-patch deflection (m); transient slip = uy/sigmaY
       mAlign: 0, // self-aligning torque this step (Nm), for telemetry / steering feel
+      contactTorque: 0, // Fx*R_e reaction applied by the wheel integrator this step (Nm)
     }));
 
     // Telemetry
@@ -347,6 +350,16 @@ export class Vehicle {
     this.driveline = makeDriveline(this._drivelineName, this.layout);
     this.chassis = makeChassis(this._chassisName, this.cfg, this.layout);
     this._applyDriven();
+    // The transmission reads the driven radius before the first force pass. A preset/geometry
+    // rebuild must therefore discard the previous fitting's cached live radii immediately;
+    // otherwise frame one uses the old car's gearing. The force loop replaces these free-radius
+    // seeds with live loaded/effective values in the same update.
+    if (this.wheels) for (let i = 0; i < this.layout.wheelCount; i++) {
+      const r = this.tyres[i].radius;
+      this.wheels[i].radius = r;
+      this.wheels[i].loadedRadius = r;
+      this.wheels[i].effectiveRadius = r;
+    }
     this.recompute();
     // Nothing tyre-side to seed here: rated load and rotating inertia are DERIVED
     // getters on the Tyre (from its authored load index / component masses / size),
@@ -465,8 +478,8 @@ export class Vehicle {
   _drivenRadius() {
     const d = this.driveline.driven;
     let sum = 0, n = 0;
-    for (let i = 0; i < this.tyres.length; i++) if (d[i]) { sum += this.tyres[i].radius; n++; }
-    return n ? sum / n : this.tyres[0].radius; // fall back to a corner that always exists (1-axle safe)
+    for (let i = 0; i < this.tyres.length; i++) if (d[i]) { sum += this.wheels[i].effectiveRadius; n++; }
+    return n ? sum / n : this.wheels[0].effectiveRadius; // one corner always exists (1-axle safe)
   }
   // A per-axle "fitting" view: reads come from the left tyre, but WRITES go to
   // both sides (applyType / sliders / restore) so an axle stays a matched pair
@@ -573,6 +586,7 @@ export class Vehicle {
     for (const w of this.wheels) {
       w.omega = w.slipRatio = w.slipAngle = w.spin = 0;
       w.slipSpeed = w.slidePower = w.fLong = w.fLat = 0;
+      w.contactTorque = 0;
       w.ux = w.uy = 0;
       w.mAlign = 0;
     }
@@ -978,8 +992,18 @@ export class Vehicle {
       // a parked car -- no velocity floor, no settle hack. Backward-Euler on the
       // decay term gives amplification sigma/(sigma+h|V|) in (0,1]: unconditionally
       // stable and monotone at every speed, including a dead stop.
-      const r = tyre.radius;
-      w.radius = r; // carry the tyre size out for the renderer
+      // Stage 4 radius assignment. QuarterCarChassis owns a real tyre spring, so read its
+      // LIVE compression state. Other chassis expose no tyre-compression DOF and use the
+      // declared quasi-static N/k fallback. Never infer quarter compression from its dynamic
+      // contact force: that would misread tyre damping as geometry.
+      const liveDeflection = N > LOAD_EPSILON ? this.chassis.tyreDeflection(i) : 0;
+      const radiusGeom = liveDeflection == null
+        ? tyre.radiusGeometry(N, c.tyreRate)
+        : tyre.radiusGeometryFromDeflection(liveDeflection);
+      const r = radiusGeom.effectiveRollingRadius;
+      w.radius = tyre.radius; // FREE radius: undeformed mesh geometry
+      w.loadedRadius = radiusGeom.staticLoadedRadius; // wheel-centre height
+      w.effectiveRadius = r; // rolling kinematics + force/torque transformer
       const Vabs = Math.abs(vFwd); // raw rolling speed; NO 1.5 floor
       // Relaxation lengths DERIVED from the live contact patch (load/pressure/width/
       // dual-share), floored at SIGMA_MIN -- no longer fixed per-compound constants.
@@ -1046,7 +1070,7 @@ export class Vehicle {
       // rolling (omega*r == Vref) and under wheelspin (omega*r is the dominant speed, so Vref =
       // omega*r), but SCALED DOWN toward zero under braking as omega*r falls below the ground
       // speed Vref -- vanishing exactly at lockup.
-      const VsyEff = Vsy - w.omega * r * Math.tan(tyre.camberSlip(N, camber));
+      const VsyEff = Vsy - w.omega * r * Math.tan(tyre.camberSlip(N, camber, r));
 
       let slipping = false;
       if (N <= LOAD_EPSILON) {
@@ -1148,7 +1172,8 @@ export class Vehicle {
       // reflected flywheel inertia, so the same torque spins them up more slowly --
       // exactly as a real geartrain (the flywheel is rigidly along for the ride).
       const wheelInertia = tyre.inertia + (w.driven ? lockedReflectedInertia : 0);
-      const driveNet = driveTorque[i] - fLong * r; // everything except the brake
+      w.contactTorque = fLong * r;
+      const driveNet = driveTorque[i] - w.contactTorque; // everything except the brake
       const omFree = w.omega + (h * driveNet) / wheelInertia;
       // The brake is Coulomb friction OPPOSING rotation: it can decelerate the
       // wheel to a stop and hold it there, but never spin it backwards. Clamping

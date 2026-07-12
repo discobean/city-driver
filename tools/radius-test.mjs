@@ -1,7 +1,6 @@
-// Stage 4 (DORMANT): free radius, static loaded radius, and coefficient-free effective rolling
-// radius from the inextensible-belt chord model. Nothing in the live wheel/slip/gearing/render
-// path reads these methods yet, so this
-// test must not require a golden rebaseline. cfg.tyreRate is one TOTAL spring rate per corner;
+// Stage 4 geometry: free radius, static loaded radius, and coefficient-free effective rolling
+// radius from the inextensible-belt chord model. The live wiring is tested separately in
+// radius-wire-test.mjs. cfg.tyreRate is one TOTAL spring rate per corner;
 // QuarterCarChassis installs it directly as each corner's tyre spring `_kt`.
 
 import { Tyre } from "../src/tyre.js";
@@ -72,7 +71,7 @@ const rig = (name, axle = 0) => {
 };
 
 // Representative deliverable table and exact agreement with the QuarterCar spring law N/k.
-console.log("\n=== dormant loaded-radius geometry (static corner load) ===");
+console.log("\n=== loaded-radius geometry (static corner load) ===");
 console.log("  preset       axle  count  load(N)  rate(kN/m)  free(mm)  loaded(mm)  effective(mm)  defl(mm)  sidewall%");
 for (const [name, axle, label] of [["fiat126", 0, "Fiat F"], ["golf_gti", 0, "Golf F"], ["aventador", 2, "Aventador R"], ["volvo_bus", 2, "Bus R"]]) {
   const { tyre, load, rate } = rig(name, axle);
@@ -102,5 +101,5 @@ for (const [name, axle, label] of [["fiat126", 0, "Fiat F"], ["golf_gti", 0, "Go
     `preset switch restores target corner tyre rate (${switched.cfg.tyreRate / 1e3} kN/m), matching a fresh target`);
 }
 
-console.log(failed ? "\nFAIL" : "\nOK  Stage 4 radius geometry sane (dormant; effective rolling radius derived)");
+console.log(failed ? "\nFAIL" : "\nOK  Stage 4 radius geometry sane (effective rolling radius derived)");
 process.exit(failed ? 1 : 0);

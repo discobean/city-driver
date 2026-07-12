@@ -617,7 +617,10 @@ export class GLRenderer {
     for (let i = 0; i < rig.wheels.length; i++) {
       const rw = rig.wheels[i], w = v.wheels[i];
       const stroke = ch.strokeZ ? ch.strokeZ(i) || 0 : 0;
-      rw.wg.position.z = rw.r - stroke - rig.hRot;
+      // Mesh geometry keeps the free radius, but its centre follows the live loaded radius.
+      // Until tread flattening is rendered, the round mesh may visually intersect the road by
+      // the physical deflection; that is preferable to placing the hub at the free radius.
+      rw.wg.position.z = (w.loadedRadius || rw.r) - stroke - rig.hRot;
       rw.steer.rotation.z = w.steer || 0;
       rw.tyreMat.color.setHex(wheelColor(w.spin || 0));
     }

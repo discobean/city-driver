@@ -95,6 +95,10 @@ class Chassis {
   // drawn wheel off the body by exactly this, so wheel-to-body separation on
   // screen is bounded by real travel. 0 for chassis without stroke state.
   strokeZ() { return 0; }
+  // Actual tyre-spring compression at corner i when this chassis owns one. Null means
+  // the Vehicle must use its quasi-static N/k fallback. A dynamic chassis must never
+  // reconstruct compression from its spring+damper contact-force output.
+  tyreDeflection() { return null; }
   // TRUE when the driving model's domain has been exceeded (body into the
   // ground / tipped past the static rollover angle) -- the GAME decides what
   // to do (crash-reset); no physics reads this. Only chassis with vertical
@@ -713,6 +717,11 @@ export class QuarterCarChassis extends Chassis {
   strokeZ(i) {
     if (!this._pxp) return 0;
     return this.z + this.phi * this.pos[i][1] + this.theta * this._pxp[i] - this.zw[i];
+  }
+  tyreDeflection(i) {
+    if (!this._preT || !this._kt || !this.zw) return null;
+    const zr = this._prevRoadZ ? this._prevRoadZ[i] : 0;
+    return Math.max(0, this._preT[i] / this._kt - (this.zw[i] - zr));
   }
   get label() { return "Quarter-car (ride)"; }
   get controls() { return QUARTER_CONTROLS; }

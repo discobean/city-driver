@@ -366,7 +366,10 @@ function measureFreq(samples, dt, tStart, tEnd) {
   // Long settle: the wheels must be fully at rest on their droop stops before
   // the pulse, or the droop-transient pumping (the documented untracked
   // wheel-vertical channel) contaminates the caliper-exchange measurement.
-  for (let f = 0; f < 96; f++) v.update(PHYSICS_DT, C());
+  // The live effective radius slightly changes the preceding launch gearing and therefore the
+  // suspension state at take-off. Give the existing droop-settle gate one full second; this test
+  // measures the later caliper exchange, not that launch-dependent vertical transient.
+  for (let f = 0; f < 120; f++) v.update(PHYSICS_DT, C());
   const q0 = (v.chassis.q ?? 0);
   const Iyy = v.chassis._Iyy;
   const spin0 = v.wheels.reduce((s, w, i) => s + v.tyres[i].inertia * w.omega, 0);

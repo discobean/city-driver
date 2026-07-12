@@ -487,10 +487,9 @@ export class Tyre {
   // total rate are the sums of two matched tyres, so load/rate already gives the deflection
   // of either tyre -- dividing by tyreCount again would be wrong.
   //
-  // Do not feed a spring+damper contact-force transient into N/k: once activated, a dynamic
-  // quarter-car must expose its actual spring compression state instead. This is deliberately
-  // DORMANT geometry: live wheel kinematics still use `radius`. The
-  // compression is bounded by the available sidewall height, so even an invalid overload
+  // Do not feed a spring+damper contact-force transient into N/k: the live QuarterCarChassis
+  // exposes its actual spring compression state instead; simpler chassis use this quasi-static
+  // path. Compression is bounded by the available sidewall height, so even an invalid overload
   // cannot put the hub below the rim. No unexplained numerical radius floor is involved.
   verticalDeflection(load, cornerVerticalRate) {
     if (!Number.isFinite(load)) throw new RangeError(`tyre load must be finite, got ${load}`);
@@ -518,16 +517,25 @@ export class Tyre {
   // the pressure-membrane footprint length from contactPatch(), which continues to own
   // relaxation, width strips and camberSlip. They are different reduced mechanisms.
   //
-  // Activation map (still DORMANT): R_e -> rolling kinematics (Vsx/Vref, gearing/speedo,
+  // Active assignment map: R_e -> rolling kinematics (Vsx/Vref, gearing/speedo,
   // camber wind and camberSlip denominator) AND the longitudinal-force torque transformer
   // arm, so angular/translational power is conserved; R_loaded -> wheel-centre height only;
   // R_free -> component inertia and undeformed rendering geometry. Using R_loaded for Fx torque
   // while using R_e for slip would create/lose power (Pacejka sec. 9.4 uses R_e for both).
   radiusGeometry(load, cornerVerticalRate) {
-    const freeRadius = this.radius;
-    const sidewallHeight = Math.max(0, freeRadius - this.rimRadius);
     const deflection = this.verticalDeflection(load, cornerVerticalRate);
     const rawDeflection = load > 0 ? load / cornerVerticalRate : 0;
+    return this.radiusGeometryFromDeflection(deflection, rawDeflection);
+  }
+
+  // Dynamic chassis models that own a real tyre spring must pass their actual spring
+  // compression here; deriving it back from contact force would fold tyre damping into N/k.
+  radiusGeometryFromDeflection(deflection, rawDeflection = deflection) {
+    if (!Number.isFinite(deflection) || deflection < 0) throw new RangeError(`tyre deflection must be finite and >= 0, got ${deflection}`);
+    if (!Number.isFinite(rawDeflection) || rawDeflection < 0) throw new RangeError(`raw tyre deflection must be finite and >= 0, got ${rawDeflection}`);
+    const freeRadius = this.radius;
+    const sidewallHeight = Math.max(0, freeRadius - this.rimRadius);
+    deflection = Math.min(deflection, sidewallHeight);
     const staticLoadedRadius = freeRadius - deflection;
     const rollingContactHalfChord = Math.sqrt(Math.max(0, 2 * freeRadius * deflection - deflection * deflection));
     const chordRatio = freeRadius > 0 ? clamp(rollingContactHalfChord / freeRadius, 0, 1) : 0;
@@ -695,12 +703,14 @@ export class Tyre {
   // slip means camber thrust EMERGES from the same curve as slip-angle force: it automatically
   // carries the LIVE capacity (terrain + Stage-2 camber-reduced), muLatScale, the load-dependent
   // saPeak, the relaxation transient, and combined-slip/ellipse saturation -- with no separate
-  // force, no gain, and no speed gate. `a` = half contact length; R is the FREE radius (the
-  // effective rolling radius R_e, ~2-3% smaller, is a documented refinement).
-  camberSlip(load, camber) {
+  // force, no gain, and no speed gate. `a` = half contact length and R_e is the live effective
+  // rolling radius supplied by the Stage-4 wheel geometry (free radius only as a standalone-call
+  // default before a wheel has live state).
+  camberSlip(load, camber, effectiveRollingRadius = this.radius) {
     if (camber === 0 || !(load > LOAD_EPSILON)) return 0;
+    if (!(effectiveRollingRadius > 0) || !Number.isFinite(effectiveRollingRadius)) throw new RangeError(`effective rolling radius must be finite and > 0, got ${effectiveRollingRadius}`);
     const a = this.contactPatch(load).length / 2; // half contact length (m)
-    return (2 / 3) * (a / this.radius) * Math.sin(camber); // camber-equivalent slip angle (rad), signed
+    return (2 / 3) * (a / effectiveRollingRadius) * Math.sin(camber); // camber-equivalent slip angle (rad), signed
   }
 
   get controls() { return TYRE_CONTROLS; }
