@@ -1,5 +1,5 @@
-// Stage 5 DORMANT: first-principles tread-brush stiffness and emergent peak slip.
-// Nothing in vehicle.js consumes these methods yet; replay goldens must remain bit-identical.
+// Stage 5 derivation: first-principles tread-brush stiffness and emergent peak slip.
+// Live force-path wiring is pinned separately by brush-wire-test.mjs.
 
 import { Tyre, TYRE_TYPES } from "../src/tyre.js";
 
@@ -9,6 +9,11 @@ const near = (a, b, rel = 1e-10) => Math.abs(a - b) <= rel * Math.max(1, Math.ab
 const CURVE_SLOPE = 1.83 * 1.46; // independently pins the live curve's documented derivative
 const RATE = 250e3;
 const geom = (t, load, rate = RATE) => t.radiusGeometry(load, rate);
+const LEGACY = {
+  sport: { cornering: 17, longitudinal: 18 }, touring: { cornering: 14, longitudinal: 15 },
+  slick: { cornering: 22, longitudinal: 23 }, drift: { cornering: 12, longitudinal: 14 },
+  offroad: { cornering: 10, longitudinal: 11 },
+}; // provenance only: these values are not Tyre properties or live controls
 
 // Exact brush integral and dimensions: C = tyreCount * 2*k_t*w*a^2.
 {
@@ -25,9 +30,10 @@ const geom = (t, load, rate = RATE) => t.radiusGeometry(load, rate);
 // lateral small-slip derivative. Peak is a tan(angle) coordinate, as used by vehicle.js.
 for (const type of TYRE_TYPES) {
   const t = new Tyre(type.name);
+  const legacy = LEGACY[type.name];
   const g = geom(t, t.ratedLoad), patch = t.brushContactPatch(t.ratedLoad, g), old = t.contactPatch(t.ratedLoad);
   const peak = t.brushPeakSlips(t.ratedLoad, g);
-  ok(patch.width === old.width && near(patch.length, old.length) && patch.widthCapped && !patch.geometryLimited && near(peak.lateralTan, 2.2 / type.cornering),
+  ok(patch.width === old.width && near(patch.length, old.length) && patch.widthCapped && !patch.geometryLimited && near(peak.lateralTan, 2.2 / legacy.cornering),
     `${type.name}: rated footprint equals legacy exactly and peak tan(alpha) ${peak.lateralTan.toFixed(4)} is unchanged`);
 }
 
@@ -163,8 +169,8 @@ console.log("\n=== dormant Stage-5 compound inputs and reference peaks ===");
 console.log("compound     k_t (MN/m³)  k_yaw(kNm/rad)  lateral peak  derived long peak  old long peak");
 for (const type of TYRE_TYPES) {
   const t = new Tyre(type.name), p = t.brushPeakSlips(t.ratedLoad, geom(t, t.ratedLoad));
-  console.log(`${type.name.padEnd(12)} ${(t.treadShearStiffness / 1e6).toFixed(1).padStart(9)} ${(t.beltYawStiffness / 1000).toFixed(1).padStart(16)} ${p.lateralTan.toFixed(4).padStart(13)} ${p.longitudinalRatio.toFixed(4).padStart(18)} ${(2.0 / type.longitudinal).toFixed(4).padStart(14)}`);
+  console.log(`${type.name.padEnd(12)} ${(t.treadShearStiffness / 1e6).toFixed(1).padStart(9)} ${(t.beltYawStiffness / 1000).toFixed(1).padStart(16)} ${p.lateralTan.toFixed(4).padStart(13)} ${p.longitudinalRatio.toFixed(4).padStart(18)} ${(2.0 / LEGACY[type.name].longitudinal).toFixed(4).padStart(14)}`);
 }
 
-console.log(failed ? "\nFAIL" : "\nOK  Stage 5 dormant brush stiffness sane");
+console.log(failed ? "\nFAIL" : "\nOK  Stage 5 brush stiffness derivation sane");
 process.exit(failed ? 1 : 0);

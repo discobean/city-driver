@@ -300,6 +300,7 @@ export class Vehicle {
       uy: 0, // lateral contact-patch deflection (m); transient slip = uy/sigmaY
       mAlign: 0, // self-aligning torque this step (Nm), for telemetry / steering feel
       contactTorque: 0, // Fx*R_e reaction applied by the wheel integrator this step (Nm)
+      srPeak: 0, saPeak: 0, hasShearPatch: false, // Stage-5 derived peak telemetry
     }));
 
     // Telemetry
@@ -589,6 +590,8 @@ export class Vehicle {
       w.contactTorque = 0;
       w.ux = w.uy = 0;
       w.mAlign = 0;
+      w.srPeak = w.saPeak = 0;
+      w.hasShearPatch = false;
     }
   }
 
@@ -976,14 +979,6 @@ export class Vehicle {
       // saturates at the curve's full-sliding slip and the per-tyre plateau
       // (lockGrip) does the rest. One mechanism for any locked wheel.)
 
-      // Peak slip points (where grip maxes out) come from the tyre's stiffness.
-      // Hoisted above the deflection update so the anti-windup clamp can use them.
-      // Peak-slip grows with load (a heavily loaded tyre needs more slip to reach
-      // peak). peakSlipLoadGain 0 -> load-independent, unchanged.
-      const slipLoadFac = tyre.ratedLoad > 0 ? 1 + tyre.peakSlipLoadGain * (N / tyre.tyreCount / tyre.ratedLoad - 1) : 1; // per-tyre load vs one tyre's rated (dual-aware)
-      const saPeak = clamp(2.2 / tyre.cornering, 0.07, 0.6) * slipLoadFac;
-      const srPeak = clamp(2.0 / tyre.longitudinal, 0.04, 0.35) * slipLoadFac;
-
       // ---- Transient (relaxation-length) tyre model ----
       // Track the contact-patch carcass deflection (ux,uy, metres) instead of an
       // instantaneous slip. The deflection relaxes toward its steady value at a
@@ -1004,6 +999,14 @@ export class Vehicle {
       w.radius = tyre.radius; // FREE radius: undeformed mesh geometry
       w.loadedRadius = radiusGeom.staticLoadedRadius; // wheel-centre height
       w.effectiveRadius = r; // rolling kinematics + force/torque transformer
+      // Stage 5 peak slips consume this EXACT Stage-4 per-wheel geometry -- never a second
+      // N/k reconstruction or the reference helper. A quarter-car damping transient can have
+      // N>epsilon while its spring compression (and therefore geometric patch) is zero; that
+      // is explicitly NO SHEAR PATCH and must release state before any peak division below.
+      const peaks = tyre.brushPeakSlips(N, radiusGeom);
+      const srPeak = peaks.longitudinalRatio, saPeak = peaks.lateralTan;
+      const hasShearPatch = N > LOAD_EPSILON && srPeak > 0 && saPeak > 0;
+      w.srPeak = srPeak; w.saPeak = saPeak; w.hasShearPatch = hasShearPatch;
       const Vabs = Math.abs(vFwd); // raw rolling speed; NO 1.5 floor
       // Relaxation lengths DERIVED from the live contact patch (load/pressure/width/
       // dual-share), floored at SIGMA_MIN -- no longer fixed per-compound constants.
@@ -1073,7 +1076,7 @@ export class Vehicle {
       const VsyEff = Vsy - w.omega * r * Math.tan(tyre.camberSlip(N, camber, r));
 
       let slipping = false;
-      if (N <= LOAD_EPSILON) {
+      if (!hasShearPatch) {
         // No patch (airborne / unloaded, or a normal force pressed to nothing): release
         // the stored shear -- nothing to wind. N, not raw vertical load: on a slope the
         // patch is set by the contact-normal force.
@@ -1099,7 +1102,10 @@ export class Vehicle {
       // deg in a non-rotating slide. rho may be Infinity there -- the curve is
       // written Inf-safe and returns the analytic kinetic limit (= lockGrip).
       let sx, sy, rho, dirX, dirY;
-      if (!slipping) {
+      if (!hasShearPatch) {
+        w.slipRatio = w.slipAngle = 0;
+        sx = sy = rho = dirX = dirY = 0;
+      } else if (!slipping) {
         w.slipRatio = w.ux / sigX;
         w.slipAngle = Math.atan2(w.uy, sigY);
         sx = w.slipRatio / srPeak;
@@ -1151,8 +1157,10 @@ export class Vehicle {
       // -> -c*duy (a copied minus on the longitudinal axis made an ANTI-damper
       // that pumped the free-wheel spin mode and ate ~20% of steady lateral
       // force through the ellipse clamp).
-      fLong += (tyre.damp * N * (w.ux - uxPrev)) / h;
-      fLat -= (tyre.damp * N * (w.uy - uyPrev)) / h;
+      if (hasShearPatch) {
+        fLong += (tyre.damp * N * (w.ux - uxPrev)) / h;
+        fLat -= (tyre.damp * N * (w.uy - uyPrev)) / h;
+      }
 
       // ONE friction-envelope clamp (elliptical), against the same axes the base force uses
       // (long = muLongScale, lat = muLatScale) and the SAME post-camber capacity `cap` -- so

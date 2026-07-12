@@ -2,7 +2,7 @@
 // but fitted PER AXLE -- the car has a front tyre and a rear tyre, each a Tyre
 // instance you can pick a TYPE for (a preset bundle of grip + carcass) and set a
 // DIAMETER on independently (a free axis). The vehicle's per-wheel force model
-// reads `grip`/`cornering`/`relaxationLengths(load)`/... off the relevant axle's tyre.
+// reads grip/capacity, derived brush stiffness, relaxation and geometry off the relevant tyre.
 //
 // Diameter isn't cosmetic: `radius` feeds the gearing (axle rad/s -> road speed),
 // so a taller tyre is taller gearing -- higher top speed, lazier acceleration,
@@ -181,19 +181,14 @@ export function parseTyreSize(spec) {
 
 // Normalized linear-range slope of the combined-slip curve: the legacy global
 // B*C (1.83 * 1.46). Held constant across every lockGrip so the per-tyre curve
-// derivation (see `get curve`) can never silently change a compound's
-// below-limit stiffness -- saPeak/srPeak keep their "slip at peak" meaning.
+// derivation (see `get curve`) can never silently change the physical initial
+// stiffness recovered through the derived Stage-5 peak coordinates.
 const CURVE_SLOPE = 1.83 * 1.46;
 
-// Tyre types: a preset bundle of the rubber's character, calibrated to the REAL
-// compound it represents. The two handling-defining numbers:
+// Tyre types: a preset bundle of the rubber/construction character. Peak slips and
+// small-slip stiffness are now derived by Stage 5 from measurable geometry/material inputs.
 //   `grip`      = peak lateral coefficient (μ): touring all-season ~0.9, summer
 //                 performance ~1.05-1.15, race slick ~1.4-1.6, A/T on tarmac ~0.7.
-//   `cornering` = lateral stiffness; the slip ANGLE at peak grip is atan(2.2/cornering):
-//                 a real tyre peaks at ~6-9 deg (slick sharper ~5, A/T vaguer ~12), so
-//                 the values are set to land there (sport 17 -> 7.4 deg, slick 22 -> 5.7 deg).
-//                 (Earlier defaults peaked at 11-14 deg -- far too soft, which made every
-//                 car plough and slide at the limit. saPeak = clamp(2.2/cornering,...).)
 // `loadSens` is the LOAD SENSITIVITY: the fraction of grip lost per unit of
 // relative overload (Fz/Fz_static - 1). Real rubber makes less grip-per-kg the
 // harder you press it, and that concavity is what makes lateral load transfer
@@ -318,19 +313,17 @@ const stage5InputsFromLegacy = (grip, cornering, trail, beltYawStiffness) => {
 // total vertical rate, on the same footing as the other TYRE_TYPES parameters -- exact
 // per-construction values await a pressure-sweep intercept measurement.
 export const TYRE_TYPES = [ // relaxLat/LongFactor derived from the legacy fixed sigmas (m) at the reference above
-  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, cornering: 17, longitudinal: 18, ...stage5InputsFromLegacy(1.12, 17, 0.032, 10.5e3), treadCrownRadius: 0.22, relaxLatFactor: rf(0.55), relaxLongFactor: rf(0.35), damp: 0.4, loadSens: 0.15, trail: 0.032, carcassVerticalRate: 135e3 }, // summer performance: stiff-ish carcass
-  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, cornering: 14, longitudinal: 15, ...stage5InputsFromLegacy(0.95, 14, 0.030, 7.0e3), treadCrownRadius: 0.20, relaxLatFactor: rf(0.65), relaxLongFactor: rf(0.42), damp: 0.4, loadSens: 0.12, trail: 0.030, carcassVerticalRate: 95e3 }, // all-season road: compliant carcass
-  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, cornering: 22, longitudinal: 23, ...stage5InputsFromLegacy(1.50, 22, 0.036, 22e3), treadCrownRadius: 0.30, relaxLatFactor: rf(0.42), relaxLongFactor: rf(0.28), damp: 0.4, loadSens: 0.22, trail: 0.036, carcassVerticalRate: 180e3 }, // race slick: very stiff low-profile construction
-  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, cornering: 12, longitudinal: 14, ...stage5InputsFromLegacy(0.95, 12, 0.030, 5.2e3), treadCrownRadius: 0.24, relaxLatFactor: rf(0.6),  relaxLongFactor: rf(0.4),  damp: 0.4, loadSens: 0.10, trail: 0.030, carcassVerticalRate: 140e3 }, // hard drift construction: stiff sidewall
-  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, cornering: 10, longitudinal: 11, ...stage5InputsFromLegacy(0.75, 10, 0.026, 3.2e3), treadCrownRadius: 0.22, relaxLatFactor: rf(0.75), relaxLongFactor: rf(0.5),  damp: 0.4, loadSens: 0.08, trail: 0.026, carcassVerticalRate: 80e3 }, // tall flexible A/T sidewall: soft carcass
+  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, ...stage5InputsFromLegacy(1.12, 17, 0.032, 10.5e3), treadCrownRadius: 0.22, relaxLatFactor: rf(0.55), relaxLongFactor: rf(0.35), damp: 0.4, loadSens: 0.15, trail: 0.032, carcassVerticalRate: 135e3 }, // summer performance: stiff-ish carcass
+  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, ...stage5InputsFromLegacy(0.95, 14, 0.030, 7.0e3), treadCrownRadius: 0.20, relaxLatFactor: rf(0.65), relaxLongFactor: rf(0.42), damp: 0.4, loadSens: 0.12, trail: 0.030, carcassVerticalRate: 95e3 }, // all-season road: compliant carcass
+  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, ...stage5InputsFromLegacy(1.50, 22, 0.036, 22e3), treadCrownRadius: 0.30, relaxLatFactor: rf(0.42), relaxLongFactor: rf(0.28), damp: 0.4, loadSens: 0.22, trail: 0.036, carcassVerticalRate: 180e3 }, // race slick: very stiff low-profile construction
+  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, ...stage5InputsFromLegacy(0.95, 12, 0.030, 5.2e3), treadCrownRadius: 0.24, relaxLatFactor: rf(0.6),  relaxLongFactor: rf(0.4),  damp: 0.4, loadSens: 0.10, trail: 0.030, carcassVerticalRate: 140e3 }, // hard drift construction: stiff sidewall
+  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, ...stage5InputsFromLegacy(0.75, 10, 0.026, 3.2e3), treadCrownRadius: 0.22, relaxLatFactor: rf(0.75), relaxLongFactor: rf(0.5),  damp: 0.4, loadSens: 0.08, trail: 0.026, carcassVerticalRate: 80e3 }, // tall flexible A/T sidewall: soft carcass
 ];
 
 // The sliders a tyre presents to the tuning panel (they target the tyre instance,
 // not the global config). Diameter is shown; radius is the stored value.
 const TYRE_CONTROLS = [
   { key: "grip", label: "Grip (μ)", min: 0.6, max: 2.5, step: 0.05, fmt: (v) => v.toFixed(2) },
-  { key: "cornering", label: "Cornering stiff.", min: 4, max: 24, step: 0.5, fmt: (v) => v.toFixed(1) },
-  { key: "longitudinal", label: "Long. stiff.", min: 6, max: 30, step: 0.5, fmt: (v) => v.toFixed(1) },
   { key: "treadShearStiffness", label: "Tread shear stiff.", min: 2e7, max: 3e8, step: 5e6, fmt: (v) => `${(v / 1e6).toFixed(0)} MN/m³` },
   { key: "treadCrownRadius", label: "Tread crown radius", min: 0.10, max: 0.60, step: 0.01, fmt: (v) => `${(v * 1000).toFixed(0)} mm` },
   { key: "beltYawStiffness", label: "Belt yaw stiff.", min: 1000, max: 40000, step: 500, fmt: (v) => `${(v / 1000).toFixed(1)} kNm/rad` },
@@ -343,7 +336,6 @@ const TYRE_CONTROLS = [
   { key: "staticCamber", label: "Static camber", min: -0.06, max: 0.06, step: 0.005, fmt: (v) => `${(v * 57.3).toFixed(1)}°` },
   { key: "muLongScale", label: "Long grip ×", min: 0.7, max: 1.3, step: 0.01, fmt: (v) => v.toFixed(2) },
   { key: "muLatScale", label: "Lat grip ×", min: 0.7, max: 1.3, step: 0.01, fmt: (v) => v.toFixed(2) },
-  { key: "peakSlipLoadGain", label: "Peak-slip load gain", min: 0, max: 0.6, step: 0.05, fmt: (v) => (v === 0 ? "off" : v.toFixed(2)) },
   { key: "radius", label: "Diameter", min: 0.22, max: 0.50, step: 0.005, geom: true, fmt: (v) => `${Math.round(v * 200)} cm` }, // spans a Fiat 126 (~0.25) to a city bus (~0.48). geom -> relayout() so a live radius edit syncs into layout.wheels + the QuarterCar chassis snapshot (gearing already reads the live tyre, but the chassis is rebuilt only on relayout)
   { key: "width", label: "Tyre width", min: 0.135, max: 0.36, step: 0.005, fmt: (v) => `${Math.round(v * 1000)} mm` },
   { key: "aspectRatio", label: "Aspect ratio", min: 0.25, max: 0.75, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
@@ -407,12 +399,8 @@ export class Tyre {
     // replaced by the physical width-strip capacity ratio, see camberCapacityRatio.)
     // Friction-envelope shape. muLongScale / muLatScale turn the friction CIRCLE
     // into an ellipse (e.g. 1.1 / 0.95 = more longitudinal than lateral grip).
-    // peakSlipLoadGain grows the slip-at-peak with load (real tyres need more slip
-    // to reach peak when heavily loaded). All defaults (1, 1, 0) reproduce the
-    // isotropic, load-independent circle exactly.
     this.muLongScale = 1;
     this.muLatScale = 1;
-    this.peakSlipLoadGain = 0;
   }
 
   // Apply a type preset -- sets the rubber character but LEAVES the radius alone
@@ -422,8 +410,6 @@ export class Tyre {
     this.type = t.name;
     this.grip = t.grip;
     this.lockGrip = t.lockGrip;
-    this.cornering = t.cornering;
-    this.longitudinal = t.longitudinal;
     this.treadShearStiffness = t.treadShearStiffness;
     this.treadCrownRadius = t.treadCrownRadius;
     this.beltYawStiffness = t.beltYawStiffness;
@@ -561,7 +547,7 @@ export class Tyre {
     return { area, width, length: area / width };
   }
 
-  // Stage 5A (DORMANT): pressure area allocated inside independent geometry bounds. The Stage-4
+  // Stage 5A (ACTIVE for brush stiffness/peak slips): pressure area allocated inside independent geometry bounds. The Stage-4
   // rolling chord supplies only the longitudinal CEILING; the existing membrane patch supplies
   // requested area; an ideal circular tread crown supplies the transverse ceiling. This does not
   // modify contactPatch(), whose membrane geometry still owns relaxation/strips/camber.
@@ -594,7 +580,7 @@ export class Tyre {
     return this.tyreCount * 2 * this.treadShearStiffness * patch.width * a * a;
   }
 
-  // Stage 5B (DORMANT): belt YAW compliance acts in series with lateral tread shear:
+  // Stage 5B (ACTIVE): belt YAW compliance acts in series with lateral tread shear:
   // C_Fa = C_t/(1 + C_t*trail/k_yaw). A steady longitudinal slip produces no trail yaw
   // moment, so C_Fk = C_t and C_Fk > C_Fa emerges without a directional tread multiplier.
   // COUPLING MARKER: `trail` is currently the authored base pneumatic trail. When trail is
@@ -774,7 +760,7 @@ export class Tyre {
   //   plateau (full slide)  sin(C*pi/2) = lockGrip  ->  C = 2 - (2/pi)*asin(lockGrip)
   //   linear-range slope    f'(0) = C*B = S0        ->  B = S0/C   (S0 = the legacy
   //     1.46*1.83 slope, so every compound's below-limit stiffness is UNCHANGED --
-  //     cornering/longitudinal keep their meaning through saPeak/srPeak)
+  //     Stage-5-derived peak slips preserve the requested physical initial stiffness)
   //   peak at rho = 1, value 1                      ->  E = (B - T)/(B - atan B),
   //     T = tan(pi/(2C))  (E merely reshapes the approach; slope is E-independent)
   // rhoSlide is where the post-peak curve is within the model's declared 3%
@@ -870,19 +856,19 @@ export class Tyre {
     return {
       type: this.type, radius: this.radius, width: this.width, aspectRatio: this.aspectRatio, rimWidth: this.rimWidth,
       grip: this.grip, lockGrip: this.lockGrip,
-      cornering: this.cornering, longitudinal: this.longitudinal, treadShearStiffness: this.treadShearStiffness, treadCrownRadius: this.treadCrownRadius, beltYawStiffness: this.beltYawStiffness,
+      treadShearStiffness: this.treadShearStiffness, treadCrownRadius: this.treadCrownRadius, beltYawStiffness: this.beltYawStiffness,
       relaxLatFactor: this.relaxLatFactor, relaxLongFactor: this.relaxLongFactor, damp: this.damp,
       loadSens: this.loadSens, trail: this.trail,
       loadIndex: this._loadIndex, tyreMass: this._tyreMass, rimMass: this._rimMass, hubMass: this._hubMass,
       pressureColdPa: this.pressureColdPa, carcassFactor: this.carcassFactor, tyreCount: this.tyreCount, carcassVerticalRate: this.carcassVerticalRate,
       camberGain: this.camberGain, staticCamber: this.staticCamber,
-      muLongScale: this.muLongScale, muLatScale: this.muLatScale, peakSlipLoadGain: this.peakSlipLoadGain,
+      muLongScale: this.muLongScale, muLatScale: this.muLatScale,
     };
   }
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "cornering", "longitudinal", "treadShearStiffness", "treadCrownRadius", "beltYawStiffness", "relaxLatFactor", "relaxLongFactor", "damp", "loadSens", "trail", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "camberGain", "staticCamber", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
+    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "treadShearStiffness", "treadCrownRadius", "beltYawStiffness", "relaxLatFactor", "relaxLongFactor", "damp", "loadSens", "trail", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "camberGain", "staticCamber", "muLongScale", "muLatScale"]) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
     // Authored overrides: null (derive from size) is a legitimate saved value, so copy

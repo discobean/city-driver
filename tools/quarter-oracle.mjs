@@ -307,7 +307,11 @@ function measureFreq(samples, dt, tStart, tEnd) {
     }
     return pos;
   };
-  const pa = run("compliant");
+  // Stage 5 makes cfg.tyreRate part of the quasi-static footprint geometry, so BOTH
+  // sides of this reduction must carry the same stiff-tyre limit. Comparing a default-
+  // rate compliant tyre with the limit-rate quarter tyre would change the tyre model,
+  // not isolate convergence of the chassis DOFs.
+  const pa = run("compliant", limit);
   const pb = run("quarter", limit);
   const dPos = Math.max(...pa.map((p, f) => Math.hypot(p[0] - pb[f][0], p[1] - pb[f][1])));
   const dHead = Math.max(...pa.map((p, f) => Math.abs(p[2] - pb[f][2])));

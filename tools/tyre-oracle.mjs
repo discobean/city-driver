@@ -59,7 +59,7 @@ const sd = (v, c) => ({ ...c, steerDeg: (c.steer ?? 0) * ((v.cfg.maxSteer * 180)
       const w = v.wheels[i];
       if (w.omega !== 0 || w.load === 0) continue; // locked wheels only
       const tyre = v.tyres[i];
-      const rho = Math.hypot(w.slipRatio / (2.0 / tyre.longitudinal), Math.tan(w.slipAngle) / (2.2 / tyre.cornering));
+      const rho = Math.hypot(w.slipRatio / w.srPeak, Math.tan(w.slipAngle) / w.saPeak);
       const expect = tyre.curve.f(Math.max(rho, 1e-6)) * (tyre.capacityAt(w.load) / w.load) * tyre.muLongScale;
       const got = Math.abs(w.fLong) / w.load;
       worst = Math.max(worst, Math.abs(got - expect) / expect);
@@ -131,20 +131,21 @@ const sd = (v, c) => ({ ...c, steerDeg: (c.steer ?? 0) * ((v.cfg.maxSteer * 180)
 {
   const v = new Vehicle(0, 0, 0);
   v.vy = 10; v.localVy = 10; // pure sideways slide, wheels not rotating
-  let maxUy = 0, worst = 0, n = 0, maxSigY = 0;
+  let maxUy = 0, worst = 0, n = 0, maxBreakawayY = 0;
   for (let f = 0; f < 240; f++) {
     v.update(PHYSICS_DT, C({ brake: 0, ebrake: true }));
     for (let i = 0; i < 4; i++) {
       const w = v.wheels[i];
       maxUy = Math.max(maxUy, Math.abs(w.uy));
-      maxSigY = Math.max(maxSigY, v.tyres[i].relaxationLengths(w.load).lateral); // sigma is load-dependent now
+      const sigY = v.tyres[i].relaxationLengths(w.load).lateral;
+      maxBreakawayY = Math.max(maxBreakawayY, w.saPeak * sigY);
       // Per-wheel gate (the car yaws as it slides -- body-frame windows drift):
       // each loaded wheel's total force magnitude must sit ON the curve at its
       // own live slip, deep in the sliding branch. Same criterion as the
       // locked-force gate: the mechanism, wherever the slide takes the body.
       if (f > 48 && v.speed > 5 && w.load > 0 && w.omega === 0) {
         const tyre = v.tyres[i];
-        const rho = Math.hypot(w.slipRatio / (2.0 / tyre.longitudinal), Math.tan(w.slipAngle) / (2.2 / tyre.cornering));
+        const rho = Math.hypot(w.slipRatio / w.srPeak, Math.tan(w.slipAngle) / w.saPeak);
         if (rho > 2) {
           const expect = tyre.curve.f(rho) * (tyre.capacityAt(w.load) / w.load);
           const got = Math.hypot(w.fLong / tyre.muLongScale, w.fLat / tyre.muLatScale) / w.load;
@@ -154,12 +155,10 @@ const sd = (v, c) => ({ ...c, steerDeg: (c.steer ?? 0) * ((v.cfg.maxSteer * 180)
       }
     }
   }
-  const t0 = v.tyres[0];
-  const saPeak = 2.2 / t0.cornering;
   // The elastoplastic state is provably bounded by the breakaway ellipse:
-  // |uy| <= saPeak*sigY (+10% for the load-scaled peak-slip factor). sigY is now
-  // load-dependent, so bound by the LARGEST sigY any wheel saw during the slide.
-  const uBound = saPeak * maxSigY * 1.1;
+  // |uy| <= saPeak*sigY. Both factors are live/derived, so record the largest
+  // breakaway product any wheel saw during the slide (+10% numerical margin).
+  const uBound = maxBreakawayY * 1.1;
   check("lateral-slide-bounded", maxUy < uBound && n > 40 && worst < 0.1, // n = "enough deep-slide samples"; derived sigma decelerates the slide a touch faster (48 vs the old 50+)
     `90-deg slide: max |uy| ${maxUy.toFixed(3)} m stays on the breakaway ellipse (bound ${uBound.toFixed(3)}); ${n} sliding samples on-curve within ${(worst * 100).toFixed(1)}% (was: 20 m windup + phantom force)`);
 }
