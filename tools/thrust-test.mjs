@@ -1,8 +1,8 @@
-// Stage 3 (DORMANT): derived brush-model camber thrust as a camber-equivalent lateral SLIP,
-// tyre.camberSlip(load, camber). Not wired (the linear camberStiff placeholder still owns the
-// off-everywhere thrust), so replay goldens stay bit-identical. On activation this slip is
-// ADDED to the lateral slip so camber thrust emerges from the live force curve (live capacity,
-// muLatScale, saPeak, relaxation, ellipse). These validate the geometry curve before wiring.
+// Stage 3: derived brush-model camber thrust as a camber-equivalent lateral SLIP,
+// tyre.camberSlip(load, camber). WIRED -- vehicle.js adds Vref*tan(camberSlip) to the lateral
+// slip before the relaxation predictor, so camber thrust emerges from the live force curve
+// (live capacity, muLatScale, saPeak, relaxation, ellipse). This validates the geometry curve
+// itself (the vehicle-level wiring behaviours are in camber-wire-test.mjs).
 
 import { Tyre } from "../src/tyre.js";
 import { Vehicle } from "../src/vehicle.js";
@@ -38,9 +38,11 @@ const ok = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`); if
 }
 
 // PHYSICAL CREDIBILITY (INDEPENDENT range): alpha_gamma/sin(gamma) = (2/3)(a/R) equals the
-// camber-thrust/cornering-stiffness ratio C_Fγ/C_Fα (since thrust = C_Fα·alpha_gamma). Real
-// radials measure that ratio at ~0.05-0.15 -- an EXTERNALLY sourced band, not our formula. If
-// a tyre falls outside it, the patch length / radius (hence the model) is off.
+// camber-thrust/cornering-stiffness ratio C_Fγ/C_Fα (since thrust = C_Fα·alpha_gamma). SOURCE
+// of the expected band: measured passenger-radial camber stiffness is ~1/10 of cornering
+// stiffness (Pacejka, "Tyre and Vehicle Dynamics"; measured tyre data broadly 0.05-0.15,
+// belt construction reducing the ~0.1 brush value). This is EXTERNAL to our formula -- if a
+// tyre falls outside it, the patch length / radius (hence the model) is off, not just algebra.
 {
   let allInBand = true;
   console.log("\n=== camber-thrust ratio C_Fγ/C_Fα = alpha_gamma/sin(gamma) vs real-radial 0.05-0.15 ===");

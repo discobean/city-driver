@@ -19,6 +19,7 @@ import { compileLayout, makeSpec } from "./layout.js";
 import { makeTerrain } from "./terrain.js";
 
 const GRAVITY = 9.81;
+const FLAT_NORMAL = Object.freeze([0, 0, 1]); // the road normal on flat ground (shared, not per-wheel allocated)
 
 // Contact-relative camber (rad): the wheel's inclination measured against the LOCAL road
 // normal, not the chassis vertical -- so banking / uneven terrain is handled correctly. A
@@ -931,9 +932,11 @@ export class Vehicle {
       // its front/rear split shift the handling balance). Carried as a FORCE, not a mu
       // coefficient, so it stays finite at zero load (mu = cap/N would blow up).
       let cap = tyre.capacityAt(load);
+      let roadNormal = FLAT_NORMAL; // world contact normal; overwritten by the sampled normal on a slope
       if (!this.terrain.flat) {
         const s = this.terrain.sample(this.x + cs * px - sn * py, this.y + sn * px + cs * py);
         const n = s.normal;
+        roadNormal = n;
         // Resolve the corner's VERTICAL load into the local contact frame. The part
         // along the road normal -- N = load*nz = load*cos(tilt) -- is what grip scales
         // with (a slope presses the patch less, so it makes less grip); the in-plane
@@ -1015,6 +1018,36 @@ export class Vehicle {
       const bx = srPeak * sigX, by = saPeak * sigY; // breakaway (peak-force) deflections
       const uxPrev = w.ux, uyPrev = w.uy; // state rates feed the carcass hysteresis below
       const Vref = Math.max(Vabs, Math.abs(w.omega * r));
+
+      // Camber, CONTACT-RELATIVE (vs the local road normal, so banking/uneven terrain is
+      // correct): chassis camber (static alignment mirrored L/R + body roll) inclined by the
+      // road plane. Feeds BOTH the Stage-2 capacity loss AND the Stage-3 thrust below.
+      const side = this.layout.wheels[i].side; // +1 left, -1 right
+      const chassisCamber = tyre.staticCamber * side - tyre.camberGain * rollAngle;
+      const camber = contactRelativeCamber(chassisCamber, this.heading + d, roadNormal);
+      // Camber THRUST as an equivalent lateral SLIP (brush model): the camber-equivalent slip
+      // angle (tyre.camberSlip) becomes a lateral slip VELOCITY, Vref*tan(alpha_gamma), ADDED to
+      // the lateral slip that winds the deflection. So camber thrust builds through the SAME
+      // relaxation + curve as slip-angle force (live capacity, muLatScale, load-dependent peak
+      // slip, combined-slip ellipse) -- vanishing at rest (Vref 0) and releasing when camber
+      // goes, with no separate force, gain, or speed gate. The MINUS matches the fLat = -Fmag*dirY
+      // sign convention so positive contact camber thrusts toward the lean (rolling-test confirmed).
+      // EFFECTIVE lateral slip velocity: the kinematic slip plus the camber-equivalent slip.
+      // The camber wind = (signed TREAD speed omega*r) * tan(alpha_gamma). Using the signed
+      // tread speed -- NOT sign(omega)*Vref -- makes it CONTINUOUS through wheel lock: as omega
+      // decays to 0 under braking the wind smoothly vanishes (a locked wheel is not rolling, so
+      // no conical thrust), then builds the other way as the wheel reverses (the conical path
+      // reverses). In normal rolling omega*r ~ Vref so the magnitude is unchanged. Used
+      // consistently EVERYWHERE lateral slip is consumed -- the predictor AND the sliding
+      // branch's slip angle / gy / direction / kinetic magnitude -- so camber thrust is
+      // continuous across breakaway and a straight-rolling wheel pushed into a slide by camber
+      // alone still has a defined direction (no 0/0). The steady deflection normalises by Vref,
+      // so the steady camber slip is alpha_gamma * (omega*r / Vref): the FULL alpha_gamma in free
+      // rolling (omega*r == Vref) and under wheelspin (omega*r is the dominant speed, so Vref =
+      // omega*r), but SCALED DOWN toward zero under braking as omega*r falls below the ground
+      // speed Vref -- vanishing exactly at lockup.
+      const VsyEff = Vsy - w.omega * r * Math.tan(tyre.camberSlip(N, camber));
+
       let slipping = false;
       if (N <= LOAD_EPSILON) {
         // No patch (airborne / unloaded, or a normal force pressed to nothing): release
@@ -1024,7 +1057,7 @@ export class Vehicle {
         w.uy = 0;
       } else {
         const uxp = (sigX * w.ux + h * sigX * Vsx) / (sigX + h * Vref);
-        const uyp = (sigY * w.uy + h * sigY * Vsy) / (sigY + h * Vref);
+        const uyp = (sigY * w.uy + h * sigY * VsyEff) / (sigY + h * Vref);
         const rhoP = Math.hypot(uxp / bx, uyp / by);
         if (rhoP <= 1) {
           w.ux = uxp;
@@ -1053,9 +1086,9 @@ export class Vehicle {
         dirY = sy * inv;
       } else {
         w.slipRatio = Vref > 0 ? Vsx / Vref : 0;
-        w.slipAngle = Math.atan2(Vsy, Vref);
-        const gx = Vsx / srPeak, gy = Vsy / saPeak;
-        const g = Math.hypot(gx, gy); // > 0: a zero-slip predictor cannot leave the ellipse
+        w.slipAngle = Math.atan2(VsyEff, Vref); // VsyEff: camber-equivalent slip carries into the slide too
+        const gx = Vsx / srPeak, gy = VsyEff / saPeak;
+        const g = Math.hypot(gx, gy); // > 0 whenever there is slip OR camber (camber alone can enter the slide)
         dirX = gx / g;
         dirY = gy / g;
         rho = Vref > 0 ? g / Vref : Infinity;
@@ -1063,26 +1096,16 @@ export class Vehicle {
         sy = dirY * Math.min(rho, 1e9);
       }
 
-      // Chassis-relative camber: static alignment (mirrored L/R by side sign) minus the
-      // body-roll tilt (same world way for every wheel). Flat-terrain-exact -- the
-      // contact-normal (bank/slope) component is deferred, exactly like the normal-load
-      // resolution N = load*nz above.
-      const side = this.layout.wheels[i].side; // +1 left, -1 right
-      const chassisCamber = tyre.staticCamber * side - tyre.camberGain * rollAngle;
-      // Camber capacity: the width-strip normal-load redistribution reduces TOTAL friction
-      // capacity (the concave load-sensitivity kernel makes an overloaded shoulder lose more
-      // than the lightened one gains), so it scales the COMMON force capacity -- braking AND
-      // cornering. 1.0 at zero camber (exact no-op). Its differential stiffness is the tyre's
-      // explicit carcassVerticalRate. Geometric -> NOT rollGated.
-      const camberCap = tyre.camberCapacityRatio(N, chassisCamber);
+      // Camber CAPACITY loss (Stage 2): the width-strip normal-load redistribution reduces TOTAL
+      // friction capacity (the concave load-sensitivity kernel makes an overloaded shoulder lose
+      // more than the lightened one gains), so it scales the COMMON force capacity -- braking AND
+      // cornering. 1.0 at zero camber. Uses the SAME contact-relative `camber` as the thrust above,
+      // so the Stage-2 downside and Stage-3 upside act on one camber value: moderate camber gains
+      // lateral force (thrust) while excess loses it (capacity) -- the optimum emerges, not tuned.
+      const camberCap = tyre.camberCapacityRatio(N, camber);
       cap *= camberCap;
       w.camberCap = camberCap; // telemetry (not in the golden trace)
       w.capEff = cap;          // final post-terrain, post-camber force capacity (N)
-      // Camber THRUST: linear placeholder, still behind the camberStiff gate + rollGate
-      // (a kinematic rolling effect, fades at rest), OFF by default. Replaced by the brush
-      // model in a later stage, where it must sit inside this (reduced) friction ellipse.
-      let fCam = 0;
-      if (tyre.camberStiff !== 0) fCam = tyre.camberStiff * N * chassisCamber * Math.tanh(Vabs / 1.5);
 
       // Combined-slip force: rises to the capacity at normalized slip = 1, then falls toward
       // the sliding plateau. Past the peak the tyre LETS GO and slides. Elliptical: scale
@@ -1092,9 +1115,8 @@ export class Vehicle {
       if (rho > 1e-5) {
         const Fmag = cap * tyre.curve.f(rho); // cap = force capacity (N); Inf-safe: f(Infinity) = lockGrip
         fLong = Fmag * dirX * tyre.muLongScale;
-        fLat = -Fmag * dirY * tyre.muLatScale;
+        fLat = -Fmag * dirY * tyre.muLatScale; // camber thrust is IN here -- it wound the deflection via VsyCam
       }
-      fLat += fCam; // camber thrust
 
       // Carcass hysteresis (Kelvin-Voigt: damper parallel to the carcass spring,
       // acting on the STATE rate). The state is elastic-only by construction now

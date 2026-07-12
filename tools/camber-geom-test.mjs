@@ -1,8 +1,8 @@
-// Stage 3 (DORMANT): contact-relative camber geometry, contactRelativeCamber(chassisCamber,
-// wheelHeading, roadNormal). Not wired into the force path yet (chassisCamber still owns it),
-// so replay goldens are unaffected. On activation this replaces chassisCamber so banking /
-// uneven terrain is treated correctly. Covers flat ground, +/- banking, left/right wheels,
-// steering on a bank, and mirror symmetry.
+// Stage 3: contact-relative camber geometry, contactRelativeCamber(chassisCamber, wheelHeading,
+// roadNormal). WIRED into the force path (feeds both the Stage-2 capacity loss and the Stage-3
+// thrust), so banking / uneven terrain is treated correctly. Covers flat ground, +/- banking,
+// left/right wheels, steering on a bank, mirror symmetry, longitudinal grade, combined
+// grade+bank, arbitrary normals, and the direct asin(dot) identity.
 
 import { contactRelativeCamber } from "../src/vehicle.js";
 

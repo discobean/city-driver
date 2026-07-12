@@ -265,7 +265,6 @@ const TYRE_CONTROLS = [
   { key: "loadIndex", label: "Load index", min: 60, max: 160, step: 1, fmt: (v) => `${Math.round(v)} (${loadIndexToKg(v)} kg)` }, // ISO load index -> rated load; range spans a city car (LI 60) to a truck (LI 160), so no fitted tyre pins the control
   { key: "pressureColdPa", label: "Tyre pressure", min: 120000, max: 900000, step: 5000, fmt: (v) => `${(v / 1000).toFixed(0)} kPa (${(v / 1e5).toFixed(1)} bar)` }, // cold gauge pressure; range spans a city car (~1.5 bar) to a commercial truck (~8 bar). Feeds contact-patch geometry only (no force yet)
   { key: "trail", label: "Pneumatic trail", min: 0, max: 0.08, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)} cm` },
-  { key: "camberStiff", label: "Camber stiff.", min: 0, max: 5, step: 0.1, fmt: (v) => (v === 0 ? "off" : v.toFixed(1)) },
   { key: "camberGain", label: "Camber gain", min: 0, max: 1.2, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "staticCamber", label: "Static camber", min: -0.06, max: 0.06, step: 0.005, fmt: (v) => `${(v * 57.3).toFixed(1)}°` },
   { key: "muLongScale", label: "Long grip ×", min: 0.7, max: 1.3, step: 0.01, fmt: (v) => v.toFixed(2) },
@@ -325,11 +324,9 @@ export class Tyre {
     // this default is a placeholder pending a per-construction pressure-sweep intercept.
     // It drives the width-strip camber gradient (normalStrips), nothing else. Set by
     // applyType (per-compound construction default), so it is NOT initialised here.
-    // Camber: a leaned wheel makes a sideways "camber thrust". camberStiff is the
-    // thrust per radian of camber (x load); 0 = OFF (default, byte-identical). Body
-    // roll tilts the wheel by camberGain*roll; staticCamber is a constant alignment
-    // lean (rad). Per-corner setup values, independent of the compound.
-    this.camberStiff = 0;
+    // Camber ALIGNMENT setup (the thrust itself is now derived -- see camberSlip, wired via an
+    // equivalent lateral slip; the old linear camberStiff coefficient is gone). Body roll tilts
+    // the wheel by camberGain*roll; staticCamber is a constant alignment lean (rad). Per-corner.
     this.camberGain = 0.8;
     this.staticCamber = 0;
     // (camberGripGain removed: the crude "into-turn camber widens grip" shortcut is
@@ -619,8 +616,8 @@ export class Tyre {
   }
 
   // Camber-equivalent lateral SLIP ANGLE (rad): the slip that, injected into the LIVE lateral
-  // force path, reproduces the brush-model camber thrust (DORMANT so far -- not wired; the
-  // linear camberStiff placeholder still owns the wired thrust). Brush model:
+  // force path, reproduces the brush-model camber thrust (WIRED -- vehicle.js adds
+  // Vref*tan(this) to the lateral slip before the relaxation predictor). Brush model:
   //   slip angle -> LINEAR bristle deflection -> cornering stiffness C_Fα = 2·k_t·w·a²
   //   camber     -> PARABOLIC deflection (contact path curves at κ = sinγ/R_e)
   //              -> camber thrust F_γ = (4/3)·k_t·w·a³·sinγ/R_e = (2/3)·C_Fα·(a/R_e)·sinγ.
@@ -652,14 +649,14 @@ export class Tyre {
       loadSens: this.loadSens, trail: this.trail,
       loadIndex: this._loadIndex, tyreMass: this._tyreMass, rimMass: this._rimMass, hubMass: this._hubMass,
       pressureColdPa: this.pressureColdPa, carcassFactor: this.carcassFactor, tyreCount: this.tyreCount, carcassVerticalRate: this.carcassVerticalRate,
-      camberStiff: this.camberStiff, camberGain: this.camberGain, staticCamber: this.staticCamber,
+      camberGain: this.camberGain, staticCamber: this.staticCamber,
       muLongScale: this.muLongScale, muLatScale: this.muLatScale, peakSlipLoadGain: this.peakSlipLoadGain,
     };
   }
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "cornering", "longitudinal", "relaxLatFactor", "relaxLongFactor", "damp", "loadSens", "trail", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "camberStiff", "camberGain", "staticCamber", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
+    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "cornering", "longitudinal", "relaxLatFactor", "relaxLongFactor", "damp", "loadSens", "trail", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "camberGain", "staticCamber", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
     // Authored overrides: null (derive from size) is a legitimate saved value, so copy
