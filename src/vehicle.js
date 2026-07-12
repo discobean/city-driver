@@ -215,11 +215,11 @@ const STEER_FLOOR = 0.4; // road-wheel never drops below 40% of the commanded lo
 const GYRO_GAIN = 0.35;
 const GYRO_VMIN = 1.0; // m/s -- below this there's no meaningful yaw to stabilise
 
-// Combined-slip tyre curve: per-tyre Magic-Formula shape derived from lockGrip
+// Combined-slip tyre curve: analytic parabolic-pressure brush integration
 // (see tyre.js `get curve`). Force rises to a peak at normalized slip = 1, then
-// falls to the tyre's own sliding plateau (= lockGrip). The legacy global
-// B=1.83/C=1.46 pair lives on as the preserved linear-range slope (CURVE_SLOPE
-// in tyre.js), so below-limit stiffness is unchanged for every compound.
+// falls to the tyre's own sliding plateau as the adhesion region vanishes. Its
+// slope, full-slide point and trail collapse are integral outputs rather than
+// fitted Magic-Formula shape factors.
 
 // Wheel layout indices.
 const FL = 0, FR = 1, RL = 2, RR = 3;
@@ -1068,7 +1068,7 @@ export class Vehicle {
       // Camber THRUST as an equivalent lateral SLIP (brush model): the camber-equivalent slip
       // angle (tyre.camberSlip) becomes a lateral slip VELOCITY, Vref*tan(alpha_gamma), ADDED to
       // the lateral slip that winds the deflection. So camber thrust builds through the SAME
-      // relaxation + curve as slip-angle force (live capacity, muLatScale, load-dependent peak
+      // relaxation + curve as slip-angle force (live capacity, load-dependent peak
       // slip, combined-slip ellipse) -- vanishing at rest (Vref 0) and releasing when camber
       // goes, with no separate force, gain, or speed gate. The MINUS matches the fLat = -Fmag*dirY
       // sign convention so positive contact camber thrusts toward the lean (rolling-test confirmed).
@@ -1150,15 +1150,18 @@ export class Vehicle {
       w.camberCap = camberCap; // telemetry (not in the golden trace)
       w.capEff = cap;          // final post-terrain, post-camber force capacity (N)
 
-      // Combined-slip force: rises to the capacity at normalized slip = 1, then falls toward
-      // the sliding plateau. Past the peak the tyre LETS GO and slides. Elliptical: scale
-      // long/lat components by the construction anisotropy (1/1 = isotropic circle).
+      // Combined-slip force from the parabolic-pressure brush integral. Direction follows
+      // the vector of stiffness-normalized shear demand; magnitude rises to capacity at
+      // rho=1, then the shrinking adhesion region leaves the kinetic sliding plateau.
+      // The rubber limit is one isotropic circle; directional construction differences
+      // already emerge through C_Fkappa/C_Falpha and their derived peak coordinates.
       let fLong = 0;
       let fLat = 0;
+      const curveResponse = tyre.curve.response(rho); // one force + first-moment evaluation
       if (rho > 1e-5) {
-        const Fmag = cap * tyre.curve.f(rho); // cap = force capacity (N); Inf-safe: f(Infinity) = lockGrip
-        fLong = Fmag * dirX * tyre.muLongScale;
-        fLat = -Fmag * dirY * tyre.muLatScale; // camber thrust is IN here -- it wound the deflection via VsyCam
+        const Fmag = cap * curveResponse.force;
+        fLong = Fmag * dirX;
+        fLat = -Fmag * dirY; // camber thrust is IN here -- it wound the deflection via VsyCam
       }
 
       // Carcass hysteresis (Kelvin-Voigt: damper parallel to the carcass spring,
@@ -1175,15 +1178,10 @@ export class Vehicle {
         fLat -= (tyre.damp * N * (w.uy - uyPrev)) / h;
       }
 
-      // ONE friction-envelope clamp (elliptical), against the same axes the base force uses
-      // (long = muLongScale, lat = muLatScale) and the SAME post-camber capacity `cap` -- so
-      // the camber capacity reduction shrinks the envelope and this clamp holds the combined
-      // (slip + damping + any thrust) force inside it. At defaults it is the isotropic circle.
-      const aLong = cap * tyre.muLongScale;
-      const aLat = cap * tyre.muLatScale;
-      if (aLong > 1e-9 && aLat > 1e-9) {
-        const q = (fLong / aLong) ** 2 + (fLat / aLat) ** 2;
-        if (q > 1) { const s = 1 / Math.sqrt(q); fLong *= s; fLat *= s; }
+      // Damping shares the same circular contact capacity as brush shear.
+      if (cap > 1e-9) {
+        const q = Math.hypot(fLong, fLat) / cap;
+        if (q > 1) { fLong /= q; fLat /= q; }
       }
 
       // Wheel angular dynamics. fLong now comes from the RELAXED longitudinal
@@ -1225,9 +1223,9 @@ export class Vehicle {
       // Self-aligning torque: the lateral force acts a pneumatic-trail distance
       // BEHIND the contact centre, making a moment that steers the wheel back
       // toward its travel -- straight-line stability and self-straightening out of
-      // a slide. The trail collapses as the tyre saturates (|sy| -> 1 at the
-      // lateral grip peak), so the aligning torque peaks BEFORE peak grip then
-      // fades: the real "steering goes light" cue. It's a moment about the
+      // a slide. The same brush integral supplies the force centroid as adhesion
+      // recedes, so aligning torque peaks before grip then fades (and may briefly
+      // reverse as the sliding rear region dominates). It's a moment about the
       // vertical axis (frame-invariant under steer), so it adds straight onto the
       // yaw moment, on top of the lateral force's moment about the CG.
       // The trail sits behind the patch along the ROLLING direction, so the
@@ -1235,7 +1233,7 @@ export class Vehicle {
       // a standstill (no roll, no trail) and FLIPS in reverse -- where it turns
       // destabilising (the shopping-trolley / caster-flip effect). tanh blends
       // smoothly through zero so there's no jump at the standstill.
-      const tp = pneumaticTrail * Math.max(0, 1 - Math.abs(sy)); // existing saturation collapse, now over derived base trail
+      const tp = pneumaticTrail * curveResponse.trailScale;
       w.alignTrail = tp;
       const rollDir = Math.tanh(vFwd / 1.5); // +1 forward, 0 at rest, -1 reverse
       w.alignRollDir = rollDir;

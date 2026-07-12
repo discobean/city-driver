@@ -41,9 +41,9 @@ const C = (o = {}) => ({ throttle: 0, brake: 0, steer: 0, ebrake: false, clutch:
 // Retirement pin: these empirical inputs cannot leak back through a stale slider or save file.
 {
   const v = new Vehicle(0, 0, 0), t = v.tyres[0], keys = t.controls.map((x) => x.key), saved = t.serialize();
-  const retired = ["cornering", "longitudinal", "peakSlipLoadGain", "trail", "relaxLatFactor", "relaxLongFactor"];
+  const retired = ["cornering", "longitudinal", "peakSlipLoadGain", "trail", "relaxLatFactor", "relaxLongFactor", "muLongScale", "muLatScale"];
   ok(retired.every((k) => !(k in t) && !keys.includes(k) && !(k in saved)),
-    "authored stiffness, peak-load gain, trail and both relaxation factors are absent from physics, controls and persistence");
+    "authored stiffness, peak-load gain, trail, relaxation factors and friction-axis scales are absent from physics, controls and persistence");
 }
 
 // Four wheels × four substeps: exactly one coupled response evaluation per wheel/substep.

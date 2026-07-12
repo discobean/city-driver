@@ -1,7 +1,7 @@
 // Stage 3: derived brush-model camber thrust as a camber-equivalent lateral SLIP,
 // tyre.camberSlip(load, camber). WIRED -- vehicle.js adds Vref*tan(camberSlip) to the lateral
 // slip before the relaxation predictor, so camber thrust emerges from the live force curve
-// (live capacity, muLatScale, saPeak, relaxation, ellipse). This validates the geometry curve
+// (live capacity, saPeak, relaxation, circular envelope). This validates the geometry curve
 // itself (the vehicle-level wiring behaviours are in camber-wire-test.mjs).
 
 import { Tyre } from "../src/tyre.js";

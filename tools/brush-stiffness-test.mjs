@@ -6,7 +6,6 @@ import { Tyre, TYRE_TYPES } from "../src/tyre.js";
 let failed = false;
 const ok = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`); if (!cond) failed = true; };
 const near = (a, b, rel = 1e-10) => Math.abs(a - b) <= rel * Math.max(1, Math.abs(a), Math.abs(b));
-const CURVE_SLOPE = 1.83 * 1.46; // independently pins the live curve's documented derivative
 const RATE = 250e3;
 const geom = (t, load, rate = RATE) => t.radiusGeometry(load, rate);
 const LEGACY = {
@@ -39,14 +38,16 @@ const LEGACY = {
     `trail=a/3=${(response.pneumaticTrail * 1000).toFixed(1)} mm from the shared patch; rises with load and falls with pressure`);
 }
 
-// Physical k_t plus identified k_yaw preserve each old lateral reference derivative.
+// Physical k_t plus identified k_yaw preserve each old lateral reference DERIVATIVE;
+// Stage 12 deliberately lets peak slip move with the brush integral's derived slope.
 for (const type of TYRE_TYPES) {
   const t = new Tyre(type.name);
   const legacy = LEGACY[type.name];
   const g = geom(t, t.ratedLoad), patch = t.brushContactPatch(t.ratedLoad, g), old = t.contactPatch(t.ratedLoad);
-  const peak = t.brushPeakSlips(t.ratedLoad, g);
-  ok(patch.width === old.width && near(patch.length, old.length) && patch.widthCapped && !patch.geometryLimited && near(peak.lateralTan, 2.2 / legacy.cornering),
-    `${type.name}: rated footprint equals legacy exactly and peak tan(alpha) ${peak.lateralTan.toFixed(4)} is unchanged`);
+  const peak = t.brushPeakSlips(t.ratedLoad, g), C = t.brushStiffnesses(t.ratedLoad, g);
+  const expectedPeak = t.capacityAt(t.ratedLoad) * t.curve.slope / C.lateral;
+  ok(patch.width === old.width && near(patch.length, old.length) && patch.widthCapped && !patch.geometryLimited && near(peak.lateralTan, expectedPeak),
+    `${type.name}: rated footprint and physical derivative preserved; brush-derived peak tan(alpha) ${peak.lateralTan.toFixed(4)} (legacy ${(2.2 / legacy.cornering).toFixed(4)})`);
 }
 
 // Stage 5B reference identification: finite yaw compliance preserves lateral stiffness while
@@ -90,7 +91,7 @@ for (const type of TYRE_TYPES) {
 {
   const t = new Tyre("slick"), N = 0.8 * t.ratedLoad;
   const C = t.brushStiffnesses(N, geom(t, N)), peak = t.brushPeakSlips(N, geom(t, N));
-  const reconstructed = t.capacityAt(N) * CURVE_SLOPE / peak.lateralTan;
+  const reconstructed = t.capacityAt(N) * t.curve.slope / peak.lateralTan;
   ok(near(reconstructed, C.lateral), "capacity × curveSlope / derived peak reconstructs brush initial stiffness exactly");
 }
 

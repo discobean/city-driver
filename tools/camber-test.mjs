@@ -52,10 +52,10 @@ const capRatio = (t, load, camber) => {
   ok(maxRatio <= 1 + 1e-9 && excursions === 0, `uniform-load is the MAXIMUM over ${samples} samples: max ratio ${maxRatio.toFixed(8)} (${maxAt}); ${excursions} excursions above 1`);
 }
 
-// ---- Integrated: ellipse containment + phase deltas ------------------------------
+// ---- Integrated: circular-envelope containment + phase deltas ---------------------
 // Run ONE regime in isolation on a FRESH vehicle: launch straight to speed, then apply the
 // regime's controls for a settling window. Returns the min camber capacity ratio reached and
-// the worst normalized ellipse (each wheel against ITS OWN tyre's anisotropy).
+// the worst normalized force-circle occupancy.
 function runRegime(name, controls, measureFrom = 240) {
   const v = new Vehicle(0, 0, 0); applyPreset(name, v);
   let minCap = 1, maxEllipse = 0;
@@ -63,11 +63,10 @@ function runRegime(name, controls, measureFrom = 240) {
     v.update(PHYSICS_DT, f < 200 ? C({ throttle: 1 }) : controls); // 200 frames straight launch, then the regime
     if (f < measureFrom) continue;                                  // let the regime settle before measuring
     for (let i = 0; i < v.wheels.length; i++) {
-      const w = v.wheels[i], t = v.tyres[i]; // the wheel's OWN tyre anisotropy
+      const w = v.wheels[i];
       if (typeof w.camberCap === "number") minCap = Math.min(minCap, w.camberCap);
       if (w.load > 1 && typeof w.capEff === "number" && w.capEff > 0) {
-        const aLong = w.capEff * t.muLongScale, aLat = w.capEff * t.muLatScale;
-        maxEllipse = Math.max(maxEllipse, (w.fLong / aLong) ** 2 + (w.fLat / aLat) ** 2);
+        maxEllipse = Math.max(maxEllipse, (w.fLong / w.capEff) ** 2 + (w.fLat / w.capEff) ** 2);
       }
     }
   }
@@ -88,7 +87,7 @@ const regimes = (name) => {
     const r = regimes(name);
     for (const k of ["braking", "cornering", "combined"]) worstEllipse = Math.max(worstEllipse, r[k]().maxEllipse);
   }
-  ok(worstEllipse <= 1 + 1e-9, `normalized friction ellipse contained (each wheel vs its own tyre anisotropy, post-camber capacity after damping/clamp): worst = ${worstEllipse.toFixed(6)} <= 1`);
+  ok(worstEllipse <= 1 + 1e-9, `normalized friction circle contained (post-camber capacity after damping/clamp): worst = ${worstEllipse.toFixed(6)} <= 1`);
 }
 
 console.log("\n=== grip delta by regime (min camber capacity ratio; 1.0 = no camber effect; isolated fresh runs) ===");

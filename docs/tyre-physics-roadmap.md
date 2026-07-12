@@ -190,15 +190,21 @@ Tests: `brush-stiffness-test.mjs`, `brush-wire-test.mjs`.
 - One per-wheel/per-substep `brushResponse()` is therefore the structural
   geometry source for every steady, transient and camber patch effect.
 
-## Stage 12 — Force-curve revisit ⬜
+## Stage 12 — Brush adhesion/sliding force curve ✅
 
-Last, because it needs the patch outputs from everything above.
+Built last because it consumes the unified patch outputs from everything above.
 
-- Re-derive the Magic Formula shape (`B`, `C`, derived `E`, the preserved
-  `1.83 × 1.46` slope) from brush-model adhesion/sliding regions: part of the
-  patch adheres, the rear portion slides, saturation is emergent.
-- Retire the `muLongScale` / `muLatScale` friction-ellipse scalars — the
-  combined-grip envelope should follow from the patch model.
+- The fitted Magic Formula (`B`, `C`, `E` and preserved `1.83 × 1.46` live
+  slope) is replaced by an analytic parabolic-pressure brush integral. Leading
+  bristles adhere elastically while the rear region slides; peak, falloff,
+  full-slide point and normalized initial slope emerge from that partition.
+- Authored `lockGrip` remains the measurable whole-patch kinetic/peak ratio;
+  the local bristle kinetic ratio is uniquely derived from it.
+- The same force integral's first moment supplies live pneumatic-trail collapse,
+  replacing `trail × max(0,1−|sy|)`.
+- `muLongScale` / `muLatScale` and their tunable friction ellipse are retired.
+  Combined grip is a circular rubber capacity; directional response differences
+  emerge from the derived longitudinal and yaw-softened lateral stiffnesses.
 - Compound identity reduces to measurable rubber/construction properties:
   μ, tread shear stiffness, tread crown radius, belt yaw stiffness,
   translational carcass rates and `loadSens`.
@@ -218,6 +224,8 @@ The "highest-priority removals" from the original audit:
 | Vehicle-independent relaxation lengths | ✅ removed (Stage 4) |
 | Vehicle-independent tyre stiffness (`cornering`) | ✅ removed (Stage 10) |
 | Authored pneumatic trail | ✅ removed (Stage 11) |
+| Fitted Magic-Formula force shape | ✅ removed (Stage 12) |
+| Authored longitudinal/lateral grip scales | ✅ removed (Stage 12) |
 
 ## Backlog — non-tyre empirical shortcuts
 

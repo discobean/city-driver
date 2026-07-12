@@ -1,6 +1,6 @@
 // Tyre-model physics oracle (the de-hack gates). Locks the MECHANISMS that
-// replaced the audit-confirmed hacks: the per-tyre Magic-Formula curve derived
-// from lockGrip, the patch-refresh + Dahl-saturation deflection kernel, and the
+// replaced the audit-confirmed hacks: the analytic adhesion/sliding brush curve,
+// the patch-refresh elastoplastic deflection kernel, and the
 // locked-wheel behaviours that must now EMERGE from slip state (no handbrake mu
 // cut, no anti-windup clamp).
 //
@@ -11,7 +11,6 @@ import { makeTyre } from "../src/tyre.js";
 import { PHYSICS_DT } from "../src/config.js";
 
 const G = 9.81;
-const CURVE_SLOPE = 1.83 * 1.46;
 let failed = false;
 function check(name, ok, detail) {
   console.log(`${ok ? "PASS" : "FAIL"} [${name}] ${detail}`);
@@ -24,25 +23,40 @@ const sd = (v, c) => ({ ...c, steerDeg: (c.steer ?? 0) * ((v.cfg.maxSteer * 180)
 
 // ---- 1. Curve well-formedness across the whole lockGrip domain -----------------
 {
-  let ok = true, worst = "";
+  let ok = true, worst = "", integralWorst = 0, trailWorst = 0;
   for (let lg = 0.2; lg <= 0.951; lg += 0.05) {
     const t = makeTyre("sport", 0.32);
     t.lockGrip = lg;
     const c = t.curve;
     const peak = c.f(1);
-    const slope = c.f(1e-6) / 1e-6; // normalized initial slope
-    // Inf-safe plateau: a non-rotating slide evaluates f(Infinity) directly and
-    // must land on the analytic kinetic limit (no NaN from the textbook PHI form).
+    const slope = c.f(1e-7) / 1e-7;
     const plateauErr = Math.abs(c.f(Infinity) - lg) / (1 - lg + 1e-9);
-    // monotone decline past the peak (no second hump)
+    const fullSlideErr = Math.abs(c.f(c.fullSlideRho) - lg);
     let mono = true, prev = peak;
-    for (let r = 1.2; r < 1e4; r *= 1.6) { const v = c.f(r); if (v > prev + 1e-9) mono = false; prev = v; }
-    const good = Math.abs(peak - 1) < 1e-6 && Math.abs(slope - 1.83 * 1.46) < 1e-3 && plateauErr < 1e-9 && mono;
-    if (!good && !worst) worst = `lockGrip ${lg.toFixed(2)}: peak ${peak.toFixed(6)} slope ${slope.toFixed(4)} plateauErr ${plateauErr.toFixed(3)} mono ${mono}`;
+    for (let r = 1.001; r <= c.fullSlideRho; r *= 1.04) { const v = c.f(r); if (v > prev + 1e-9) mono = false; prev = v; }
+    const good = Math.abs(peak - 1) < 1e-10 && Math.abs(slope - c.slope) < 1e-5 && plateauErr < 1e-12 && fullSlideErr < 1e-12 && mono && c.localSlideRatio > 0 && c.localSlideRatio < 1;
+    if (!good && !worst) worst = `lockGrip ${lg.toFixed(2)}: peak ${peak.toFixed(6)} slope ${slope.toFixed(4)}/${c.slope.toFixed(4)} plateauErr ${plateauErr.toExponential(2)} fullSlideErr ${fullSlideErr.toExponential(2)} mono ${mono}`;
     ok = ok && good;
+    // Independent midpoint integration of the declared local bristle law. This
+    // catches algebra errors in BOTH the force primitive and its first moment.
+    for (const rho of [0.15, 0.6, 1, 1.35, 0.95 * c.fullSlideRho]) {
+      const y = Math.min(1, rho * c.yPeak), n = 12000;
+      let force = 0, moment = 0;
+      for (let j = 0; j < n; j++) {
+        const x = (j + 0.5) / n, p = 6 * x * (1 - x), elastic = 6 * y * x;
+        const shear = elastic <= p ? elastic : c.localSlideRatio * p;
+        force += shear / n; moment += x * shear / n;
+      }
+      const analytic = c.response(rho);
+      const peakRaw = 3 * c.yPeak * (1 - c.yPeak) ** 2
+        + c.localSlideRatio * (3 * c.yPeak ** 2 - 2 * c.yPeak ** 3);
+      integralWorst = Math.max(integralWorst, Math.abs(force / peakRaw - analytic.force));
+      trailWorst = Math.max(trailWorst, Math.abs(6 * (moment / force - 0.5) - analytic.trailScale));
+    }
   }
+  ok &&= integralWorst < 2e-4 && trailWorst < 2e-4;
   check("curve-wellformed", ok,
-    ok ? "lockGrip 0.20..0.95: peak=1 at rho=1 (1e-6), slope=legacy 2.6718 (1e-3), plateau within declared 3%, monotone tail" : worst);
+    ok ? `lockGrip 0.20..0.95: closed form matches independent bristle integration (force ${integralWorst.toExponential(1)}, trail ${trailWorst.toExponential(1)}), peaks at rho=1 and reaches exact plateau` : (worst || `integration force ${integralWorst} trail ${trailWorst}`));
 }
 
 // ---- 2. Locked-wheel force = the curve's own deep-slide value ------------------
@@ -61,7 +75,7 @@ const sd = (v, c) => ({ ...c, steerDeg: (c.steer ?? 0) * ((v.cfg.maxSteer * 180)
       if (w.omega !== 0 || w.load === 0) continue; // locked wheels only
       const tyre = v.tyres[i];
       const rho = Math.hypot(w.slipRatio / w.srPeak, Math.tan(w.slipAngle) / w.saPeak);
-      const expect = tyre.curve.f(Math.max(rho, 1e-6)) * (tyre.capacityAt(w.load) / w.load) * tyre.muLongScale;
+      const expect = tyre.curve.f(Math.max(rho, 1e-6)) * (tyre.capacityAt(w.load) / w.load);
       const got = Math.abs(w.fLong) / w.load;
       worst = Math.max(worst, Math.abs(got - expect) / expect);
       checked++;
@@ -141,7 +155,7 @@ const sd = (v, c) => ({ ...c, steerDeg: (c.steer ?? 0) * ((v.cfg.maxSteer * 180)
       maxBreakawayY = Math.max(maxBreakawayY, w.saPeak * w.sigY);
       if (w.hasShearPatch && w.sigY > 0.0200001) { // outside the numerical sigma floor
         const tyre = v.tyres[i];
-        const expect = tyre.capacityAt(w.load) * CURVE_SLOPE / (tyre.tyreCount * tyre.carcassShearStiffnessLat);
+        const expect = tyre.capacityAt(w.load) * tyre.curve.slope / (tyre.tyreCount * tyre.carcassShearStiffnessLat);
         const got = w.saPeak * w.sigY;
         worstIdentity = Math.max(worstIdentity, Math.abs(got - expect) / expect); identityN++;
       }
@@ -154,7 +168,7 @@ const sd = (v, c) => ({ ...c, steerDeg: (c.steer ?? 0) * ((v.cfg.maxSteer * 180)
         const rho = Math.hypot(w.slipRatio / w.srPeak, Math.tan(w.slipAngle) / w.saPeak);
         if (rho > 2) {
           const expect = tyre.curve.f(rho) * (tyre.capacityAt(w.load) / w.load);
-          const got = Math.hypot(w.fLong / tyre.muLongScale, w.fLat / tyre.muLatScale) / w.load;
+          const got = Math.hypot(w.fLong, w.fLat) / w.load;
           worst = Math.max(worst, Math.abs(got - expect) / expect);
           n++;
         }

@@ -179,11 +179,10 @@ export function parseTyreSize(spec) {
   return { section, aspect, rim, width, aspectRatio, radius, loadIndexToken: parseLoadIndex(spec) };
 }
 
-// Normalized linear-range slope of the combined-slip curve: the legacy global
-// B*C (1.83 * 1.46). Held constant across every lockGrip so the per-tyre curve
-// derivation (see `get curve`) can never silently change the physical initial
-// stiffness recovered through the derived Stage-5 peak coordinates.
-const CURVE_SLOPE = 1.83 * 1.46;
+// The old Magic-Formula slope survives only as provenance for identifying the
+// carcass construction at the documented reference point. Live peak slips use
+// the analytic brush integral's own slope (see `get curve`).
+const LEGACY_CURVE_SLOPE = 1.83 * 1.46;
 
 // Tyre types: a preset bundle of the rubber/construction character. Peak slips and
 // small-slip stiffness are now derived by Stage 5 from measurable geometry/material inputs.
@@ -267,7 +266,7 @@ function boundedBrushFootprint({ load, tyreCount, membranePatch, rollingGeometry
 const REF_PNEUMATIC_TRAIL = REF_PATCH_LENGTH / 6; // a/3, where a is patch half-length
 const stage11InputsFromPhysicalTread = (grip, legacyCornering, treadShearStiffness, legacySigmaLat, legacySigmaLong) => {
   const peakTan = 2.2 / legacyCornering;
-  const lateralTarget = grip * REF_RATED_LOAD * CURVE_SLOPE / peakTan;
+  const lateralTarget = grip * REF_RATED_LOAD * LEGACY_CURVE_SLOPE / peakTan;
   const treadTarget = 2 * treadShearStiffness * REF_PATCH_WIDTH * (REF_PATCH_LENGTH / 2) ** 2;
   // k_t is now the physical material anchor (sport ~G/d). Identify the remaining belt-yaw
   // construction uncertainty from the legacy lateral derivative at ONE reference point:
@@ -322,8 +321,6 @@ const TYRE_CONTROLS = [
   { key: "pressureColdPa", label: "Tyre pressure", min: 120000, max: 900000, step: 5000, fmt: (v) => `${(v / 1000).toFixed(0)} kPa (${(v / 1e5).toFixed(1)} bar)` }, // cold gauge pressure; range spans a city car (~1.5 bar) to a commercial truck (~8 bar). Feeds contact-patch geometry only (no force yet)
   { key: "camberGain", label: "Camber gain", min: 0, max: 1.2, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "staticCamber", label: "Static camber", min: -0.06, max: 0.06, step: 0.005, fmt: (v) => `${(v * 57.3).toFixed(1)}°` },
-  { key: "muLongScale", label: "Long grip ×", min: 0.7, max: 1.3, step: 0.01, fmt: (v) => v.toFixed(2) },
-  { key: "muLatScale", label: "Lat grip ×", min: 0.7, max: 1.3, step: 0.01, fmt: (v) => v.toFixed(2) },
   { key: "radius", label: "Diameter", min: 0.22, max: 0.50, step: 0.005, geom: true, fmt: (v) => `${Math.round(v * 200)} cm` }, // spans a Fiat 126 (~0.25) to a city bus (~0.48). geom -> relayout() so a live radius edit syncs into layout.wheels + the QuarterCar chassis snapshot (gearing already reads the live tyre, but the chassis is rebuilt only on relayout)
   { key: "width", label: "Tyre width", min: 0.135, max: 0.36, step: 0.005, fmt: (v) => `${Math.round(v * 1000)} mm` },
   { key: "aspectRatio", label: "Aspect ratio", min: 0.25, max: 0.75, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
@@ -385,10 +382,6 @@ export class Tyre {
     this.staticCamber = 0;
     // (camberGripGain removed: the crude "into-turn camber widens grip" shortcut is
     // replaced by the physical width-strip capacity ratio, see camberCapacityRatio.)
-    // Friction-envelope shape. muLongScale / muLatScale turn the friction CIRCLE
-    // into an ellipse (e.g. 1.1 / 0.95 = more longitudinal than lateral grip).
-    this.muLongScale = 1;
-    this.muLatScale = 1;
   }
 
   // Apply a type preset -- sets the rubber character but LEAVES the radius alone
@@ -587,8 +580,8 @@ export class Tyre {
     const relaxationLongitudinal = Math.max(SIGMA_MIN, tread / kLongCorner);
     const relaxationLateral = Math.max(SIGMA_MIN, lateral / kLatCorner);
     const capacity = this.capacityAt(load);
-    const longitudinalPeak = capacity * CURVE_SLOPE / tread;
-    const lateralPeak = capacity * CURVE_SLOPE / lateral;
+    const longitudinalPeak = capacity * this.curve.slope / tread;
+    const lateralPeak = capacity * this.curve.slope / lateral;
     return { patch, pneumaticTrail, tread, longitudinal: tread, lateral,
       longitudinalPeak, lateralPeak, relaxationLongitudinal, relaxationLateral };
   }
@@ -601,7 +594,7 @@ export class Tyre {
   }
 
   // Peak coordinates implied by the derived initial stiffness and the LIVE force capacity.
-  // curve.f has slope CURVE_SLOPE at zero, hence F ~= capacity*S*(slip/peak): preserving the
+  // curve.f has its brush-derived slope at zero, hence F ~= capacity*S*(slip/peak): preserving the
   // brush derivative C requires peak = capacity*S/C (capacity/C alone would be inconsistent
   // with the shipped curve shape). `lateralTan` is tan(alpha_peak), matching vehicle.js's
   // normalized lateral coordinate; no empirical clamps or peak-slip load gain are applied.
@@ -746,37 +739,52 @@ export class Tyre {
     return Math.max(0.05, this.radius - this.width * this.aspectRatio);
   }
 
-  // Combined-slip curve shape, PER TYRE, derived from lockGrip (the rubber's
-  // sliding/peak friction ratio) with the Magic-Formula E shape factor. Three
-  // constraints pin the three DOF -- nothing is tuned:
-  //   plateau (full slide)  sin(C*pi/2) = lockGrip  ->  C = 2 - (2/pi)*asin(lockGrip)
-  //   linear-range slope    f'(0) = C*B = S0        ->  B = S0/C   (S0 = the legacy
-  //     1.46*1.83 slope, so every compound's below-limit stiffness is UNCHANGED --
-  //     Stage-5-derived peak slips preserve the requested physical initial stiffness)
-  //   peak at rho = 1, value 1                      ->  E = (B - T)/(B - atan B),
-  //     T = tan(pi/(2C))  (E merely reshapes the approach; slope is E-independent)
-  // rhoSlide is where the post-peak curve is within the model's declared 3%
-  // convergence tolerance of the plateau -- the slip beyond which the patch is
-  // fully sliding. It feeds the kernel's Dahl saturation term (vehicle.js): a
-  // non-rotating sliding wheel's deflection parks THERE (kinetic force), instead
-  // of winding without bound. All cached on lockGrip.
+  // Analytic combined-slip BRUSH curve. Along normalized patch coordinate x=0..1,
+  // parabolic normal pressure is p=6x(1-x) (unit integral), while an adhered
+  // bristle's shear grows linearly from the leading edge. At demand y the adhered
+  // interval ends at x_b=1-y; behind it rubber slides at its LOCAL kinetic/static
+  // ratio lambda. Integrating both regions gives, for 0<=y<=1:
+  //   F_raw = 3y(1-y)^2 + lambda(3y^2-2y^3).
+  // Beyond y=1 the whole print slides and F_raw=lambda. `lockGrip` is the measurable
+  // WHOLE-PATCH sliding/peak ratio, so lambda is uniquely inverted from
+  // lambda/max(F_raw)=lockGrip -- it is not another authored constant.
+  // Demand is scaled so rho=1 is the force peak; initial slope, full-slide point,
+  // post-peak falloff and pneumatic-trail collapse emerge from this same integral.
   get curve() {
     if (this._curve && this._curve.lockGrip === this.lockGrip) return this._curve;
-    const Lk = clamp(this.lockGrip, 0.2, 0.95); // C -> 1 (no peak) is the degenerate limit
-    const C = 2 - (2 / Math.PI) * Math.asin(Lk);
-    const B = CURVE_SLOPE / C;
-    const T = Math.tan(Math.PI / (2 * C));
-    const E = (B - T) / (B - Math.atan(B));
-    // PHI written as B*rho*(1-E) + E*atan(B*rho): algebraically identical to the
-    // textbook B*rho - E*(B*rho - atan(B*rho)) but Inf-SAFE -- a non-rotating
-    // slide evaluates f(Infinity) and the textbook form is Inf - Inf = NaN; this
-    // form gives the analytic kinetic limit sin(C*pi/2) = lockGrip exactly
-    // (E < 1 across the whole domain, so the Inf term keeps its sign).
-    const f = (rho) => {
-      const br = B * rho;
-      return Math.sin(C * Math.atan(br * (1 - E) + E * Math.atan(br)));
+    const Lk = clamp(this.lockGrip, 0.2, 0.95);
+    const peakForLambda = (lambda) => {
+      const A = 9 - 6 * lambda, B = -12 + 6 * lambda;
+      const yPeak = (-B - Math.sqrt(B * B - 12 * A)) / (2 * A);
+      const x = 1 - yPeak;
+      const peak = 3 * yPeak * x * x + lambda * (3 * yPeak * yPeak - 2 * yPeak ** 3);
+      return { yPeak, peak };
     };
-    this._curve = { lockGrip: this.lockGrip, B, C, E, f };
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 60; i++) {
+      const mid = (lo + hi) / 2;
+      if (mid / peakForLambda(mid).peak < Lk) lo = mid; else hi = mid;
+    }
+    const localSlideRatio = (lo + hi) / 2;
+    const { yPeak, peak } = peakForLambda(localSlideRatio);
+    const fullSlideRho = 1 / yPeak;
+    const response = (rho) => {
+      const y = Math.min(1, Math.max(0, rho) * yPeak);
+      if (!(y < 1)) return { force: Lk, trailScale: 0, adhesionFraction: 0 };
+      const x = 1 - y;
+      const raw = 3 * y * x * x + localSlideRatio * (3 * y * y - 2 * y ** 3);
+      if (!(raw > 0)) return { force: 0, trailScale: 1, adhesionFraction: 1 };
+      const firstMoment = 2 * y * x ** 3
+        + localSlideRatio * (0.5 - 2 * x ** 3 + 1.5 * x ** 4);
+      return {
+        force: raw / peak,
+        trailScale: 6 * (firstMoment / raw - 0.5), // relative to base L/6=a/3
+        adhesionFraction: x,
+      };
+    };
+    const f = (rho) => response(rho).force;
+    const slope = 3 * yPeak / peak;
+    this._curve = { lockGrip: this.lockGrip, localSlideRatio, yPeak, fullSlideRho, slope, response, f };
     return this._curve;
   }
 
@@ -827,7 +835,7 @@ export class Tyre {
   //              α_γ = (2/3)·(a/R_e)·sinγ.
   // Returning α_γ (pure geometry -- NO stiffness/capacity here) and adding it to the lateral
   // slip means camber thrust EMERGES from the same curve as slip-angle force: it automatically
-  // carries the LIVE capacity (terrain + Stage-2 camber-reduced), muLatScale, the load-dependent
+  // carries the LIVE capacity (terrain + Stage-2 camber-reduced), the load-dependent
   // saPeak, the relaxation transient, and combined-slip/ellipse saturation -- with no separate
   // force, no gain, and no speed gate. `a` = half contact length and R_e is the live effective
   // rolling radius and `patch` is the bounded footprint from the SAME live brushResponse.
@@ -854,13 +862,12 @@ export class Tyre {
       loadIndex: this._loadIndex, tyreMass: this._tyreMass, rimMass: this._rimMass, hubMass: this._hubMass,
       pressureColdPa: this.pressureColdPa, carcassFactor: this.carcassFactor, tyreCount: this.tyreCount, carcassVerticalRate: this.carcassVerticalRate,
       camberGain: this.camberGain, staticCamber: this.staticCamber,
-      muLongScale: this.muLongScale, muLatScale: this.muLatScale,
     };
   }
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "treadShearStiffness", "treadCrownRadius", "beltYawStiffness", "carcassShearStiffnessLat", "carcassShearStiffnessLong", "damp", "loadSens", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "camberGain", "staticCamber", "muLongScale", "muLatScale"]) {
+    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "treadShearStiffness", "treadCrownRadius", "beltYawStiffness", "carcassShearStiffnessLat", "carcassShearStiffnessLong", "damp", "loadSens", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "camberGain", "staticCamber"]) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
     // Authored overrides: null (derive from size) is a legitimate saved value, so copy
