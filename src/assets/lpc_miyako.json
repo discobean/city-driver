@@ -10,7 +10,11 @@
     "powerplant": "engine",
     "gearbox": "manual",
     "drive": "RWD",
-    "tyre": "sport"
+    "tyre": "sport",
+    "wheels": {
+      "front": { "size": "185/70R13", "rimWidth": 6, "offset": 38 },
+      "rear": { "size": "185/70R13", "rimWidth": 6, "offset": 38 }
+    }
   },
   "cfg": {
     "mass": 940,

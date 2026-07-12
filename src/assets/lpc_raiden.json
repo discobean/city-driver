@@ -10,7 +10,11 @@
     "powerplant": "engine",
     "gearbox": "manual",
     "drive": "AWD",
-    "tyre": "sport"
+    "tyre": "sport",
+    "wheels": {
+      "front": { "size": "245/40R18", "rimWidth": 9, "offset": 30 },
+      "rear": { "size": "245/40R18", "rimWidth": 9, "offset": 30 }
+    }
   },
   "cfg": {
     "mass": 1560,

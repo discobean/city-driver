@@ -8,9 +8,16 @@
   },
   "modes": {
     "powerplant": "engine",
-    "gearbox": "slushbox",
+    "gearboxes": [
+      { "gearbox": "slushbox", "label": "Automatic" },
+      { "gearbox": "manual", "label": "Manual" }
+    ],
     "drive": "RWD",
-    "tyre": "sport"
+    "tyre": "sport",
+    "wheels": {
+      "front": { "size": "215/70R15", "rimWidth": 8, "offset": 6 },
+      "rear": { "size": "255/60R15", "rimWidth": 8, "offset": 6 }
+    }
   },
   "cfg": {
     "mass": 1560,

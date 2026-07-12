@@ -22,7 +22,7 @@
 
 import { Vehicle } from "../src/vehicle.js";
 import { PHYSICS_DT } from "../src/config.js";
-import { applyPreset, lintPreset, PRESETS } from "../src/presets.js";
+import { applyPreset, lintPreset, PRESETS, ARCHIVED_PRESETS } from "../src/presets.js";
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -270,15 +270,41 @@ for (const sc of SCENARIOS) {
 // HERE, before it can be shipped. See src/presets.js lintPreset + docs/adding-a-vehicle.md.
 for (const p of PRESETS) {
   if (p.name === "custom") continue; // no-op preset
-  const v = new Vehicle(0, 0, 0);
-  applyPreset(p.name, v);
-  const issues = lintPreset(v);
-  if (issues.length) {
-    for (const m of issues) console.error(`FAIL [preset:${p.name}] ${m}`);
-    failed = true;
-  } else {
-    console.log(`OK   [preset:${p.name}] sane`);
+  // Lint EVERY factory gearbox option (a car offered as manual OR automatic must be sane in BOTH), not
+  // just the default -- else a broken alternate box ships unnoticed. Single-option presets loop once.
+  const opts = p.gearboxes ?? [{ key: undefined, gearbox: "" }];
+  for (const opt of opts) {
+    const v = new Vehicle(0, 0, 0);
+    applyPreset(p.name, v, opt.key);
+    const issues = lintPreset(v);
+    const tag = opts.length > 1 ? `${p.name}/${opt.gearbox}` : p.name;
+    if (issues.length) {
+      for (const m of issues) console.error(`FAIL [preset:${tag}] ${m}`);
+      failed = true;
+    } else {
+      console.log(`OK   [preset:${tag}] sane`);
+    }
   }
 }
+
+// Tyre-SIZE end-to-end check over EVERY preset, ACTIVE and ARCHIVED. The archived
+// GLB cars have goldens but skip the sanity loop above, and the manual-gearbox cars
+// never launch under the automated script (no clutch work) -- so their `modes.wheels`
+// sizing is otherwise unexercised. This loads each, asserts every fitted tyre parsed
+// to an in-bounds radius (a malformed placard would fall back to 0.32 via Tyre.badSize),
+// and confirms the staggered (front != rear) path is actually taken by at least one car.
+let anyStaggered = false;
+for (const p of [...PRESETS, ...ARCHIVED_PRESETS]) {
+  if (p.name === "custom") continue;
+  const v = new Vehicle(0, 0, 0);
+  applyPreset(p.name, v);
+  for (const t of v.tyres) {
+    if (t.badSize) { console.error(`FAIL [size:${p.name}] unparseable tyre size "${t.badSize}"`); failed = true; }
+    if (!(t.radius >= 0.20 && t.radius <= 0.55)) { console.error(`FAIL [size:${p.name}] tyre radius ${t.radius.toFixed(3)} m out of [0.20, 0.55]`); failed = true; }
+  }
+  if (Math.abs(v.tyres[0].radius - v.tyres[2].radius) > 1e-4) anyStaggered = true;
+}
+if (!anyStaggered) { console.error(`FAIL [size] no preset is staggered -- the front/rear-different sizing path is unexercised`); failed = true; }
+else console.log(`OK   [size] every preset parses to an in-bounds radius; staggered path exercised`);
 
 process.exit(failed ? 1 : 0);

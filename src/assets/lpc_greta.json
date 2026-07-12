@@ -10,7 +10,11 @@
     "powerplant": "engine",
     "gearbox": "manual",
     "drive": "AWD",
-    "tyre": "sport"
+    "tyre": "sport",
+    "wheels": {
+      "front": { "size": "225/45R17", "rimWidth": 7.5, "offset": 45 },
+      "rear": { "size": "225/45R17", "rimWidth": 7.5, "offset": 45 }
+    }
   },
   "cfg": {
     "mass": 1400,

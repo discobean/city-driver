@@ -6,6 +6,7 @@
 // runs it over every preset.
 //
 import { DEFAULTS } from "./vehicle.js";
+import { GEARBOXES } from "./transmission.js"; // registry, for default option labels
 import { LPC_CARS } from "./lpc-presets.js"; // DRIVE Low Poly Cars roster, loaded from per-GLB JSON configs
 // GLB body mesh. `new URL(..., import.meta.url)` (not a `?url` import) so this module stays loadable
 // under plain Node too -- the preset lint (tools/replay.mjs) imports it outside Vite. Vite still
@@ -48,22 +49,66 @@ const rx7Model = new URL("./assets/mazda_rx7_toon.glb", import.meta.url).href;
 // electronics the real car shipped with (a 1990s sports car may have ABS only; a modern car all three;
 // an old economy car none), so they reset on every load. The user can still toggle them in the panel
 // afterwards -- that switches the selector to "Custom".
-function set(v, over, { powerplant, gearbox, drive, tyre }) {
+// The gearboxes a car was FACTORY-offered with, normalized to a list of options. A preset declares them
+// in its modes as EITHER `gearboxes: [{ gearbox, label?, cfg? }, ...]` (e.g. a car sold as manual OR
+// automatic) or a single `gearbox: "manual"` string (one option). The FIRST option is the default the
+// preset loads. Each option's optional `cfg` overlays the base cfg (for a box that needs its own numbers);
+// options that share the base cfg (the common case -- the base carries both a clutch torque AND converter
+// stall figures) list none. `key` is a stable id for the UI switcher + persistence (defaults to the
+// gearbox name; give an explicit key only if a car ever lists two options of the same box type).
+export function gearboxOptions(modes) {
+  const raw = modes.gearboxes ?? [{ gearbox: modes.gearbox }];
+  return raw.map((o) => ({
+    key: o.key ?? o.gearbox,
+    gearbox: o.gearbox,
+    label: o.label ?? GEARBOXES.find((g) => g.name === o.gearbox)?.label ?? o.gearbox,
+    cfg: o.cfg ?? null,
+  }));
+}
+
+function set(v, over, modes, gbKey) {
   Object.assign(v.cfg, DEFAULTS, over);
   v.cfg.gearRatios = [...v.cfg.gearRatios]; // fresh array -- never alias DEFAULTS' (when `over` omits it)
-  v.setPowerplant(powerplant);
-  v.setGearbox(gearbox);
-  v.setLayout(drive);
-  v.relayout(); // recompile layout + inertia + static loads from the new dimensions
-  // Fit the car's tyre. Like the aids, this is part of the SPEC and is set on EVERY load (default the
-  // performance "sport" compound) so a heavy bus loaded after a sports car never keeps its sticky rubber.
-  const ty = tyre || "sport";
+  const opts = gearboxOptions(modes);
+  const opt = opts.find((o) => o.key === gbKey) || opts[0]; // gbKey selects a factory option; default = first
+  if (opt.cfg) Object.assign(v.cfg, opt.cfg); // this box's own settings overlay the base cfg
+  v.setPowerplant(modes.powerplant);
+  v.setGearbox(opt.gearbox);
+  v.setLayout(modes.drive);
+  // Fit the car's tyre COMPOUND + SIZE + offset -- part of the SPEC, applied on EVERY
+  // load (default the "sport" compound + baseline 225/45R17) so a heavy bus loaded
+  // after a sports car keeps neither its sticky rubber nor its fitted size. ALWAYS
+  // reset to the baseline size first, THEN overlay any per-axle `modes.wheels` override,
+  // so an unsized car lands on the default rather than inheriting the previous car's
+  // radius/width (which relayout does NOT rebuild). This runs BEFORE relayout() so the
+  // fitted RADIUS flows into the recompiled layout -> the driveline + chassis (which
+  // SNAPSHOT layout.wheels) build with the real size, not the spec's 0.32 -- else e.g.
+  // the bus's suspension geometry (sprung-CG height, unsprung load-transfer couples)
+  // would use 0.32 m under its live 0.478 m tyre. Offset is stored as the reference the
+  // authored track is quoted at; it doesn't move track at load, only the slider does.
+  const ty = modes.tyre || "sport";
   v.setTyre("front", ty);
   v.setTyre("rear", ty);
+  v.resetTyreSize("front");
+  v.resetTyreSize("rear");
+  const wh = modes.wheels;
+  if (wh) {
+    if (wh.front) { v.setTyreSize("front", wh.front.size, wh.front.rimWidth); if (wh.front.offset != null) v.cfg.frontOffset = wh.front.offset; }
+    if (wh.rear)  { v.setTyreSize("rear",  wh.rear.size,  wh.rear.rimWidth);  if (wh.rear.offset  != null) v.cfg.rearOffset  = wh.rear.offset; }
+  }
+  v.relayout(); // recompile layout (now carrying the fitted radii) + driveline + chassis + inertia + static loads
 }
 
 // The archived detailed-GLB cars (+ the bus + the no-op "custom") stay inline here; the active DRIVE
 // Low Poly Cars roster is loaded from JSON (LPC_PRESETS below) and prepended into ALL_PRESETS.
+// Wheel-spec shorthand for the inline presets (the LPC cars carry the same shape as
+// JSON `modes.wheels`). Args: front placard + rim width (in) + offset (ET, mm); the
+// rear defaults to the front, so a SQUARE setup passes just the three front args.
+const wheels = (fSize, fRim, fET, rSize = fSize, rRim = fRim, rET = fET) => ({
+  front: { size: fSize, rimWidth: fRim, offset: fET },
+  rear: { size: rSize, rimWidth: rRim, offset: rET },
+});
+
 const INLINE_PRESETS = [
   // Electric performance sedan: dual-motor AWD, single-speed reduction, low CG
   // (battery floor) and low yaw inertia (mass centred). ~3.1 s 0-100.
@@ -83,7 +128,7 @@ const INLINE_PRESETS = [
       rollGradient: 0.0367, // firm sport-sedan + a very low battery-floor CG -> little lean
       brakeTorque: 8600, ebrakeTorque: 2600, brakeBias: 0.64, maxSteer: 0.56, steerSpeed: 4.0, steeringRatio: 14, // quick EV rack
       tcAmount: 0.45, absAmount: 0.55, escAmount: 0.55, // modern EV: all three (ESC is the primary yaw manager -- no LSD)
-    }, { powerplant: "motor", gearbox: "reduction", drive: "AWD" }) },
+    }, { powerplant: "motor", gearbox: "reduction", drive: "AWD", wheels: wheels("235/35R20", 8.5, 40) }) },
 
   // Mid-engine V10 supercar: rear-biased AND mass-centred (V10 behind the cabin), so
   // the LOWEST yaw inertia of the set; wide tracks (front slightly wider), high-revving, quattro.
@@ -104,7 +149,7 @@ const INLINE_PRESETS = [
       rollGradient: 0.035, rollStiffFrac: 0.47, // stiff (magnetic ride), ~2 deg/g, rear-biased roll couple
       brakeTorque: 7600, ebrakeTorque: 2200, brakeBias: 0.62, maxSteer: 0.56, steerSpeed: 4.0, steeringRatio: 13, // fast mid-engine rack
       tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // ASR + ABS + ESP
-    }, { powerplant: "engine", gearbox: "dct", drive: "AWD" }) },
+    }, { powerplant: "engine", gearbox: "dct", drive: "AWD", wheels: wheels("235/35R19", 8.5, 44, "295/30R19", 11, 50) }) },
 
   // Quad-turbo W16 hypercar: huge low-end torque, AWD, very wide.
   { name: "veyron", label: "Bugatti Veyron 16.4", apply: (v) => set(v, {
@@ -128,7 +173,7 @@ const INLINE_PRESETS = [
       rollGradient: 0.035, rollStiffFrac: 0.52, // very stiff, low lean
       brakeTorque: 9000, ebrakeTorque: 2400, brakeBias: 0.62, maxSteer: 0.52, steerSpeed: 3.6, steeringRatio: 13, // huge carbon-ceramics
       tcAmount: 0.45, absAmount: 0.5, escAmount: 0.45, // ASR + ABS + ESP
-    }, { powerplant: "engine", gearbox: "dct", drive: "AWD" }) },
+    }, { powerplant: "engine", gearbox: "dct", drive: "AWD", wheels: wheels("265/40R20", 9, 40, "335/30R21", 12, 50) }) },
 
   // Hot hatch: front-heavy FWD, torquey turbo four, manual.
   { name: "golf_gti", label: "VW Golf GTI", apply: (v) => set(v, {
@@ -149,7 +194,7 @@ const INLINE_PRESETS = [
       rollGradient: 0.0436, rollStiffFrac: 0.58, // front-heavy roll couple
       brakeTorque: 6800, ebrakeTorque: 2000, brakeBias: 0.66, maxSteer: 0.58, steerSpeed: 3.8, steeringRatio: 14,
       tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // XDS + ABS + ESC
-    }, { powerplant: "engine", gearbox: "manual", drive: "FWD" }) },
+    }, { powerplant: "engine", gearbox: "manual", drive: "FWD", wheels: wheels("225/45R17", 7.5, 51) }) },
 
   // Rear-engine city car: tiny, light, narrow, rear-biased, RWD manual.
   { name: "fiat126", label: "Fiat 126p", apply: (v) => set(v, {
@@ -172,7 +217,7 @@ const INLINE_PRESETS = [
       rollGradient: 0.061, rollStiffFrac: 0.46, // soft, lots of body lean (~3.5 deg/g)
       brakeTorque: 2200, ebrakeTorque: 900, brakeBias: 0.58, maxSteer: 0.66, steerSpeed: 2.6, steeringRatio: 18, // tiny drums, slow unassisted rack
       // No driver aids: a 1973-2000 economy car had NO ABS / TC / ESC (all stay 0).
-    }, { powerplant: "engine", gearbox: "manual", drive: "RWD", tyre: "touring" }) }, // skinny economy tyres, not performance rubber
+    }, { powerplant: "engine", gearbox: "manual", drive: "RWD", tyre: "touring", wheels: wheels("135/70R12", 4, 30) }) }, // skinny economy tyres, not performance rubber
 
   // Body-on-frame off-roader: heavy, TALL CG (tip-prone), big V8, AWD.
   { name: "g63", label: "Mercedes-AMG G63", apply: (v) => set(v, {
@@ -194,7 +239,7 @@ const INLINE_PRESETS = [
       unsprungMass: 65, // live-axle off-roader: heavy corners (portal-ish hubs, big brakes, 20" wheels)
       brakeTorque: 11000, ebrakeTorque: 3400, brakeBias: 0.60, maxSteer: 0.62, steerSpeed: 2.8, steeringRatio: 19, // heavy SUV, slow recirculating-ball steering
       tcAmount: 0.5, absAmount: 0.5, escAmount: 0.6, // 4ETS/ESP + ABS (all fitted)
-    }, { powerplant: "engine", gearbox: "slushbox", drive: "AWD" }) },
+    }, { powerplant: "engine", gearbox: "slushbox", drive: "AWD", wheels: wheels("275/50R20", 9.5, 28) }) },
 
   // 12 m city bus: huge mass + wheelbase, very tall CG, low-revving diesel, RWD.
   { name: "volvo_bus", label: "Volvo City Bus (12 m)", apply: (v) => set(v, {
@@ -226,7 +271,7 @@ const INLINE_PRESETS = [
       unsprungMass: 300, tyreRate: 1800e3,
       brakeBias: 0.55, maxSteer: 0.42, steerSpeed: 1.6, steeringRatio: 22, // very slow bus steering (brakeTorque/ebrakeTorque set above)
       tcAmount: 0.6, absAmount: 0.55, escAmount: 0.6, // modern bus EBS: ABS + ASR + ESP
-    }, { powerplant: "engine", gearbox: "slushbox", drive: "RWD", tyre: "touring" }) }, // commercial bus tyres, low grip
+    }, { powerplant: "engine", gearbox: "slushbox", drive: "RWD", tyre: "touring", wheels: wheels("275/70R22.5", 9, 120) }) }, // commercial bus tyres, low grip
 
   // 1995 Mazda RX-7 FD: 13B-REW twin-rotor sequential twin-turbo -- modest torque, revs to 8000, a
   // LIGHT flywheel (snappy rotary pickup), near 50/50 front-mid layout (low polar moment + low CG), RWD.
@@ -246,7 +291,7 @@ const INLINE_PRESETS = [
       airResist: 0.355, rollResist: 1.5, rollStatic: 166, // CdA 0.58, Crr 0.013
       maxSteer: 0.58, steerSpeed: 4.0, steeringRatio: 15, // quick ~15:1 rack
       absAmount: 0.5, // 1995: ABS only -- no factory traction or stability control yet (tc/esc stay 0)
-    }, { powerplant: "engine", gearbox: "manual", drive: "RWD" }) },
+    }, { powerplant: "engine", gearbox: "manual", drive: "RWD", wheels: wheels("225/50R16", 8, 50) }) },
 
   // 2011 Porsche 911 Carrera S (997.2): 3.8L flat-6, 7-speed PDK dual-clutch, RWD. REAR-engine, so
   // rear-biased ~39/61 and a forward brake bias to suit. Low CG, stiff, quick rack.
@@ -267,7 +312,7 @@ const INLINE_PRESETS = [
       airResist: 0.38, rollResist: 1.8, rollStatic: 153, // CdA 0.62, Crr 0.012
       maxSteer: 0.55, steerSpeed: 4.0, steeringRatio: 14, // 997 hydraulic rack
       tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // PSM: traction + ABS + stability (all standard)
-    }, { powerplant: "engine", gearbox: "dct", drive: "RWD" }) },
+    }, { powerplant: "engine", gearbox: "dct", drive: "RWD", wheels: wheels("235/35R19", 8, 57, "295/30R19", 11, 45) }) },
 
   // 2015 Ford Mustang GT (S550): 5.0L Coyote V8, 6-speed manual (MT82), RWD, front-engine ~53/47,
   // heavy V8 flywheel, big Brembos, less-slippery muscle-car body. First IRS Mustang. (Body mesh is a
@@ -288,7 +333,7 @@ const INLINE_PRESETS = [
       airResist: 0.507, rollResist: 2.0, rollStatic: 166, // CdA 0.83 (muscle car), Crr 0.013
       maxSteer: 0.56, steerSpeed: 3.6, steeringRatio: 15,
       tcAmount: 0.45, absAmount: 0.5, escAmount: 0.5, // AdvanceTrac: traction + ABS + stability
-    }, { powerplant: "engine", gearbox: "manual", drive: "RWD" }) },
+    }, { powerplant: "engine", gearbox: "manual", drive: "RWD", wheels: wheels("255/40R19", 9, 45, "275/40R19", 9.5, 40) }) },
 
   // 2017 Nissan GT-R (R35): 3.8L twin-turbo V6 (VR38DETT), 6-speed GR6 dual-clutch transaxle, AWD.
   // ATTESA E-TS is REAR-biased (normally RWD, up to ~50% front) -> low static front bias; heavy iron-
@@ -312,7 +357,7 @@ const INLINE_PRESETS = [
       airResist: 0.343, rollResist: 1.8, rollStatic: 166, // CdA 0.56 (Cd 0.26), Crr 0.013
       maxSteer: 0.55, steerSpeed: 3.8, steeringRatio: 15,
       tcAmount: 0.5, absAmount: 0.5, escAmount: 0.5, // VDC: traction + ABS + stability (all standard)
-    }, { powerplant: "engine", gearbox: "dct", drive: "AWD" }) },
+    }, { powerplant: "engine", gearbox: "dct", drive: "AWD", wheels: wheels("255/40R20", 9.5, 45, "285/35R20", 10.5, 25) }) },
 
   // 2006 Audi S4 quattro (B7): 4.2L V8 (BHF), 6-speed manual (01E), Torsen-based quattro. Nose-heavy
   // (front-mounted V8) ~56/44, symmetric Torsen centre (50/50 static), high-revving V8 to ~7200.
@@ -335,7 +380,7 @@ const INLINE_PRESETS = [
       rollGradient: 0.042, rollStiffFrac: 0.54, // stiff sport sedan, slightly front-biased roll couple
       brakeTorque: 7400, ebrakeTorque: 2100, brakeBias: 0.64, maxSteer: 0.56, steerSpeed: 3.8, steeringRatio: 16,
       tcAmount: 0.4, absAmount: 0.5, escAmount: 0.5, // ASR + ABS + ESP (all standard by 2006)
-    }, { powerplant: "engine", gearbox: "manual", drive: "AWD" }) },
+    }, { powerplant: "engine", gearbox: "manual", drive: "AWD", wheels: wheels("235/40R18", 8, 43) }) },
 
   // Keep whatever you have -- so you can start from the current setup and tweak.
   { name: "custom", label: "Custom", apply: () => {} },
@@ -347,7 +392,8 @@ const INLINE_PRESETS = [
 const LPC_PRESETS = LPC_CARS.map((c) => ({
   name: c.name,
   label: c.label,
-  apply: (v) => set(v, c.cfg, c.modes),
+  apply: (v, gbKey) => set(v, c.cfg, c.modes, gbKey),
+  gearboxes: gearboxOptions(c.modes), // the car's factory gearbox choices (for the garage switcher)
 }));
 
 // Active roster first (LPC), then the inline archived/bus/custom entries. PRESETS (the menu + lint) is
@@ -370,21 +416,39 @@ export const ARCHIVED_PRESETS = ALL_PRESETS.filter((p) => ARCHIVED_NAMES.has(p.n
 // (tweaks.js imports this). Must name a preset present in PRESETS above.
 export const DEFAULT_PRESET = "aventador";
 
-export function applyPreset(name, vehicle) {
+export function applyPreset(name, vehicle, gbKey) {
   const p = ALL_PRESETS.find((x) => x.name === name); // search all (archived still resolvable)
-  if (p) p.apply(vehicle);
+  if (p) p.apply(vehicle, gbKey);
 }
 
-// The cosmetic body-mesh fields (bodyModelUrl / bodyModelStrip) for a preset, WITHOUT running its full
-// apply() on the real vehicle. They're set only inside apply() and aren't persisted UI sliders, so a
-// returning user (whose restore path skips apply(), see tweaks.js) would otherwise load with a null URL
-// -> procedural box until they switch cars. This reads them off a throwaway stub so the caller can sync
-// them onto the live cfg without disturbing the user's restored drive layout / tuning.
+// The car's factory gearbox options (for the garage switcher + the preset lint), or null for an
+// archived/unknown preset. Each entry is { key, gearbox, label, cfg }; the first is the default.
+export function presetGearboxes(name) {
+  const p = ALL_PRESETS.find((x) => x.name === name);
+  return p?.gearboxes ?? null;
+}
+
+// The cosmetic body-mesh fields (bodyModelUrl / bodyModelStrip / bodyBrakeLights) for a preset, WITHOUT
+// running its full apply() on the real vehicle. They're set only inside apply() and aren't persisted UI
+// sliders, so a returning user (whose restore path skips apply(), see tweaks.js) would otherwise load
+// with a null URL -> procedural box, and a null brake-light region -> bare grey tail lamps, until they
+// switch cars. This reads them off a throwaway stub so the caller can sync them onto the live cfg
+// without disturbing the user's restored drive layout / tuning.
 export function presetBodyModel(name) {
   const p = ALL_PRESETS.find((x) => x.name === name);
-  const stub = { cfg: { gearRatios: [] }, setPowerplant() {}, setGearbox() {}, setLayout() {}, relayout() {}, setTyre() {} };
+  // A throwaway that captures only the cfg an apply() writes. Any vehicle METHOD
+  // apply()/set() calls (setPowerplant, relayout, setTyre, resetTyreSize, ...) is a
+  // no-op -- via a Proxy so the stub can NEVER drift out of sync with the Vehicle
+  // mutation interface again (this list silently missed setTyreSize, then
+  // resetTyreSize -- each a startup TypeError). Unknown key -> a no-op function;
+  // `cfg` (and anything real we seed) reads through.
+  const stub = new Proxy({ cfg: { gearRatios: [] } }, { get: (t, k) => (k in t ? t[k] : () => {}) });
   if (p) p.apply(stub);
-  return { bodyModelUrl: stub.cfg.bodyModelUrl ?? null, bodyModelStrip: stub.cfg.bodyModelStrip ?? null };
+  return {
+    bodyModelUrl: stub.cfg.bodyModelUrl ?? null,
+    bodyModelStrip: stub.cfg.bodyModelStrip ?? null,
+    bodyBrakeLights: stub.cfg.bodyBrakeLights ?? null,
+  };
 }
 
 const RPM = 60 / (2 * Math.PI);
@@ -411,6 +475,16 @@ export function lintPreset(v) {
   if (!(brakeDecel >= 3)) problems.push(`brakeTorque ${c.brakeTorque} too weak for ${c.mass} kg (only ~${brakeDecel.toFixed(1)} m/s^2 -- scale it with mass)`);
   const ebrakeDecel = c.ebrakeTorque / wr / c.mass;
   if (!(ebrakeDecel >= 1)) problems.push(`ebrakeTorque ${c.ebrakeTorque} too weak for ${c.mass} kg (handbrake only ~${ebrakeDecel.toFixed(1)} m/s^2)`);
+
+  // Tyre SIZE sanity (per corner). A `modes.wheels` size string that won't parse
+  // silently falls back to the baseline radius (applySize -> Tyre.badSize), which
+  // would ship a mis-geared car unnoticed -- fail loudly here instead. The radius
+  // bound spans a Fiat 126 (~0.25 m) to a city bus (~0.48 m); [0.20, 0.55] rejects
+  // the absurd (a rim-digit typo that still parses, e.g. "245/35R210").
+  for (const t of v.tyres) {
+    if (t.badSize) problems.push(`tyre size "${t.badSize}" unparseable -- expected a placard like "245/35R19"`);
+    if (!(t.radius >= 0.20 && t.radius <= 0.55)) problems.push(`tyre radius ${t.radius.toFixed(3)} m outside [0.20, 0.55] -- check the size spec`);
+  }
 
   // Quarter-car vertical stack: the tyre spring carries the corner weight and the
   // unsprung mass hops on it, so both must be sized to the VEHICLE, not left at car

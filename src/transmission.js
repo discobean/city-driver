@@ -213,8 +213,6 @@ export class AutomatedManualGearbox extends Transmission {
     this._shiftTimer = 0;
     this._prevUp = false;
     this._prevDown = false;
-    this._speed = 0; // last snapshot, for the label
-    this._vLong = 0;
   }
 
   reset() {
@@ -226,14 +224,17 @@ export class AutomatedManualGearbox extends Transmission {
   }
 
   adopt(prev, speed) {
+    // Stopped -> keep the constructor default (D/forward): a real automatic sits in DRIVE at a standstill
+    // (foot on the brake), it does NOT inherit a manual's H-gate NEUTRAL. Only carry the gear/direction
+    // across a swap that happens while MOVING (stay in gear, keep rolling). Mirrors ManualGearbox.adopt,
+    // which likewise keeps its own rest state (N) when stopped -- without this guard, switching from a
+    // manual sitting in N left the auto stuck in neutral while its HUD read "D" (sat there, free-revving).
+    if (speed < 1) return;
     this._gearIndex = prev.gearIndex;
     this._mode = prev.reverse ? "reverse" : prev.neutral ? "neutral" : "forward";
-    this._speed = this._vLong = speed; // so the label is right before the first update
   }
 
   update(controls, s, dt) {
-    this._speed = s.speed;
-    this._vLong = s.vLong;
     const stopped = s.speed < 0.8 && Math.abs(s.vLong) < 0.8;
 
     // Shift gate via +/- edges (SPEED CONTEXT). STOPPED: step the direction gate R <-> N <-> D -- a
@@ -292,12 +293,17 @@ export class AutomatedManualGearbox extends Transmission {
   get neutral() { return this._mode === "neutral"; }
   get reverse() { return this._mode === "reverse"; }
   get gearIndex() { return this._gearIndex; }
+  // HUD gear text -- the gearbox is the SINGLE source of truth for what the UI shows (no gear logic
+  // lives outside here). R / N when the gate is there; otherwise "<tag> (<engaged gear>)", e.g. "D (1)".
+  // The tag is the forward-gate mode: "D" for a plain automatic; subclasses override _forwardTag (the
+  // DCT shows "S" in sport). It sits in "D (1)" at a standstill (creep in 1st) and steps the number as
+  // it auto-shifts.
   get label() {
     if (this._mode === "reverse") return "R";
     if (this._mode === "neutral") return "N";
-    if (this._speed < 0.4 && this._vLong < 0.4) return "D";
-    return String(this._gearIndex + 1);
+    return `${this._forwardTag()} (${this._gearIndex + 1})`;
   }
+  _forwardTag() { return "D"; } // Drive; the DCT overrides to "S" in sport mode
   get shifting() { return false; }
   get stallable() { return false; }
   get hasClutch() { return false; } // auto-managed -- no driver clutch
@@ -484,14 +490,9 @@ export class SlushBox extends AutomatedManualGearbox {
 
   get coupling() { return "converter"; }
   get name() { return "slushbox"; }
-  // HUD gear text. Unlike the automated-manual (which fully declutches at rest -> "N"), a converter
-  // never disengages: at a standstill it sits in gear and CREEPS, so show "D" (Drive), not "N". The
-  // gear number appears once it is actually rolling. (The display NAME is the registry entry below.)
-  get label() {
-    if (this._mode === "reverse") return "R";
-    if (this._speed < 0.4 && this._vLong < 0.4) return "D";
-    return String(this._gearIndex + 1);
-  }
+  // HUD gear text is the base AMT label: "D" while sitting in Drive at a standstill (the converter creeps
+  // in gear -- no declutch), the gear number once rolling, and honestly "N"/"R" for those gate positions.
+  // (Earlier this forced "D" even in neutral, which hid an auto stuck in N -- see AutomatedManualGearbox.adopt.)
   get controls() { return [FINAL_DRIVE, ...AUTO_SHIFT_POINTS, ...SLUSH_CONTROLS]; }
 }
 
@@ -541,8 +542,6 @@ export class DualClutchGearbox extends AutomatedManualGearbox {
   }
 
   update(controls, s, dt) {
-    this._speed = s.speed;
-    this._vLong = s.vLong;
     const MAXG = ratiosOf(this.cfg).length;
     const stopped = s.speed < 0.8 && Math.abs(s.vLong) < 0.8;
 
@@ -646,13 +645,8 @@ export class DualClutchGearbox extends AutomatedManualGearbox {
     return this._stallGuard(e, s);
   }
 
-  // Never fully disengages in D at rest -- it creeps -- so "D" at a standstill (like the slush box).
-  get label() {
-    if (this._mode === "reverse") return "R";
-    if (this._mode === "neutral") return "N";
-    if (this._speed < 0.4 && this._vLong < 0.4) return "D";
-    return String(this._gearIndex + 1);
-  }
+  // Forward-gate tag for the HUD label (base composes "<tag> (<gear>)"): AUTO shows "D (n)", SPORT "S (n)".
+  _forwardTag() { return this._auto ? "D" : "S"; }
 }
 
 // ---------------------------------------------------------------------------
@@ -674,8 +668,6 @@ export class SingleSpeedReduction extends Transmission {
     this._mode = "forward"; // 'reverse' | 'neutral' | 'forward' -- the R/N/D gate
     this._prevUp = false;
     this._prevDown = false;
-    this._speed = 0; // last snapshot, for the label
-    this._vLong = 0;
   }
 
   reset() {
@@ -685,13 +677,14 @@ export class SingleSpeedReduction extends Transmission {
   }
 
   adopt(prev, speed) {
+    // Stopped -> keep the constructor default (D/forward): an EV rests in DRIVE at a standstill, it does
+    // not inherit a manual's H-gate NEUTRAL (same rule as the automatic boxes -- see AMT adopt). Only
+    // carry the direction across a swap made while MOVING.
+    if (speed < 1) return;
     this._mode = prev.reverse ? "reverse" : prev.neutral ? "neutral" : "forward";
-    this._speed = this._vLong = speed; // so the label is right before the first update
   }
 
   update(controls, s) {
-    this._speed = s.speed;
-    this._vLong = s.vLong;
     // R/N/D gate via +/- edges, interlocked to a stop (an EV reverses by running the motor the other
     // way -- selected, never a brake gesture). There is no forward gear to shift, so no moving control.
     const upEdge = controls.shiftUp && !this._prevUp;

@@ -12,6 +12,39 @@ import { clamp } from "./utils.js";
 
 const BASE_RADIUS = 0.32; // m -- the reference radius the inertia is quoted at
 const BASE_INERTIA = 1.8; // kg.m^2 per wheel at BASE_RADIUS (incl. driveline reflection)
+// The baseline carcass geometry (a 225/45R17-ish reference). ONE source of truth
+// for the default size, shared by the constructor, `resetSize()` (car swaps + the
+// tuning-panel Reset), so a car that leaves `modes.wheels` unset always lands on a
+// consistent radius/width/aspect/rim -- never on the previous car's fitted size.
+// (radius is held at the round BASE_RADIUS 0.32, the value the inertia is quoted
+// at, not the exact 0.317 a true 225/45R17 computes -- keeping the reference tidy.)
+const BASE_WIDTH = 0.225; // section width (m)
+const BASE_ASPECT = 0.45; // sidewall height / section width
+
+const MM_PER_IN = 25.4; // rim diameter is quoted in inches
+
+// Parse a real-world tyre placard ("245/35R19") into the metric carcass fields
+// the Tyre stores. This is the authoring unit for per-car sizing: you copy the
+// number off a spec sheet and the sim derives everything from it.
+//   section = tread/section width (mm)      -> width  = section/1000  (m)
+//   aspect  = sidewall height, % of section -> aspectRatio = aspect/100
+//   rim     = wheel (rim) diameter (inches) -> rim radius = rim*25.4/2 (mm->m)
+// Overall tyre radius = rim radius + one sidewall = (rim*25.4/2)/1000 + width*aspectRatio.
+// (By construction this is IDENTICAL to the Tyre's `rimRadius` getter run in
+// reverse -- rimRadius = radius - width*aspectRatio = rim*25.4/2/1000 -- so the
+// three stored fields stay self-consistent with the rim the placard names.)
+// Returns null on an unparseable string so callers can fall back to the default.
+export function parseTyreSize(spec) {
+  // Trailing (?!\d) anchors the rim: "245/35R210" (a fat-fingered rim) fails to
+  // parse rather than silently swallowing the 0 and reading rim 21.
+  const m = /^\s*(\d{2,3})\s*\/\s*(\d{2,3})\s*[rR]?\s*(\d{1,2}(?:\.\d)?)(?!\d)/.exec(spec || "");
+  if (!m) return null;
+  const section = +m[1], aspect = +m[2], rim = +m[3];
+  const width = section / 1000;
+  const aspectRatio = aspect / 100;
+  const radius = (rim * MM_PER_IN) / 2 / 1000 + width * aspectRatio;
+  return { section, aspect, rim, width, aspectRatio, radius };
+}
 
 // Normalized linear-range slope of the combined-slip curve: the legacy global
 // B*C (1.83 * 1.46). Held constant across every lockGrip so the per-tyre curve
@@ -68,7 +101,7 @@ const TYRE_CONTROLS = [
   { key: "muLongScale", label: "Long grip ×", min: 0.7, max: 1.3, step: 0.01, fmt: (v) => v.toFixed(2) },
   { key: "muLatScale", label: "Lat grip ×", min: 0.7, max: 1.3, step: 0.01, fmt: (v) => v.toFixed(2) },
   { key: "peakSlipLoadGain", label: "Peak-slip load gain", min: 0, max: 0.6, step: 0.05, fmt: (v) => (v === 0 ? "off" : v.toFixed(2)) },
-  { key: "radius", label: "Diameter", min: 0.26, max: 0.42, step: 0.005, fmt: (v) => `${Math.round(v * 200)} cm` },
+  { key: "radius", label: "Diameter", min: 0.22, max: 0.50, step: 0.005, geom: true, fmt: (v) => `${Math.round(v * 200)} cm` }, // spans a Fiat 126 (~0.25) to a city bus (~0.48). geom -> relayout() so a live radius edit syncs into layout.wheels + the QuarterCar chassis snapshot (gearing already reads the live tyre, but the chassis is rebuilt only on relayout)
   { key: "width", label: "Tyre width", min: 0.135, max: 0.36, step: 0.005, fmt: (v) => `${Math.round(v * 1000)} mm` },
   { key: "aspectRatio", label: "Aspect ratio", min: 0.25, max: 0.75, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
 ];
@@ -83,8 +116,15 @@ export class Tyre {
     // `width` is the section width (m); `aspectRatio` is sidewall/width, which
     // fixes the rim (alloy) radius via `rimRadius`. These are the hooks the later
     // patch/pressure/temperature physics will consume (see the roadmap).
-    this.width = 0.225; // section width (m)
-    this.aspectRatio = 0.45; // sidewall height / section width
+    this.width = BASE_WIDTH; // section width (m)
+    this.aspectRatio = BASE_ASPECT; // sidewall height / section width
+    // Rim (wheel) width in inches -- RESERVED, cosmetic-only. Nothing reads it
+    // yet; it's carried so the real wheel spec is captured in one pass. The
+    // renderer will later use it for the tyre cylinder's axial thickness; there
+    // is no first-order physics in rim width (only a small second-order effect on
+    // effective section width, out of scope). 0 = unset (renderer uses `width`).
+    this.rimWidth = 0;
+    this.badSize = null; // set by applySize when an authored size string won't parse (lint flag)
     // Rated load (N): the vertical load this tyre's grip (mu) is quoted at. Load
     // sensitivity is measured RELATIVE to it. A tyre property -- independent of
     // the car's CG -- so the Vehicle seeds it per corner at build time, after
@@ -122,6 +162,38 @@ export class Tyre {
     this.damp = t.damp;
     this.loadSens = t.loadSens;
     this.trail = t.trail;
+  }
+
+  // Restore the baseline size (the shared default-size operation). Called on a
+  // car swap for an axle the new preset doesn't size, and by the tuning-panel
+  // Reset -- so an unsized load never inherits the previous car's fitted radius/
+  // width/aspect/rim (which would silently change gearing + inertia). Leaves the
+  // COMPOUND untouched (size and rubber are independent axes).
+  resetSize() {
+    this.radius = BASE_RADIUS;
+    this.width = BASE_WIDTH;
+    this.aspectRatio = BASE_ASPECT;
+    this.rimWidth = 0;
+    this.badSize = null;
+    return this;
+  }
+
+  // Fit a real-world tyre size ("245/35R19"): sets radius / width / aspectRatio
+  // from the placard (leaves the compound alone -- size is a free axis, like
+  // applyType leaves the size alone). No-op returning false on a bad string so
+  // the caller keeps the current (default) size. `rimWidth` (inches, reserved)
+  // is the wheel it's mounted on; carried but unused by physics.
+  applySize(spec, rimWidth) {
+    const p = parseTyreSize(spec);
+    if (typeof rimWidth === "number") this.rimWidth = rimWidth;
+    // Record an authored-but-unparseable size so lintPreset can fail loudly instead
+    // of the typo silently falling back to the baseline radius (see presets.js).
+    this.badSize = spec && !p ? spec : null;
+    if (!p) return false;
+    this.radius = p.radius;
+    this.width = p.width;
+    this.aspectRatio = p.aspectRatio;
+    return true;
   }
 
   // Rotating inertia grows with size (~ m r^2). Bigger tyre = lazier to spin up.
@@ -191,7 +263,7 @@ export class Tyre {
   // Persist / restore the full tuned state (type + any slider overrides + size).
   serialize() {
     return {
-      type: this.type, radius: this.radius, width: this.width, aspectRatio: this.aspectRatio,
+      type: this.type, radius: this.radius, width: this.width, aspectRatio: this.aspectRatio, rimWidth: this.rimWidth,
       grip: this.grip, lockGrip: this.lockGrip,
       cornering: this.cornering, longitudinal: this.longitudinal,
       relaxLat: this.relaxLat, relaxLong: this.relaxLong, damp: this.damp,
@@ -204,7 +276,7 @@ export class Tyre {
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "width", "aspectRatio", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens", "trail", "ratedLoad", "camberStiff", "camberGain", "staticCamber", "camberGripGain", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
+    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens", "trail", "ratedLoad", "camberStiff", "camberGain", "staticCamber", "camberGripGain", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
   }

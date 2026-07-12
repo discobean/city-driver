@@ -10,7 +10,11 @@
     "powerplant": "engine",
     "gearbox": "manual",
     "drive": "RWD",
-    "tyre": "sport"
+    "tyre": "sport",
+    "wheels": {
+      "front": { "size": "195/70R14", "rimWidth": 6, "offset": 0 },
+      "rear": { "size": "195/70R14", "rimWidth": 6, "offset": 0 }
+    }
   },
   "cfg": {
     "mass": 1040,

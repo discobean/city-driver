@@ -60,6 +60,19 @@ const SYSTEMS = [
   { id: "dims", label: "Dimensions", items: [
     { key: "frontTrack", label: "Front track", min: 1.0, max: 2.6, step: 0.01, geom: true, fmt: (v) => `${v.toFixed(2)} m` },
     { key: "rearTrack", label: "Rear track", min: 1.0, max: 2.6, step: 0.01, geom: true, fmt: (v) => `${v.toFixed(2)} m` },
+    // Wheel OFFSET (ET, mm). The hub mounting-flange spacing is fixed, so moving the
+    // offset moves the TRACK: a higher ET tucks the wheel in (dTrack = -2*dET, both
+    // wheels), a lower/negative ET pokes it out. Persists BOTH offset and the track
+    // it drove, so the pair (flange = track + 2*ET) stays consistent on reload. At a
+    // preset's authored ET this never fired, so the authored track is untouched.
+    { key: "frontOffset", label: "Front offset", min: -30, max: 140, step: 1, geom: true, fmt: (v) => `ET${Math.round(v)}`,
+      persist: ["frontOffset", "frontTrack"],
+      get: (c) => c.frontOffset,
+      set: (c, v) => { c.frontTrack += (-2 * (v - c.frontOffset)) / 1000; c.frontOffset = v; } },
+    { key: "rearOffset", label: "Rear offset", min: -30, max: 140, step: 1, geom: true, fmt: (v) => `ET${Math.round(v)}`,
+      persist: ["rearOffset", "rearTrack"],
+      get: (c) => c.rearOffset,
+      set: (c, v) => { c.rearTrack += (-2 * (v - c.rearOffset)) / 1000; c.rearOffset = v; } },
     { label: "Wheelbase", min: 1.6, max: 7.0, step: 0.01, geom: true, fmt: (v) => `${v.toFixed(2)} m`,
       persist: ["cgToFrontAxle", "cgToRearAxle"],
       get: (c) => c.cgToFrontAxle + c.cgToRearAxle,
@@ -201,9 +214,10 @@ export function createTweakPanel(vehicle, audio) {
     for (const it of allItems) for (const k of persistKeys(it)) if (k in saved) objFor(it)[k] = saved[k];
     vehicle.relayout(); // restored values may include geometry -> recompile the layout
   }
-  // The current preset's cosmetic body mesh (bodyModelUrl / bodyModelStrip) isn't a persisted slider and
-  // the returning-user restore above skips apply(), so sync it from the preset -- else a saved car loads
-  // as the procedural box until you switch cars. Pure cosmetic; leaves the restored physics untouched.
+  // The current preset's cosmetic body mesh (bodyModelUrl / bodyModelStrip / bodyBrakeLights) isn't a
+  // persisted slider and the returning-user restore above skips apply(), so sync it from the preset --
+  // else a saved car loads as the procedural box (and, with a null brake-light region, bare grey tail
+  // lamps) until you switch cars. Pure cosmetic; leaves the restored physics untouched.
   Object.assign(vehicle.cfg, presetBodyModel(currentPreset));
 
   // ---- panel shell ----
@@ -215,18 +229,25 @@ export function createTweakPanel(vehicle, audio) {
       <span class="tw-actions">
         <button data-act="copy" title="Copy physics values to clipboard">Copy</button>
         <button data-act="reset" title="Reset tuning to defaults">Reset</button>
-        <button data-act="toggle" title="Collapse (T)">–</button>
       </span>
     </div>
     <div class="tw-body">
       <div class="tw-preset"></div>
       <div class="tw-layout"></div>
-      <div class="tw-schematic">${CAR_SVG}</div>
-      <div class="tw-chips"></div>
-      <div class="tw-detail"></div>
+      <div class="tw-gearbox-top"></div>
+      <div class="tw-advanced-head">
+        <span class="tw-advanced-title">Advanced</span>
+        <button data-act="toggle" title="Show advanced tuning (T)">+</button>
+      </div>
+      <div class="tw-advanced">
+        <div class="tw-schematic">${CAR_SVG}</div>
+        <div class="tw-chips"></div>
+        <div class="tw-detail"></div>
+      </div>
     </div>`;
   panel.addEventListener("keydown", (e) => e.stopPropagation());
   const layoutEl = panel.querySelector(".tw-layout");
+  const gearboxTopEl = panel.querySelector(".tw-gearbox-top");
   const schemEl = panel.querySelector(".tw-schematic");
   const chipsEl = panel.querySelector(".tw-chips");
   const detailEl = panel.querySelector(".tw-detail");
@@ -250,6 +271,7 @@ export function createTweakPanel(vehicle, audio) {
     // removes the centre/rear diff) -- don't strand the selection on a gone diff.
     if (selected.kind === "diff" && !diffAvailable(selected.which)) selected = { kind: "chassis" };
     save();
+    renderTopGearbox(); // the new car may offer different factory boxes (or none)
     renderDetail();   // re-render the open pane (module dropdowns + sliders read the new state)
     updateSchematic(); // schematic + layout buttons + the in-world car follow the new geometry
   });
@@ -408,6 +430,50 @@ export function createTweakPanel(vehicle, audio) {
     return sel;
   }
 
+  // The active car's FACTORY gearbox options (>=2), or null. A car sold as manual OR automatic lists
+  // both in its preset; switching between them stays ON the preset (it's a spec choice, not a mod), so it
+  // does NOT markCustom -- unlike the full-registry dropdown, which is for going off-menu.
+  function currentGearboxOptions() {
+    const p = PRESETS.find((x) => x.name === currentPreset);
+    return p && p.gearboxes && p.gearboxes.length > 1 ? p.gearboxes : null;
+  }
+
+  // Fit one of the car's factory gearbox options live (light -- just swap the box + overlay any box-specific
+  // cfg; NO full re-apply, so the user's other tuning survives). Options normally share the base cfg.
+  function applyGearboxOption(opt) {
+    if (opt.cfg) Object.assign(cfg, opt.cfg);
+    vehicle.setGearbox(opt.gearbox);
+  }
+
+  // Segmented switcher for the factory gearbox options (e.g. [Automatic | Manual]). On-preset, no Custom.
+  function makeGearboxSwitcher(options) {
+    const wrap = document.createElement("div");
+    wrap.className = "tw-seg";
+    for (const opt of options) {
+      const b = document.createElement("button");
+      b.className = "tw-seg-btn" + (opt.gearbox === vehicle.gearboxName ? " on" : "");
+      b.textContent = opt.label;
+      b.addEventListener("click", () => {
+        if (opt.gearbox === vehicle.gearboxName) return;
+        applyGearboxOption(opt); // stays on the preset -- no markCustom
+        save();
+        renderTopGearbox(); // refresh the top-level switcher's active highlight
+        renderDetail();
+        updateSchematic();
+      });
+      wrap.append(b);
+    }
+    return wrap;
+  }
+
+  // The factory gearbox switcher (e-gear | Manual) also lives at the top level, beside the
+  // drivetrain buttons -- shown only when the active car actually offers a choice of box.
+  function renderTopGearbox() {
+    gearboxTopEl.innerHTML = "";
+    const opts = currentGearboxOptions();
+    if (opts) gearboxTopEl.append(makeGearboxSwitcher(opts));
+  }
+
   // ---- selection model ----
   let selected = { kind: "chassis" };
   const selEq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -433,6 +499,10 @@ export function createTweakPanel(vehicle, audio) {
       return { title: "Chassis", module: { registry: CHASSIS, current: () => vehicle.chassisName, apply: (n) => vehicle.setChassis(n) }, items: vehicle.chassis.controls, target: cfg };
     }
     if (sel.kind === "gearbox") {
+      const opts = currentGearboxOptions();
+      // On a preset with real factory choices: a segmented [Automatic | Manual] switcher that stays on the
+      // preset. Otherwise (Custom / single-option car): the full registry dropdown, which marks Custom.
+      if (opts) return { title: "Gearbox", gearboxOptions: opts, items: vehicle.transmission.controls, target: cfg };
       return { title: "Gearbox", module: { registry: GEARBOXES, current: () => vehicle.gearboxName, apply: (n) => vehicle.setGearbox(n) }, items: vehicle.transmission.controls, target: cfg };
     }
     if (sel.kind === "terrain") {
@@ -464,6 +534,7 @@ export function createTweakPanel(vehicle, audio) {
     head.append(t);
     if (r.module) head.append(makeDropdown(r.module.registry, r.module.current, r.module.apply));
     detailEl.append(head);
+    if (r.gearboxOptions) detailEl.append(makeGearboxSwitcher(r.gearboxOptions));
     if (r.note) {
       const n = document.createElement("div");
       n.className = "tw-note";
@@ -646,9 +717,16 @@ export function createTweakPanel(vehicle, audio) {
 
   // ---- module cycling (G / L keys, routed from main.js) ----
   function cycleGearbox() {
-    const n = GEARBOXES.map((e) => e.name);
-    vehicle.setGearbox(n[(n.indexOf(vehicle.gearboxName) + 1) % n.length]);
+    const opts = currentGearboxOptions();
+    if (opts) { // cycle the car's factory options, staying on the preset (no Custom)
+      const names = opts.map((o) => o.gearbox);
+      applyGearboxOption(opts[(names.indexOf(vehicle.gearboxName) + 1) % opts.length]);
+    } else {
+      const n = GEARBOXES.map((e) => e.name);
+      vehicle.setGearbox(n[(n.indexOf(vehicle.gearboxName) + 1) % n.length]);
+    }
     save();
+    renderTopGearbox();
     renderDetail();
   }
   function cycleDriveline() {
@@ -664,7 +742,11 @@ export function createTweakPanel(vehicle, audio) {
   // ---- actions ----
   panel.querySelector('[data-act="reset"]').addEventListener("click", () => {
     for (const it of allItems) for (const k of persistKeys(it)) objFor(it)[k] = defFor(it)[k];
-    for (const tyre of vehicle.tyres) { tyre.applyType("sport"); tyre.radius = 0.32; }
+    // Reset the whole baseline tyre: compound AND the full size tuple. resetSize()
+    // restores radius/width/aspect/rim together (one shared default-size op), so a
+    // Reset after a sized preset can't leave an inconsistent carcass (radius 0.32
+    // but a preset's width/aspect/rim still set).
+    for (const tyre of vehicle.tyres) { tyre.applyType("sport"); tyre.resetSize(); }
     vehicle.relayout(); // reset may restore default geometry -> recompile the layout
     markCustom(); // the default car isn't a named preset
     renderDetail();
@@ -698,19 +780,23 @@ export function createTweakPanel(vehicle, audio) {
     setTimeout(() => (btn.textContent = "Copy"), 1200);
   });
 
+  // The +/- lives on the "Advanced" header now: it collapses only the advanced tuning
+  // (schematic + chips + detail), leaving vehicle / drivetrain / gearbox always visible.
   function setCollapsed(c) {
-    panel.classList.toggle("collapsed", c);
+    panel.classList.toggle("adv-collapsed", c);
     panel.querySelector('[data-act="toggle"]').textContent = c ? "+" : "–";
   }
   panel.querySelector('[data-act="toggle"]').addEventListener("click", () =>
-    setCollapsed(!panel.classList.contains("collapsed"))
+    setCollapsed(!panel.classList.contains("adv-collapsed"))
   );
   window.addEventListener("keydown", (e) => {
-    if (e.code === "KeyT") setCollapsed(!panel.classList.contains("collapsed"));
+    if (e.code === "KeyT") setCollapsed(!panel.classList.contains("adv-collapsed"));
   });
 
   document.getElementById("game").append(panel);
+  renderTopGearbox();
   renderDetail();
   updateSchematic();
+  setCollapsed(true); // advanced tuning starts collapsed -- expand with the + header toggle
   return { panel, refreshAll: () => { renderDetail(); updateSchematic(); }, setCollapsed, cycleGearbox, cycleDriveline };
 }

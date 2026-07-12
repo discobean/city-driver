@@ -8,9 +8,13 @@
   },
   "modes": {
     "powerplant": "engine",
-    "gearbox": "dct",
+    "gearbox": "manual",
     "drive": "AWD",
-    "tyre": "sport"
+    "tyre": "sport",
+    "wheels": {
+      "front": { "size": "235/45R17", "rimWidth": 8, "offset": 38 },
+      "rear": { "size": "235/45R17", "rimWidth": 8, "offset": 38 }
+    }
   },
   "cfg": {
     "mass": 1470,
@@ -49,7 +53,6 @@
     "finalDrive": 3.67,
     "upshiftRpm": 6300,
     "downshiftRpm": 2940,
-    "dctShiftTime": 0.2,
     "frontDiffLock": 0.35,
     "rearDiffLock": 0.5,
     "rearDiffPreload": 100,

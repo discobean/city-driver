@@ -8,9 +8,16 @@
   },
   "modes": {
     "powerplant": "engine",
-    "gearbox": "slushbox",
+    "gearboxes": [
+      { "gearbox": "slushbox", "label": "Automatic" },
+      { "gearbox": "manual", "label": "Manual" }
+    ],
     "drive": "RWD",
-    "tyre": "sport"
+    "tyre": "sport",
+    "wheels": {
+      "front": { "size": "235/40R19", "rimWidth": 8.5, "offset": 53 },
+      "rear": { "size": "275/35R19", "rimWidth": 11, "offset": 40 }
+    }
   },
   "cfg": {
     "mass": 1760,

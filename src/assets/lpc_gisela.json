@@ -10,7 +10,11 @@
     "powerplant": "engine",
     "gearbox": "manual",
     "drive": "RWD",
-    "tyre": "sport"
+    "tyre": "sport",
+    "wheels": {
+      "front": { "size": "205/55R16", "rimWidth": 7, "offset": 23 },
+      "rear": { "size": "245/45R16", "rimWidth": 9, "offset": 15 }
+    }
   },
   "cfg": {
     "dynamicIndex": 0.75,

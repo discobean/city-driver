@@ -35,6 +35,15 @@ export const DEFAULTS = {
   halfWidth: 0.9, // half body width (visual)
   frontTrack: 1.62, // front axle L/R wheel spacing (m)
   rearTrack: 1.62, // rear axle L/R wheel spacing (m)
+  // Wheel OFFSET (ET, mm): the real spec value, and the reference the track above
+  // is quoted at. The hub mounting-flange spacing is the physical invariant
+  // (= track + 2*ET); given fixed hubs, a higher ET tucks the wheel IN (narrower
+  // track), a lower/negative ET pokes it OUT. The offset slider (tweaks.js) holds
+  // the flange fixed and moves track by dTrack = -2*dET, so changing offset is
+  // real geometry. At the authored default nothing moves (track already reflects
+  // this ET) -- these defaults are inert until the slider is touched.
+  frontOffset: 40,
+  rearOffset: 40,
   cgHeight: 0.55, // CG height -> weight transfer (m)
   bodyModelUrl: null, // optional GLB mesh for the body (renderer.js); null = the procedural box.
   bodyModelStrip: null, // optional regex SOURCE (string): GLB node names matching it are removed before
@@ -304,6 +313,13 @@ export class Vehicle {
   // motion and your tyre selection.
   relayout() {
     this.layout = compileLayout(makeSpec("car", this.cfg));
+    // Carry the fitted tyre radii into the freshly-compiled layout. The spec hardcodes
+    // 0.32 m, but the tyres (built once, sized per preset -- NOT rebuilt here) are the
+    // source of truth for radius. The driveline + chassis SNAPSHOT layout.wheels, so
+    // they must read the real size here, else a 0.478 m bus tyre would ride on 0.32 m
+    // suspension geometry. At the default car (tyres 0.32) this is a no-op -> goldens
+    // for un-sized scenarios stay byte-identical.
+    if (this.tyres) for (let i = 0; i < this.layout.wheelCount; i++) this.layout.wheels[i].radius = this.tyres[i].radius;
     this.driveline = makeDriveline(this._drivelineName, this.layout);
     this.chassis = makeChassis(this._chassisName, this.cfg, this.layout);
     this._applyDriven();
@@ -452,6 +468,16 @@ export class Vehicle {
   get tyreFront() { return this.axleTyre("front"); }
   get tyreRear() { return this.axleTyre("rear"); }
   setTyre(axle, typeName) { this.axleTyre(axle).applyType(typeName); }
+  // Fit a real-world tyre SIZE on an axle ("245/35R19"), both sides. Invoked ON
+  // the axle proxy so `this` inside applySize is the proxy -> its set-trap mirrors
+  // radius/width/aspectRatio to both corners (same trick setTyre uses). Radius
+  // feeds gearing + inertia, so this is a genuine per-car physics input, not just
+  // render geometry. Front/rear are independent -> staggered setups fall out.
+  setTyreSize(axle, spec, rimWidth) { this.axleTyre(axle).applySize(spec, rimWidth); }
+  // Restore an axle (both sides) to the baseline tyre size. Preset load calls this
+  // before applying any per-axle override, so a car with no `modes.wheels` fits
+  // the default size instead of keeping the previous car's fitted one.
+  resetTyreSize(axle) { this.axleTyre(axle).resetSize(); }
   get tyreFrontName() { return this.tyres[FL].type; }
   get tyreRearName() { return this.tyres[RL].type; }
 

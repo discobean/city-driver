@@ -10,7 +10,11 @@
     "powerplant": "engine",
     "gearbox": "manual",
     "drive": "RWD",
-    "tyre": "sport"
+    "tyre": "sport",
+    "wheels": {
+      "front": { "size": "255/35R19", "rimWidth": 9.5, "offset": 36 },
+      "rear": { "size": "335/30R20", "rimWidth": 12.5, "offset": 36 }
+    }
   },
   "cfg": {
     "mass": 1280,

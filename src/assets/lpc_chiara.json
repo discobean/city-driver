@@ -8,9 +8,16 @@
   },
   "modes": {
     "powerplant": "engine",
-    "gearbox": "amt",
+    "gearboxes": [
+      { "gearbox": "amt", "label": "e-gear" },
+      { "gearbox": "manual", "label": "Manual" }
+    ],
     "drive": "AWD",
-    "tyre": "sport"
+    "tyre": "sport",
+    "wheels": {
+      "front": { "size": "245/35R18", "rimWidth": 8.5, "offset": 45 },
+      "rear": { "size": "335/30R18", "rimWidth": 13, "offset": 55 }
+    }
   },
   "cfg": {
     "mass": 1650,

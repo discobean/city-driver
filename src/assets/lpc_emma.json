@@ -10,7 +10,11 @@
     "powerplant": "engine",
     "gearbox": "manual",
     "drive": "AWD",
-    "tyre": "sport"
+    "tyre": "sport",
+    "wheels": {
+      "front": { "size": "235/35R19", "rimWidth": 8, "offset": 52 },
+      "rear": { "size": "235/35R19", "rimWidth": 8, "offset": 52 }
+    }
   },
   "cfg": {
     "mass": 1575,

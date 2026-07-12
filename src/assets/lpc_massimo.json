@@ -10,7 +10,11 @@
     "powerplant": "engine",
     "gearbox": "manual",
     "drive": "RWD",
-    "tyre": "sport"
+    "tyre": "sport",
+    "wheels": {
+      "front": { "size": "245/40R17", "rimWidth": 8, "offset": 34 },
+      "rear": { "size": "335/35R17", "rimWidth": 13, "offset": 25 }
+    }
   },
   "cfg": {
     "mass": 1100,

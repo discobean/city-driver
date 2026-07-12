@@ -10,7 +10,11 @@
     "powerplant": "engine",
     "gearbox": "amt",
     "drive": "AWD",
-    "tyre": "sport"
+    "tyre": "sport",
+    "wheels": {
+      "front": { "size": "255/35R19", "rimWidth": 9, "offset": 40 },
+      "rear": { "size": "335/30R20", "rimWidth": 12, "offset": 52 }
+    }
   },
   "cfg": {
     "mass": 1700,
