@@ -116,5 +116,5 @@ const norm = (v) => { const m = Math.hypot(...v); return [v[0] / m, v[1] / m, v[
 // 9) zero everything -> zero
 ok(contactRelativeCamber(0, 0, FLAT) === 0, `zero camber on flat ground -> 0`);
 
-console.log(failed ? "\nFAIL" : "\nOK  contact-relative camber geometry sane (dormant)");
+console.log(failed ? "\nFAIL" : "\nOK  contact-relative camber geometry sane (live)");
 process.exit(failed ? 1 : 0);

@@ -301,6 +301,7 @@ export class Vehicle {
       mAlign: 0, // self-aligning torque this step (Nm), for telemetry / steering feel
       contactTorque: 0, // Fx*R_e reaction applied by the wheel integrator this step (Nm)
       srPeak: 0, saPeak: 0, hasShearPatch: false, // Stage-5 derived peak telemetry
+      sigX: 0, sigY: 0, // Stage-11 C/k relaxation telemetry (m)
       pneumaticTrail: 0, // live base trail from the same bounded brush patch (m)
       alignTrail: 0, // trail after the existing saturation-collapse factor (m)
       alignRollDir: 0, // signed rolling-direction blend used by aligning torque
@@ -594,6 +595,7 @@ export class Vehicle {
       w.ux = w.uy = 0;
       w.mAlign = 0;
       w.srPeak = w.saPeak = 0;
+      w.sigX = w.sigY = 0;
       w.hasShearPatch = false;
       w.pneumaticTrail = 0;
       w.alignTrail = 0;
@@ -1009,18 +1011,21 @@ export class Vehicle {
       // N/k reconstruction or the reference helper. A quarter-car damping transient can have
       // N>epsilon while its spring compression (and therefore geometric patch) is zero; that
       // is explicitly NO SHEAR PATCH and must release state before any peak division below.
-      const peaks = tyre.brushPeakSlips(N, radiusGeom);
-      const srPeak = peaks.longitudinalRatio, saPeak = peaks.lateralTan;
-      const pneumaticTrail = peaks.pneumaticTrail;
+      // ONE bounded-patch evaluation owns peaks, trail and relaxation lengths. This is both
+      // the hot-loop cost bound and the consistency guarantee: every transient/steady consumer
+      // sees the same live per-wheel geometry and stiffness state by construction.
+      const brush = tyre.brushResponse(N, radiusGeom);
+      const srPeak = brush.longitudinalPeak, saPeak = brush.lateralPeak;
+      const pneumaticTrail = brush.pneumaticTrail;
+      const sigX = brush.relaxationLongitudinal, sigY = brush.relaxationLateral;
       const hasShearPatch = N > LOAD_EPSILON && srPeak > 0 && saPeak > 0;
       w.srPeak = srPeak; w.saPeak = saPeak; w.hasShearPatch = hasShearPatch;
+      w.sigX = sigX; w.sigY = sigY;
       w.pneumaticTrail = pneumaticTrail;
       const Vabs = Math.abs(vFwd); // raw rolling speed; NO 1.5 floor
-      // Relaxation lengths DERIVED from the live contact patch (load/pressure/width/
-      // dual-share), floored at SIGMA_MIN -- no longer fixed per-compound constants.
-      // Fed the contact-NORMAL load N (= load on flat, load*cos(tilt) on a slope), the
-      // force that actually presses the patch -- same load grip + peak-slip already use.
-      const { longitudinal: sigX, lateral: sigY } = tyre.relaxationLengths(N);
+      // Relaxation lengths are C/k from that same response: yaw-softened lateral C_Falpha
+      // over lateral carcass shear rate; tread-only longitudinal C_Fkappa over the stiffer
+      // fore-aft rate. SIGMA_MIN remains solely the non-zero breakaway/division guard.
       const Vsx = w.omega * r - vFwd; // longitudinal slip speed (m/s)
       const Vsy = vLatW; // lateral slip speed (m/s)
       // ELASTOPLASTIC carcass state (Dupont-Hayward-Armstrong return map -- the
@@ -1081,7 +1086,7 @@ export class Vehicle {
       // rolling (omega*r == Vref) and under wheelspin (omega*r is the dominant speed, so Vref =
       // omega*r), but SCALED DOWN toward zero under braking as omega*r falls below the ground
       // speed Vref -- vanishing exactly at lockup.
-      const VsyEff = Vsy - w.omega * r * Math.tan(tyre.camberSlip(N, camber, r));
+      const VsyEff = Vsy - w.omega * r * Math.tan(tyre.camberSlip(N, camber, r, brush.patch));
 
       let slipping = false;
       if (!hasShearPatch) {
@@ -1140,7 +1145,7 @@ export class Vehicle {
       // cornering. 1.0 at zero camber. Uses the SAME contact-relative `camber` as the thrust above,
       // so the Stage-2 downside and Stage-3 upside act on one camber value: moderate camber gains
       // lateral force (thrust) while excess loses it (capacity) -- the optimum emerges, not tuned.
-      const camberCap = tyre.camberCapacityRatio(N, camber);
+      const camberCap = tyre.camberCapacityRatio(N, camber, brush.patch);
       cap *= camberCap;
       w.camberCap = camberCap; // telemetry (not in the golden trace)
       w.capEff = cap;          // final post-terrain, post-camber force capacity (N)

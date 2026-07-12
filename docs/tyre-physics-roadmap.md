@@ -61,19 +61,18 @@ The membrane law gives the patch from first principles.
 
 Tests: `patch` test suite.
 
-This original fixed-width membrane patch remains live for relaxation, width
-strips and camber thrust. The bounded `brushContactPatch()` is now live for
-brush stiffness, peak slips and pneumatic trail. Migrating the remaining
-consumers is tracked explicitly below rather than silently mixing geometries.
+The original fixed-width membrane calculation now supplies only the requested
+pressure area inside `brushContactPatch()`. Every live consumer reads the
+resulting bounded patch from the single `brushResponse()` evaluation.
 
 ## Stage 4 — Relaxation lengths from the patch ✅
 
-- `relaxationLengths(N)`: σ_lat / σ_long scale with the live contact-patch
-  length (load- and pressure-dependent), floored at `SIGMA_MIN` — replaced the
-  fixed authored `relaxLat` / `relaxLong` constants.
-- Per-compound `relaxLatFactor` / `relaxLongFactor` were calibrated once from
-  the legacy sigmas at the reference tyre, so behaviour at the reference is
-  unchanged and everything else now varies physically.
+- First replaced fixed authored `relaxLat` / `relaxLong` constants with a
+  load- and pressure-responsive patch model, retaining `SIGMA_MIN` as the
+  zero-division guard.
+- Stage 11 subsequently completed the mechanism: relaxation is now derived as
+  force stiffness over measurable carcass shear stiffness, and the temporary
+  patch-length factors have been retired.
 
 Tests: `relax` test suite.
 
@@ -153,7 +152,7 @@ Tests: `radius-test.mjs`, `radius-wire-test.mjs`.
 
 Tests: `brush-stiffness-test.mjs`, `brush-wire-test.mjs`.
 
-## Stage 11 — Patch-consumer unification 🟡
+## Stage 11 — Patch-consumer unification ✅
 
 ### Pneumatic trail ✅
 
@@ -168,19 +167,28 @@ Tests: `brush-stiffness-test.mjs`, `brush-wire-test.mjs`.
 - The lower physical trail makes steering/FFB lighter. Any presentation
   adjustment belongs in FFB gain, never back in a tyre-physics constant.
 
-### Relaxation lengths — next ⬜
+### Relaxation lengths ✅
 
-- Introduce separate measurable translational carcass shear rates `k_lat` and
+- Separate measurable translational carcass shear rates `k_lat` and
   `k_long` [N/m], acting only on transient deformation.
-- Derive `σ_lat=C_Fα/k_lat` and `σ_long=C_Fκ/k_long` from the same live brush
+- `σ_lat=C_Fα/k_lat` and `σ_long=C_Fκ/k_long` derive from the same live brush
   response while retaining the unconditionally-stable backward-Euler update.
-- Identify both rates at one documented reference point, then retire
-  `relaxLatFactor` / `relaxLongFactor` completely.
+- Both rates are identified at one documented reference point; sport lands at
+  `k_lat≈254 kN/m`, `k_long≈683 kN/m` (2.69×, the measured ordering).
+- `brushResponse()` now supplies patch, trail, stiffness, peak slips and both
+  relaxation lengths in one per-wheel/per-substep evaluation.
+- `relaxLatFactor`, `relaxLongFactor` and their conversion helper are retired.
+- The breakaway identity `peak·σ=capacity·curveSlope/k_carcass` is oracle-pinned
+  directly; the force stiffness cancels as an elastoplastic bound should.
 
-### Remaining patch consumers ⬜
+### Camber and width-strip consumers ✅
 
-- Migrate camber thrust and width-strip redistribution to the bounded patch in
-  their own re-baseline round.
+- `camberSlip()` and width-strip redistribution consume the same bounded live
+  patch as stiffness, peak slips, trail and relaxation.
+- `contactPatch()` is internal membrane-area geometry only; it has no direct
+  live force consumer.
+- One per-wheel/per-substep `brushResponse()` is therefore the structural
+  geometry source for every steady, transient and camber patch effect.
 
 ## Stage 12 — Force-curve revisit ⬜
 

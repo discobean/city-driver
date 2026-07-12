@@ -41,9 +41,17 @@ const C = (o = {}) => ({ throttle: 0, brake: 0, steer: 0, ebrake: false, clutch:
 // Retirement pin: these empirical inputs cannot leak back through a stale slider or save file.
 {
   const v = new Vehicle(0, 0, 0), t = v.tyres[0], keys = t.controls.map((x) => x.key), saved = t.serialize();
-  const retired = ["cornering", "longitudinal", "peakSlipLoadGain", "trail"];
+  const retired = ["cornering", "longitudinal", "peakSlipLoadGain", "trail", "relaxLatFactor", "relaxLongFactor"];
   ok(retired.every((k) => !(k in t) && !keys.includes(k) && !(k in saved)),
-    "cornering, longitudinal, peakSlipLoadGain and authored trail are absent from physics, controls and persistence");
+    "authored stiffness, peak-load gain, trail and both relaxation factors are absent from physics, controls and persistence");
+}
+
+// Four wheels × four substeps: exactly one coupled response evaluation per wheel/substep.
+{
+  const v = new Vehicle(0, 0, 0); let calls = 0;
+  for (const t of v.tyres) { const original = t.brushResponse.bind(t); t.brushResponse = (...args) => { calls++; return original(...args); }; }
+  v.update(PHYSICS_DT, C({ throttle: 0.3 }));
+  ok(calls === 16, `force hot loop evaluates brushResponse exactly once per wheel/substep (${calls} calls)`);
 }
 
 // Rated longitudinal stiffness sits at the independently-declared measured-radial ceiling,

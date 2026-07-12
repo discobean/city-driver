@@ -15,18 +15,23 @@ const DEG = Math.PI / 180;
 let failed = false;
 const ok = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`); if (!cond) failed = true; };
 const C = (o = {}) => ({ throttle: 0, brake: 0, steer: 0, steerDeg: 0, ebrake: false, clutch: false, shiftUp: false, shiftDown: false, ...o });
+const capRatio = (t, load, camber) => {
+  if (camber === 0) return 1;
+  const geometry = t.referenceBrushGeometry(load), patch = t.brushContactPatch(load, geometry);
+  return t.camberCapacityRatio(load, camber, patch);
+};
 
 // ---- No-ops + mirror -------------------------------------------------------------
 {
   const t = new Tyre("sport", 0.32); // count 1
-  ok(t.camberCapacityRatio(4000, 0) === 1, `single zero-camber ratio === 1 (bit-exact)`);
-  const mErr = Math.abs(t.camberCapacityRatio(4000, 3 * DEG) - t.camberCapacityRatio(4000, -3 * DEG));
+  ok(capRatio(t, 4000, 0) === 1, `single zero-camber ratio === 1 (bit-exact)`);
+  const mErr = Math.abs(capRatio(t, 4000, 3 * DEG) - capRatio(t, 4000, -3 * DEG));
   ok(mErr < 1e-12, `+/-camber mirror to ${mErr.toExponential(1)}`);
   const t0 = new Tyre("sport", 0.32); t0.loadSens = 0;
-  let neutral = true; for (let g = 0; g <= 30; g++) if (Math.abs(t0.camberCapacityRatio(4000, g * DEG) - 1) > 1e-12) neutral = false;
+  let neutral = true; for (let g = 0; g <= 30; g++) if (Math.abs(capRatio(t0, 4000, g * DEG) - 1) > 1e-12) neutral = false;
   ok(neutral, `loadSens 0 -> ratio === 1 for every camber (Coulomb: redistribution grip-neutral)`);
   const v = new Vehicle(0, 0, 0); applyPreset("volvo_bus", v); const r = v.tyres[2];
-  ok(r.tyreCount === 2 && r.camberCapacityRatio(43708, 0) === 1, `dual (bus rear) zero-camber ratio === 1`);
+  ok(r.tyreCount === 2 && capRatio(r, 43708, 0) === 1, `dual (bus rear) zero-camber ratio === 1`);
 }
 
 // ---- Uniform-load MAXIMUM over the complete domain -------------------------------
@@ -36,7 +41,7 @@ const C = (o = {}) => ({ throttle: 0, brake: 0, steer: 0, steerDeg: 0, ebrake: f
     const v = new Vehicle(0, 0, 0); applyPreset(name, v); const t = v.tyres[axle];
     for (const load of [1, 1.0001, 2, 10, 100, 500, 2000, 4000, 8000, 20000, t.ratedLoad * t.tyreCount * 5, 80000]) {
       for (let cg = 0; cg <= 400; cg++) { // 0..40 deg in 0.1 deg -> crosses every strip's regime
-        const ratio = t.camberCapacityRatio(load, cg * 0.1 * DEG);
+        const ratio = capRatio(t, load, cg * 0.1 * DEG);
         samples++;
         if (!Number.isFinite(ratio)) { excursions++; continue; }
         if (ratio > maxRatio) { maxRatio = ratio; maxAt = `${name} load ${load.toFixed(0)}N ${(cg * 0.1).toFixed(1)}deg`; }

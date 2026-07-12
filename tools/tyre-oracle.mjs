@@ -11,6 +11,7 @@ import { makeTyre } from "../src/tyre.js";
 import { PHYSICS_DT } from "../src/config.js";
 
 const G = 9.81;
+const CURVE_SLOPE = 1.83 * 1.46;
 let failed = false;
 function check(name, ok, detail) {
   console.log(`${ok ? "PASS" : "FAIL"} [${name}] ${detail}`);
@@ -131,14 +132,19 @@ const sd = (v, c) => ({ ...c, steerDeg: (c.steer ?? 0) * ((v.cfg.maxSteer * 180)
 {
   const v = new Vehicle(0, 0, 0);
   v.vy = 10; v.localVy = 10; // pure sideways slide, wheels not rotating
-  let maxUy = 0, worst = 0, n = 0, maxBreakawayY = 0;
+  let maxUy = 0, worst = 0, n = 0, maxBreakawayY = 0, worstIdentity = 0, identityN = 0;
   for (let f = 0; f < 240; f++) {
     v.update(PHYSICS_DT, C({ brake: 0, ebrake: true }));
     for (let i = 0; i < 4; i++) {
       const w = v.wheels[i];
       maxUy = Math.max(maxUy, Math.abs(w.uy));
-      const sigY = v.tyres[i].relaxationLengths(w.load).lateral;
-      maxBreakawayY = Math.max(maxBreakawayY, w.saPeak * sigY);
+      maxBreakawayY = Math.max(maxBreakawayY, w.saPeak * w.sigY);
+      if (w.hasShearPatch && w.sigY > 0.0200001) { // outside the numerical sigma floor
+        const tyre = v.tyres[i];
+        const expect = tyre.capacityAt(w.load) * CURVE_SLOPE / (tyre.tyreCount * tyre.carcassShearStiffnessLat);
+        const got = w.saPeak * w.sigY;
+        worstIdentity = Math.max(worstIdentity, Math.abs(got - expect) / expect); identityN++;
+      }
       // Per-wheel gate (the car yaws as it slides -- body-frame windows drift):
       // each loaded wheel's total force magnitude must sit ON the curve at its
       // own live slip, deep in the sliding branch. Same criterion as the
@@ -159,8 +165,8 @@ const sd = (v, c) => ({ ...c, steerDeg: (c.steer ?? 0) * ((v.cfg.maxSteer * 180)
   // |uy| <= saPeak*sigY. Both factors are live/derived, so record the largest
   // breakaway product any wheel saw during the slide (+10% numerical margin).
   const uBound = maxBreakawayY * 1.1;
-  check("lateral-slide-bounded", maxUy < uBound && n > 40 && worst < 0.1, // n = "enough deep-slide samples"; derived sigma decelerates the slide a touch faster (48 vs the old 50+)
-    `90-deg slide: max |uy| ${maxUy.toFixed(3)} m stays on the breakaway ellipse (bound ${uBound.toFixed(3)}); ${n} sliding samples on-curve within ${(worst * 100).toFixed(1)}% (was: 20 m windup + phantom force)`);
+  check("lateral-slide-bounded", maxUy < uBound && n > 40 && worst < 0.1 && identityN > 100 && worstIdentity < 1e-10,
+    `90-deg slide: max |uy| ${maxUy.toFixed(3)} m < bound ${uBound.toFixed(3)}; breakaway identity cap*S/k exact over ${identityN} samples (worst ${worstIdentity.toExponential(1)}); curve err ${(worst * 100).toFixed(1)}%`);
 }
 
 // ---- 7. Locked-stop recoil: elastic-only ----------------------------------------
