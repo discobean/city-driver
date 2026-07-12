@@ -12,8 +12,8 @@
     "drive": "RWD",
     "tyre": "sport",
     "wheels": {
-      "front": { "size": "245/40R17", "rimWidth": 8, "offset": 34 },
-      "rear": { "size": "335/35R17", "rimWidth": 13, "offset": 25 }
+      "front": { "size": "245/40R17 92", "rimWidth": 8, "offset": 34, "masses": { "tyre": 11, "rim": 7, "hub": 7 } },
+      "rear": { "size": "335/35R17 112", "rimWidth": 13, "offset": 25, "masses": { "tyre": 14.5, "rim": 9, "hub": 8 } }
     }
   },
   "cfg": {
@@ -65,6 +65,7 @@
     "airResist": 0.423,
     "maxSteer": 0.55,
     "steerSpeed": 4,
-    "steeringRatio": 14
+    "steeringRatio": 14,
+    "unsprungMass": 44
   }
 }

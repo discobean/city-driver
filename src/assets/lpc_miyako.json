@@ -12,8 +12,8 @@
     "drive": "RWD",
     "tyre": "sport",
     "wheels": {
-      "front": { "size": "185/70R13", "rimWidth": 6, "offset": 38 },
-      "rear": { "size": "185/70R13", "rimWidth": 6, "offset": 38 }
+      "front": { "size": "185/70R13 90", "rimWidth": 6, "offset": 38 },
+      "rear": { "size": "185/70R13 90", "rimWidth": 6, "offset": 38 }
     }
   },
   "cfg": {
@@ -66,6 +66,8 @@
     "airResist": 0.44,
     "maxSteer": 0.6,
     "steerSpeed": 4,
-    "steeringRatio": 17
+    "steeringRatio": 17,
+    "unsprungMass": 29,
+    "tyreRate": 120000
   }
 }

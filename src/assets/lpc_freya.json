@@ -12,8 +12,8 @@
     "drive": "RWD",
     "tyre": "sport",
     "wheels": {
-      "front": { "size": "255/35R19", "rimWidth": 9.5, "offset": 36 },
-      "rear": { "size": "335/30R20", "rimWidth": 12.5, "offset": 36 }
+      "front": { "size": "255/35R19 92", "rimWidth": 9.5, "offset": 36, "masses": { "tyre": 12, "rim": 5.5, "hub": 5.5 } },
+      "rear": { "size": "335/30R20 108", "rimWidth": 12.5, "offset": 36, "masses": { "tyre": 15, "rim": 6.5, "hub": 6 } }
     }
   },
   "cfg": {
@@ -69,6 +69,7 @@
     "airResist": 0.349,
     "maxSteer": 0.55,
     "steerSpeed": 4,
-    "steeringRatio": 13
+    "steeringRatio": 13,
+    "unsprungMass": 39
   }
 }

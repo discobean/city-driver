@@ -12,8 +12,8 @@
     "drive": "RWD",
     "tyre": "sport",
     "wheels": {
-      "front": { "size": "195/70R14", "rimWidth": 6, "offset": 0 },
-      "rear": { "size": "195/70R14", "rimWidth": 6, "offset": 0 }
+      "front": { "size": "195/70R14 96", "rimWidth": 6, "offset": 0 },
+      "rear": { "size": "195/70R14 96", "rimWidth": 6, "offset": 0 }
     }
   },
   "cfg": {
@@ -65,6 +65,7 @@
     "airResist": 0.417,
     "maxSteer": 0.58,
     "steerSpeed": 3.8,
-    "steeringRatio": 17
+    "steeringRatio": 17,
+    "unsprungMass": 32
   }
 }

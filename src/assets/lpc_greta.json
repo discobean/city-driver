@@ -12,8 +12,8 @@
     "drive": "AWD",
     "tyre": "sport",
     "wheels": {
-      "front": { "size": "225/45R17", "rimWidth": 7.5, "offset": 45 },
-      "rear": { "size": "225/45R17", "rimWidth": 7.5, "offset": 45 }
+      "front": { "size": "225/45R17 91", "rimWidth": 7.5, "offset": 45 },
+      "rear": { "size": "225/45R17 91", "rimWidth": 7.5, "offset": 45 }
     }
   },
   "cfg": {
@@ -65,6 +65,7 @@
     "rollStatic": 166,
     "airResist": 0.464,
     "maxSteer": 0.56,
-    "steerSpeed": 3.8
+    "steerSpeed": 3.8,
+    "unsprungMass": 40
   }
 }

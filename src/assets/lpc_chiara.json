@@ -9,14 +9,20 @@
   "modes": {
     "powerplant": "engine",
     "gearboxes": [
-      { "gearbox": "amt", "label": "e-gear" },
-      { "gearbox": "manual", "label": "Manual" }
+      {
+        "gearbox": "amt",
+        "label": "e-gear"
+      },
+      {
+        "gearbox": "manual",
+        "label": "Manual"
+      }
     ],
     "drive": "AWD",
     "tyre": "sport",
     "wheels": {
-      "front": { "size": "245/35R18", "rimWidth": 8.5, "offset": 45 },
-      "rear": { "size": "335/30R18", "rimWidth": 13, "offset": 55 }
+      "front": { "size": "245/35R18 88", "rimWidth": 8.5, "offset": 45 },
+      "rear": { "size": "335/30R18 106", "rimWidth": 13, "offset": 55 }
     }
   },
   "cfg": {
@@ -73,6 +79,7 @@
     "airResist": 0.404,
     "maxSteer": 0.55,
     "steerSpeed": 4,
-    "steeringRatio": 13
+    "steeringRatio": 13,
+    "unsprungMass": 56
   }
 }

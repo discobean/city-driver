@@ -12,8 +12,8 @@
     "drive": "RWD",
     "tyre": "sport",
     "wheels": {
-      "front": { "size": "225/50R16", "rimWidth": 8, "offset": 34 },
-      "rear": { "size": "255/50R16", "rimWidth": 10, "offset": 30 }
+      "front": { "size": "225/50R16 94", "rimWidth": 8, "offset": 34 },
+      "rear": { "size": "255/50R16 105", "rimWidth": 10, "offset": 30 }
     }
   },
   "cfg": {
@@ -64,6 +64,7 @@
     "rollStatic": 166,
     "airResist": 0.441,
     "maxSteer": 0.55,
-    "steerSpeed": 3.8
+    "steerSpeed": 3.8,
+    "unsprungMass": 43
   }
 }

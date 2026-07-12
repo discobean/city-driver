@@ -324,7 +324,10 @@ export class Vehicle {
     this.chassis = makeChassis(this._chassisName, this.cfg, this.layout);
     this._applyDriven();
     this.recompute();
-    this._seedRatedLoads();
+    // Nothing tyre-side to seed here: rated load and rotating inertia are DERIVED
+    // getters on the Tyre (from its authored load index / component masses / size),
+    // deliberately decoupled from the car's mass/CG (which this rebuild does move).
+    // cfg.unsprungMass feeds only the vertical (quarter-car) chassis, not the tyre.
   }
 
   recompute() {
@@ -356,23 +359,6 @@ export class Vehicle {
   }
   // Yaw inertia (compat shim for readers of the old scalar).
   get inertia() { return this.inertiaT.Izz; }
-
-  // Seed each fitted tyre's RATED load from the static load it rests on at that
-  // corner. After this the tyre's load-sensitivity is referenced to a fixed
-  // per-tyre constant (not the live CG split), so changing mass/CG later moves the
-  // real loads without silently re-defining what "rated" grip means. Called once
-  // at build (and on a vehicle/tyre re-fit); NOT on every recompute -- that is the
-  // decoupling. (2-axle seed: axle 0 = front; a multi-axle spec would carry its
-  // own rated loads.)
-  _seedRatedLoads() {
-    const c = this.cfg;
-    const staticF = (c.mass * GRAVITY * c.cgToRearAxle) / this.wheelBase;
-    const staticR = (c.mass * GRAVITY * c.cgToFrontAxle) / this.wheelBase;
-    for (let i = 0; i < this.layout.wheelCount; i++) {
-      const onFront = this.layout.wheels[i].axle === 0;
-      this.tyres[i].ratedLoad = (onFront ? staticF : staticR) * 0.5;
-    }
-  }
 
   // Swap the gearbox by name (see GEARBOXES). The new box inherits the current
   // gear so a mid-drive switch doesn't lurch.
@@ -474,6 +460,9 @@ export class Vehicle {
   // feeds gearing + inertia, so this is a genuine per-car physics input, not just
   // render geometry. Front/rear are independent -> staggered setups fall out.
   setTyreSize(axle, spec, rimWidth) { this.axleTyre(axle).applySize(spec, rimWidth); }
+  // Author the rotating-component masses (kg) on an axle, both sides -- a preset's
+  // heavy truck tyre / steel rim / drum, overriding the size-derived defaults.
+  setTyreComponentMasses(axle, masses) { this.axleTyre(axle).setComponentMasses(masses); }
   // Restore an axle (both sides) to the baseline tyre size. Preset load calls this
   // before applying any per-axle override, so a car with no `modes.wheels` fits
   // the default size instead of keeping the previous car's fitted one.

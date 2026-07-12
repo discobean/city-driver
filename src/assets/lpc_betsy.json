@@ -12,8 +12,8 @@
     "drive": "RWD",
     "tyre": "sport",
     "wheels": {
-      "front": { "size": "275/35R18", "rimWidth": 10, "offset": 40 },
-      "rear": { "size": "335/30R18", "rimWidth": 13, "offset": 55 }
+      "front": { "size": "275/35R18 97", "rimWidth": 10, "offset": 40 },
+      "rear": { "size": "335/30R18 106", "rimWidth": 13, "offset": 55 }
     }
   },
   "cfg": {
@@ -66,6 +66,7 @@
     "rollStatic": 166,
     "airResist": 0.478,
     "maxSteer": 0.55,
-    "steerSpeed": 4
+    "steerSpeed": 4,
+    "unsprungMass": 56
   }
 }

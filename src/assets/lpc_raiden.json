@@ -12,8 +12,8 @@
     "drive": "AWD",
     "tyre": "sport",
     "wheels": {
-      "front": { "size": "245/40R18", "rimWidth": 9, "offset": 30 },
-      "rear": { "size": "245/40R18", "rimWidth": 9, "offset": 30 }
+      "front": { "size": "245/40R18 94", "rimWidth": 9, "offset": 30 },
+      "rear": { "size": "245/40R18 94", "rimWidth": 9, "offset": 30 }
     }
   },
   "cfg": {
@@ -66,6 +66,7 @@
     "rollStatic": 166,
     "airResist": 0.441,
     "maxSteer": 0.56,
-    "steerSpeed": 4
+    "steerSpeed": 4,
+    "unsprungMass": 44
   }
 }

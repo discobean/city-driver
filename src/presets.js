@@ -93,8 +93,8 @@ function set(v, over, modes, gbKey) {
   v.resetTyreSize("rear");
   const wh = modes.wheels;
   if (wh) {
-    if (wh.front) { v.setTyreSize("front", wh.front.size, wh.front.rimWidth); if (wh.front.offset != null) v.cfg.frontOffset = wh.front.offset; }
-    if (wh.rear)  { v.setTyreSize("rear",  wh.rear.size,  wh.rear.rimWidth);  if (wh.rear.offset  != null) v.cfg.rearOffset  = wh.rear.offset; }
+    if (wh.front) { v.setTyreSize("front", wh.front.size, wh.front.rimWidth); if (wh.front.offset != null) v.cfg.frontOffset = wh.front.offset; if (wh.front.masses) v.setTyreComponentMasses("front", wh.front.masses); }
+    if (wh.rear)  { v.setTyreSize("rear",  wh.rear.size,  wh.rear.rimWidth);  if (wh.rear.offset  != null) v.cfg.rearOffset  = wh.rear.offset;  if (wh.rear.masses)  v.setTyreComponentMasses("rear",  wh.rear.masses); }
   }
   v.relayout(); // recompile layout (now carrying the fitted radii) + driveline + chassis + inertia + static loads
 }
@@ -115,6 +115,7 @@ const INLINE_PRESETS = [
   { name: "model3", label: "Tesla Model 3 Performance", apply: (v) => set(v, {
       bodyModelUrl: teslaModel3Model, // wheels are baked into generic Object_* meshes -- not name-strippable
       mass: 1850, dynamicIndex: 0.80,
+      unsprungMass: 48, // corner unsprung mass (vertical/quarter-car + wheel-hop; rotating inertia is separate component masses)
       cgToFrontAxle: 1.466, cgToRearAxle: 1.409, cgToFront: 2.306, cgToRear: 2.389,
       halfWidth: 0.925, frontTrack: 1.58, rearTrack: 1.58, cgHeight: 0.47,
       peakTorque: 660, peakPowerKw: 377, redlineRpm: 18000, evRegen: 60, flywheelMass: 8,
@@ -128,13 +129,14 @@ const INLINE_PRESETS = [
       rollGradient: 0.0367, // firm sport-sedan + a very low battery-floor CG -> little lean
       brakeTorque: 8600, ebrakeTorque: 2600, brakeBias: 0.64, maxSteer: 0.56, steerSpeed: 4.0, steeringRatio: 14, // quick EV rack
       tcAmount: 0.45, absAmount: 0.55, escAmount: 0.55, // modern EV: all three (ESC is the primary yaw manager -- no LSD)
-    }, { powerplant: "motor", gearbox: "reduction", drive: "AWD", wheels: wheels("235/35R20", 8.5, 40) }) },
+    }, { powerplant: "motor", gearbox: "reduction", drive: "AWD", wheels: wheels("235/35R20 87", 8.5, 40) }) },
 
   // Mid-engine V10 supercar: rear-biased AND mass-centred (V10 behind the cabin), so
   // the LOWEST yaw inertia of the set; wide tracks (front slightly wider), high-revving, quattro.
   { name: "r8", label: "Audi R8 V10 quattro", apply: (v) => set(v, {
       bodyModelUrl: audiR8Model, bodyModelStrip: "(?<!steering.{0,40})(wheel|rotor|caliper|calliper|brake|tire|tyre)",
       mass: 1660, dynamicIndex: 0.70,
+      unsprungMass: 52, // corner unsprung mass (vertical/quarter-car + wheel-hop; rotating inertia is separate component masses)
       cgToFrontAxle: 1.511, cgToRearAxle: 1.140, cgToFront: 2.30, cgToRear: 2.13,
       halfWidth: 0.97, frontTrack: 1.638, rearTrack: 1.595, cgHeight: 0.49,
       peakTorque: 560, peakTorqueRpm: 6500, peakPowerKw: 419, peakPowerRpm: 8000, redlineRpm: 8700,
@@ -149,20 +151,22 @@ const INLINE_PRESETS = [
       rollGradient: 0.035, rollStiffFrac: 0.47, // stiff (magnetic ride), ~2 deg/g, rear-biased roll couple
       brakeTorque: 7600, ebrakeTorque: 2200, brakeBias: 0.62, maxSteer: 0.56, steerSpeed: 4.0, steeringRatio: 13, // fast mid-engine rack
       tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // ASR + ABS + ESP
-    }, { powerplant: "engine", gearbox: "dct", drive: "AWD", wheels: wheels("235/35R19", 8.5, 44, "295/30R19", 11, 50) }) },
+    }, { powerplant: "engine", gearbox: "dct", drive: "AWD", wheels: wheels("235/35R19 86", 8.5, 44, "295/30R19 97", 11, 50) }) },
 
   // Quad-turbo W16 hypercar: huge low-end torque, AWD, very wide.
   { name: "veyron", label: "Bugatti Veyron 16.4", apply: (v) => set(v, {
       bodyModelUrl: veyronModel, bodyModelStrip: "Wheel1A|_wheel|tyre|tire|brake|caliper|calliper|rotor",
       mass: 1888, dynamicIndex: 0.85,
+      unsprungMass: 64, // corner unsprung mass (vertical/quarter-car + wheel-hop; rotating inertia is separate component masses)
       cgToFrontAxle: 1.490, cgToRearAxle: 1.220, cgToFront: 2.29, cgToRear: 2.17,
       halfWidth: 0.999, frontTrack: 1.715, rearTrack: 1.618, cgHeight: 0.50,
       peakTorque: 1250, peakTorqueRpm: 3000, peakPowerKw: 736, peakPowerRpm: 6000, redlineRpm: 6500,
-      idleRpm: 900, flywheelMass: 14, finalDrive: 2.43,
-      // Real 7-speed DSG ratios. The Veyron is AWD with a 0.71 transfer ratio and ~0.36 m tyres; this
-      // sim uses one final drive and a fixed 0.32 m wheel, so finalDrive is tuned to 2.43 (vs the real
-      // 3.64) to land its true ~407 km/h top end instead of being gear-capped. (Per-vehicle wheel
-      // radius would let us use the real 3.64 -- a future refinement.)
+      idleRpm: 900, flywheelMass: 14, finalDrive: 2.58,
+      // Real 7-speed DSG. The Veyron is AWD with a 3.64 final drive behind a 0.71 transfer ratio; this
+      // sim carries a single final drive, so we FOLD the two into 3.64*0.71 = 2.58 (the identical
+      // engine->wheel ratio), exactly as the Golf GTI folds its two final drives below. With the real
+      // 335/30R21 rear radius now driving the gearing, top speed EMERGES from engine power vs drag
+      // (~407 km/h, reached in 7th below the 6500 redline) -- no longer reverse-tuned to the headline.
       gearRatios: [3.176, 2.263, 1.667, 1.290, 1.057, 0.878, 0.795], reverseRatio: 3.579,
       engineBraking: 40, clutchMaxTorque: 1900, upshiftRpm: 6200, downshiftRpm: 2900,
       dctShiftTime: 0.13, // 7-speed DSG dual-clutch
@@ -173,12 +177,13 @@ const INLINE_PRESETS = [
       rollGradient: 0.035, rollStiffFrac: 0.52, // very stiff, low lean
       brakeTorque: 9000, ebrakeTorque: 2400, brakeBias: 0.62, maxSteer: 0.52, steerSpeed: 3.6, steeringRatio: 13, // huge carbon-ceramics
       tcAmount: 0.45, absAmount: 0.5, escAmount: 0.45, // ASR + ABS + ESP
-    }, { powerplant: "engine", gearbox: "dct", drive: "AWD", wheels: wheels("265/40R20", 9, 40, "335/30R21", 12, 50) }) },
+    }, { powerplant: "engine", gearbox: "dct", drive: "AWD", wheels: wheels("265/40R20 103", 9, 40, "335/30R21 110", 12, 50) }) },
 
   // Hot hatch: front-heavy FWD, torquey turbo four, manual.
   { name: "golf_gti", label: "VW Golf GTI", apply: (v) => set(v, {
       bodyModelUrl: golfGtiModel, bodyModelStrip: "hubcap|_hub_|tyre|tire|brake|caliper|(?<!steering_)wheel|rotor|rim_",
       mass: 1376, dynamicIndex: 0.82,
+      unsprungMass: 40, // corner unsprung mass (vertical/quarter-car + wheel-hop; rotating inertia is separate component masses)
       cgToFrontAxle: 1.026, cgToRearAxle: 1.605, cgToFront: 1.896, cgToRear: 2.375,
       halfWidth: 0.90, frontTrack: 1.539, rearTrack: 1.516, cgHeight: 0.55,
       peakTorque: 350, peakTorqueRpm: 1900, peakPowerKw: 169, peakPowerRpm: 5300, redlineRpm: 6500,
@@ -194,12 +199,13 @@ const INLINE_PRESETS = [
       rollGradient: 0.0436, rollStiffFrac: 0.58, // front-heavy roll couple
       brakeTorque: 6800, ebrakeTorque: 2000, brakeBias: 0.66, maxSteer: 0.58, steerSpeed: 3.8, steeringRatio: 14,
       tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // XDS + ABS + ESC
-    }, { powerplant: "engine", gearbox: "manual", drive: "FWD", wheels: wheels("225/45R17", 7.5, 51) }) },
+    }, { powerplant: "engine", gearbox: "manual", drive: "FWD", wheels: wheels("225/45R17 91", 7.5, 51) }) },
 
   // Rear-engine city car: tiny, light, narrow, rear-biased, RWD manual.
   { name: "fiat126", label: "Fiat 126p", apply: (v) => set(v, {
       bodyModelUrl: fiat126pModel, bodyModelStrip: "Wheel|^Object_4$", // drop 4 baked wheels + the baked ground-plane disc (Object_4, a flat 3.7 m square that otherwise dominates the fit)
       mass: 600, dynamicIndex: 0.80,
+      unsprungMass: 21, tyreRate: 120e3, // tiny light corners on skinny soft 12in tyres (keeps wheel-hop in band)
       cgToFrontAxle: 1.104, cgToRearAxle: 0.736, cgToFront: 1.604, cgToRear: 1.446,
       halfWidth: 0.689, frontTrack: 1.146, rearTrack: 1.198, cgHeight: 0.50,
       peakTorque: 39, peakTorqueRpm: 3000, peakPowerKw: 17, peakPowerRpm: 4500, redlineRpm: 5500,
@@ -217,7 +223,7 @@ const INLINE_PRESETS = [
       rollGradient: 0.061, rollStiffFrac: 0.46, // soft, lots of body lean (~3.5 deg/g)
       brakeTorque: 2200, ebrakeTorque: 900, brakeBias: 0.58, maxSteer: 0.66, steerSpeed: 2.6, steeringRatio: 18, // tiny drums, slow unassisted rack
       // No driver aids: a 1973-2000 economy car had NO ABS / TC / ESC (all stay 0).
-    }, { powerplant: "engine", gearbox: "manual", drive: "RWD", tyre: "touring", wheels: wheels("135/70R12", 4, 30) }) }, // skinny economy tyres, not performance rubber
+    }, { powerplant: "engine", gearbox: "manual", drive: "RWD", tyre: "touring", wheels: wheels("135/70R12 62", 4, 30) }) }, // skinny economy tyres, not performance rubber
 
   // Body-on-frame off-roader: heavy, TALL CG (tip-prone), big V8, AWD.
   { name: "g63", label: "Mercedes-AMG G63", apply: (v) => set(v, {
@@ -239,7 +245,7 @@ const INLINE_PRESETS = [
       unsprungMass: 65, // live-axle off-roader: heavy corners (portal-ish hubs, big brakes, 20" wheels)
       brakeTorque: 11000, ebrakeTorque: 3400, brakeBias: 0.60, maxSteer: 0.62, steerSpeed: 2.8, steeringRatio: 19, // heavy SUV, slow recirculating-ball steering
       tcAmount: 0.5, absAmount: 0.5, escAmount: 0.6, // 4ETS/ESP + ABS (all fitted)
-    }, { powerplant: "engine", gearbox: "slushbox", drive: "AWD", wheels: wheels("275/50R20", 9.5, 28) }) },
+    }, { powerplant: "engine", gearbox: "slushbox", drive: "AWD", wheels: wheels("275/50R20 116", 9.5, 28) }) },
 
   // 12 m city bus: huge mass + wheelbase, very tall CG, low-revving diesel, RWD.
   { name: "volvo_bus", label: "Volvo City Bus (12 m)", apply: (v) => set(v, {
@@ -271,13 +277,19 @@ const INLINE_PRESETS = [
       unsprungMass: 300, tyreRate: 1800e3,
       brakeBias: 0.55, maxSteer: 0.42, steerSpeed: 1.6, steeringRatio: 22, // very slow bus steering (brakeTorque/ebrakeTorque set above)
       tcAmount: 0.6, absAmount: 0.55, escAmount: 0.6, // modern bus EBS: ABS + ASR + ESP
-    }, { powerplant: "engine", gearbox: "slushbox", drive: "RWD", tyre: "touring", wheels: wheels("275/70R22.5", 9, 120) }) }, // commercial bus tyres, low grip
+    }, { powerplant: "engine", gearbox: "slushbox", drive: "RWD", tyre: "touring",
+        // Heavy commercial wheel: a ~55 kg truck tyre + ~45 kg steel rim + ~40 kg drum/hub per corner
+        // (vs the ~20/15/10 kg a passenger-size default estimates) -- authored so the rotating inertia is
+        // real; the size-derived defaults assume a car-pressure alloy assembly, which underreads a truck's.
+        wheels: { front: { size: "275/70R22.5 148", rimWidth: 9, offset: 120, masses: { tyre: 55, rim: 45, hub: 40 } },
+                  rear:  { size: "275/70R22.5 148", rimWidth: 9, offset: 120, masses: { tyre: 55, rim: 45, hub: 40 } } } }) }, // commercial bus tyres, low grip
 
   // 1995 Mazda RX-7 FD: 13B-REW twin-rotor sequential twin-turbo -- modest torque, revs to 8000, a
   // LIGHT flywheel (snappy rotary pickup), near 50/50 front-mid layout (low polar moment + low CG), RWD.
   { name: "rx7_fd", label: "Mazda RX-7 FD", apply: (v) => set(v, {
       bodyModelUrl: rx7Model, // toon model: wheels baked into generic Object_* meshes -- not name-strippable
       mass: 1300, dynamicIndex: 0.78,
+      unsprungMass: 38, // corner unsprung mass (vertical/quarter-car + wheel-hop; rotating inertia is separate component masses)
       cgToFrontAxle: 1.200, cgToRearAxle: 1.225, cgToFront: 2.16, cgToRear: 2.135, // 50.5% front
       halfWidth: 0.88, frontTrack: 1.46, rearTrack: 1.46, cgHeight: 0.47,
       peakTorque: 294, peakTorqueRpm: 5000, peakPowerKw: 190, peakPowerRpm: 6500, redlineRpm: 8000,
@@ -291,13 +303,14 @@ const INLINE_PRESETS = [
       airResist: 0.355, rollResist: 1.5, rollStatic: 166, // CdA 0.58, Crr 0.013
       maxSteer: 0.58, steerSpeed: 4.0, steeringRatio: 15, // quick ~15:1 rack
       absAmount: 0.5, // 1995: ABS only -- no factory traction or stability control yet (tc/esc stay 0)
-    }, { powerplant: "engine", gearbox: "manual", drive: "RWD", wheels: wheels("225/50R16", 8, 50) }) },
+    }, { powerplant: "engine", gearbox: "manual", drive: "RWD", wheels: wheels("225/50R16 94", 8, 50) }) },
 
   // 2011 Porsche 911 Carrera S (997.2): 3.8L flat-6, 7-speed PDK dual-clutch, RWD. REAR-engine, so
   // rear-biased ~39/61 and a forward brake bias to suit. Low CG, stiff, quick rack.
   { name: "carrera_s_997", label: "Porsche 911 Carrera S (997.2)", apply: (v) => set(v, {
       bodyModelUrl: porsche996Model, bodyModelStrip: "^Object_(6|24|47)$", // strip baked ground-plane + 2 env/backdrop meshes; wheels are generic Object_* (baked, not name-strippable)
       mass: 1445, dynamicIndex: 0.78,
+      unsprungMass: 52, // corner unsprung mass (vertical/quarter-car + wheel-hop; rotating inertia is separate component masses)
       cgToFrontAxle: 1.433, cgToRearAxle: 0.917, cgToFront: 2.393, cgToRear: 2.046, // 39% front (rear-engine)
       halfWidth: 0.881, frontTrack: 1.486, rearTrack: 1.534, cgHeight: 0.47,
       peakTorque: 420, peakTorqueRpm: 4400, peakPowerKw: 287, peakPowerRpm: 6500, redlineRpm: 7500,
@@ -312,7 +325,7 @@ const INLINE_PRESETS = [
       airResist: 0.38, rollResist: 1.8, rollStatic: 153, // CdA 0.62, Crr 0.012
       maxSteer: 0.55, steerSpeed: 4.0, steeringRatio: 14, // 997 hydraulic rack
       tcAmount: 0.4, absAmount: 0.5, escAmount: 0.45, // PSM: traction + ABS + stability (all standard)
-    }, { powerplant: "engine", gearbox: "dct", drive: "RWD", wheels: wheels("235/35R19", 8, 57, "295/30R19", 11, 45) }) },
+    }, { powerplant: "engine", gearbox: "dct", drive: "RWD", wheels: wheels("235/35R19 86", 8, 57, "295/30R19 97", 11, 45) }) },
 
   // 2015 Ford Mustang GT (S550): 5.0L Coyote V8, 6-speed manual (MT82), RWD, front-engine ~53/47,
   // heavy V8 flywheel, big Brembos, less-slippery muscle-car body. First IRS Mustang. (Body mesh is a
@@ -320,6 +333,7 @@ const INLINE_PRESETS = [
   { name: "mustang_gt_s550", label: "Ford Mustang GT (S550)", apply: (v) => set(v, {
       bodyModelUrl: mustang2013Model, bodyModelStrip: "tire|brake|caliper|calliper|rotor|_rim|_hub|_disc", // 2013 GT500 mesh; strip baked wheels
       mass: 1720, dynamicIndex: 0.88,
+      unsprungMass: 51, // corner unsprung mass (vertical/quarter-car + wheel-hop; rotating inertia is separate component masses)
       cgToFrontAxle: 1.278, cgToRearAxle: 1.442, cgToFront: 2.138, cgToRear: 2.645, // 53% front
       halfWidth: 0.965, frontTrack: 1.582, rearTrack: 1.648, cgHeight: 0.50,
       peakTorque: 542, peakTorqueRpm: 4250, peakPowerKw: 324, peakPowerRpm: 6500, redlineRpm: 7000,
@@ -333,7 +347,7 @@ const INLINE_PRESETS = [
       airResist: 0.507, rollResist: 2.0, rollStatic: 166, // CdA 0.83 (muscle car), Crr 0.013
       maxSteer: 0.56, steerSpeed: 3.6, steeringRatio: 15,
       tcAmount: 0.45, absAmount: 0.5, escAmount: 0.5, // AdvanceTrac: traction + ABS + stability
-    }, { powerplant: "engine", gearbox: "manual", drive: "RWD", wheels: wheels("255/40R19", 9, 45, "275/40R19", 9.5, 40) }) },
+    }, { powerplant: "engine", gearbox: "manual", drive: "RWD", wheels: wheels("255/40R19 98", 9, 45, "275/40R19 104", 9.5, 40) }) },
 
   // 2017 Nissan GT-R (R35): 3.8L twin-turbo V6 (VR38DETT), 6-speed GR6 dual-clutch transaxle, AWD.
   // ATTESA E-TS is REAR-biased (normally RWD, up to ~50% front) -> low static front bias; heavy iron-
@@ -341,6 +355,7 @@ const INLINE_PRESETS = [
   { name: "gtr_r35", label: "Nissan GT-R (R35)", apply: (v) => set(v, {
       bodyModelUrl: nissanGtrR35Model, bodyModelStrip: "^(wheel|Vert)", // drop baked wheel + caliper subtrees
       mass: 1740, dynamicIndex: 0.88,
+      unsprungMass: 54, // corner unsprung mass (vertical/quarter-car + wheel-hop; rotating inertia is separate component masses)
       cgToFrontAxle: 1.279, cgToRearAxle: 1.501, cgToFront: 2.13, cgToRear: 2.58, // 54% front, 2.78 wb, 4.71 length
       halfWidth: 0.9475, frontTrack: 1.59, rearTrack: 1.60, cgHeight: 0.47,
       peakTorque: 637, peakTorqueRpm: 3300, peakPowerKw: 419, peakPowerRpm: 6800, redlineRpm: 7000,
@@ -357,7 +372,7 @@ const INLINE_PRESETS = [
       airResist: 0.343, rollResist: 1.8, rollStatic: 166, // CdA 0.56 (Cd 0.26), Crr 0.013
       maxSteer: 0.55, steerSpeed: 3.8, steeringRatio: 15,
       tcAmount: 0.5, absAmount: 0.5, escAmount: 0.5, // VDC: traction + ABS + stability (all standard)
-    }, { powerplant: "engine", gearbox: "dct", drive: "AWD", wheels: wheels("255/40R20", 9.5, 45, "285/35R20", 10.5, 25) }) },
+    }, { powerplant: "engine", gearbox: "dct", drive: "AWD", wheels: wheels("255/40R20 100", 9.5, 45, "285/35R20 102", 10.5, 25) }) },
 
   // 2006 Audi S4 quattro (B7): 4.2L V8 (BHF), 6-speed manual (01E), Torsen-based quattro. Nose-heavy
   // (front-mounted V8) ~56/44, symmetric Torsen centre (50/50 static), high-revving V8 to ~7200.
@@ -367,6 +382,7 @@ const INLINE_PRESETS = [
       bodyModelUrl: audiS4B7Model, bodyModelStrip: "(Tire|Rim|BrakeDisc|Caliper)_High", // drop baked wheels
 
       mass: 1690, dynamicIndex: 0.88,
+      unsprungMass: 43, // corner unsprung mass (vertical/quarter-car + wheel-hop; rotating inertia is separate component masses)
       cgToFrontAxle: 1.165, cgToRearAxle: 1.483, cgToFront: 2.20, cgToRear: 2.386, // 56% front (front V8), 2.648 wb, 4.586 length
       halfWidth: 0.891, frontTrack: 1.528, rearTrack: 1.529, cgHeight: 0.52,
       peakTorque: 410, peakTorqueRpm: 3500, peakPowerKw: 253, peakPowerRpm: 7000, redlineRpm: 7200,
@@ -380,7 +396,7 @@ const INLINE_PRESETS = [
       rollGradient: 0.042, rollStiffFrac: 0.54, // stiff sport sedan, slightly front-biased roll couple
       brakeTorque: 7400, ebrakeTorque: 2100, brakeBias: 0.64, maxSteer: 0.56, steerSpeed: 3.8, steeringRatio: 16,
       tcAmount: 0.4, absAmount: 0.5, escAmount: 0.5, // ASR + ABS + ESP (all standard by 2006)
-    }, { powerplant: "engine", gearbox: "manual", drive: "AWD", wheels: wheels("235/40R18", 8, 43) }) },
+    }, { powerplant: "engine", gearbox: "manual", drive: "AWD", wheels: wheels("235/40R18 90", 8, 43) }) },
 
   // Keep whatever you have -- so you can start from the current setup and tweak.
   { name: "custom", label: "Custom", apply: () => {} },
@@ -484,6 +500,15 @@ export function lintPreset(v) {
   for (const t of v.tyres) {
     if (t.badSize) problems.push(`tyre size "${t.badSize}" unparseable -- expected a placard like "245/35R19"`);
     if (!(t.radius >= 0.20 && t.radius <= 0.55)) problems.push(`tyre radius ${t.radius.toFixed(3)} m outside [0.20, 0.55] -- check the size spec`);
+    // An authored load index off the standard ISO table (60-160) is a placard typo -- it would
+    // otherwise fall back to size-derived silently (see Tyre.applySize). Fail loudly.
+    if (t.badLoadIndex != null) problems.push(`invalid load index "${t.badLoadIndex}" -- expected a 2-3 digit index in the standard table [60, 160] (e.g. "245/35R19 93")`);
+    // The rotating parts (tyre + rim + brake disc/hub) are a SUBSET of the corner's unsprung
+    // mass, so their sum can never exceed it. A size-derived component estimate that overshoots
+    // (a wide tyre on a light car with exotic wheels) is physically impossible -- author lighter
+    // component masses (modes.wheels.*.masses) or raise unsprungMass.
+    const rot = t.tyreMass + t.rimMass + t.hubMass;
+    if (rot > c.unsprungMass + 1e-6) problems.push(`rotating wheel mass ${rot.toFixed(1)} kg (tyre+rim+hub) exceeds unsprungMass ${c.unsprungMass} -- rotating parts are a subset of unsprung`);
   }
 
   // Quarter-car vertical stack: the tyre spring carries the corner weight and the

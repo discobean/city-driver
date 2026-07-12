@@ -301,6 +301,9 @@ for (const p of [...PRESETS, ...ARCHIVED_PRESETS]) {
   for (const t of v.tyres) {
     if (t.badSize) { console.error(`FAIL [size:${p.name}] unparseable tyre size "${t.badSize}"`); failed = true; }
     if (!(t.radius >= 0.20 && t.radius <= 0.55)) { console.error(`FAIL [size:${p.name}] tyre radius ${t.radius.toFixed(3)} m out of [0.20, 0.55]`); failed = true; }
+    if (t.badLoadIndex != null) { console.error(`FAIL [size:${p.name}] invalid load index "${t.badLoadIndex}" -- expected a 2-3 digit index in [60, 160]`); failed = true; }
+    const rot = t.tyreMass + t.rimMass + t.hubMass;
+    if (rot > v.cfg.unsprungMass + 1e-6) { console.error(`FAIL [size:${p.name}] rotating wheel mass ${rot.toFixed(1)} kg exceeds unsprungMass ${v.cfg.unsprungMass}`); failed = true; }
   }
   if (Math.abs(v.tyres[0].radius - v.tyres[2].radius) > 1e-4) anyStaggered = true;
 }

@@ -9,14 +9,20 @@
   "modes": {
     "powerplant": "engine",
     "gearboxes": [
-      { "gearbox": "slushbox", "label": "Automatic" },
-      { "gearbox": "manual", "label": "Manual" }
+      {
+        "gearbox": "slushbox",
+        "label": "Automatic"
+      },
+      {
+        "gearbox": "manual",
+        "label": "Manual"
+      }
     ],
     "drive": "RWD",
     "tyre": "sport",
     "wheels": {
-      "front": { "size": "245/45R20", "rimWidth": 8, "offset": 24 },
-      "rear": { "size": "245/45R20", "rimWidth": 8, "offset": 24 }
+      "front": { "size": "245/45R20 102", "rimWidth": 8, "offset": 24 },
+      "rear": { "size": "245/45R20 102", "rimWidth": 8, "offset": 24 }
     }
   },
   "cfg": {
@@ -73,6 +79,7 @@
     "airResist": 0.508,
     "maxSteer": 0.55,
     "steerSpeed": 3.6,
-    "steeringRatio": 16
+    "steeringRatio": 16,
+    "unsprungMass": 49
   }
 }

@@ -12,8 +12,8 @@
     "drive": "AWD",
     "tyre": "sport",
     "wheels": {
-      "front": { "size": "245/45R16", "rimWidth": 9, "offset": 20 },
-      "rear": { "size": "245/45R16", "rimWidth": 9, "offset": 20 }
+      "front": { "size": "245/45R16 96", "rimWidth": 9, "offset": 20 },
+      "rear": { "size": "245/45R16 96", "rimWidth": 9, "offset": 20 }
     }
   },
   "cfg": {
@@ -69,6 +69,7 @@
     "airResist": 0.49,
     "maxSteer": 0.6,
     "steerSpeed": 4.2,
-    "steeringRatio": 14
+    "steeringRatio": 14,
+    "unsprungMass": 40
   }
 }

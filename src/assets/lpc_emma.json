@@ -12,8 +12,8 @@
     "drive": "AWD",
     "tyre": "sport",
     "wheels": {
-      "front": { "size": "235/35R19", "rimWidth": 8, "offset": 52 },
-      "rear": { "size": "235/35R19", "rimWidth": 8, "offset": 52 }
+      "front": { "size": "235/35R19 86", "rimWidth": 8, "offset": 52 },
+      "rear": { "size": "235/35R19 86", "rimWidth": 8, "offset": 52 }
     }
   },
   "cfg": {
@@ -71,6 +71,7 @@
     "airResist": 0.472,
     "maxSteer": 0.58,
     "steerSpeed": 3.8,
-    "steeringRatio": 14
+    "steeringRatio": 14,
+    "unsprungMass": 44
   }
 }

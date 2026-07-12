@@ -12,8 +12,8 @@
     "drive": "RWD",
     "tyre": "sport",
     "wheels": {
-      "front": { "size": "205/55R15", "rimWidth": 7, "offset": 25 },
-      "rear": { "size": "205/55R15", "rimWidth": 7, "offset": 25 }
+      "front": { "size": "205/55R15 90", "rimWidth": 7, "offset": 25 },
+      "rear": { "size": "205/55R15 90", "rimWidth": 7, "offset": 25 }
     }
   },
   "cfg": {
@@ -66,6 +66,7 @@
     "airResist": 0.36,
     "maxSteer": 0.58,
     "steerSpeed": 4,
-    "steeringRatio": 16
+    "steeringRatio": 16,
+    "unsprungMass": 34
   }
 }

@@ -12,8 +12,8 @@
     "drive": "AWD",
     "tyre": "sport",
     "wheels": {
-      "front": { "size": "235/45R17", "rimWidth": 8, "offset": 38 },
-      "rear": { "size": "235/45R17", "rimWidth": 8, "offset": 38 }
+      "front": { "size": "235/45R17 94", "rimWidth": 8, "offset": 38 },
+      "rear": { "size": "235/45R17 94", "rimWidth": 8, "offset": 38 }
     }
   },
   "cfg": {
@@ -66,6 +66,7 @@
     "rollStatic": 166,
     "airResist": 0.46,
     "maxSteer": 0.58,
-    "steerSpeed": 4
+    "steerSpeed": 4,
+    "unsprungMass": 41
   }
 }

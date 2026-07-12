@@ -10,18 +10,101 @@
 
 import { clamp } from "./utils.js";
 
-const BASE_RADIUS = 0.32; // m -- the reference radius the inertia is quoted at
-const BASE_INERTIA = 1.8; // kg.m^2 per wheel at BASE_RADIUS (incl. driveline reflection)
+const BASE_RADIUS = 0.32; // m -- the default carcass radius (a round 225/45R17-ish)
 // The baseline carcass geometry (a 225/45R17-ish reference). ONE source of truth
 // for the default size, shared by the constructor, `resetSize()` (car swaps + the
 // tuning-panel Reset), so a car that leaves `modes.wheels` unset always lands on a
 // consistent radius/width/aspect/rim -- never on the previous car's fitted size.
-// (radius is held at the round BASE_RADIUS 0.32, the value the inertia is quoted
-// at, not the exact 0.317 a true 225/45R17 computes -- keeping the reference tidy.)
+// (radius is held at the round BASE_RADIUS 0.32, not the exact 0.317 a true
+// 225/45R17 computes -- keeping the reference tidy.)
 const BASE_WIDTH = 0.225; // section width (m)
 const BASE_ASPECT = 0.45; // sidewall height / section width
 
 const MM_PER_IN = 25.4; // rim diameter is quoted in inches
+const GRAVITY = 9.81;
+
+// --- Rotating inertia from explicit component masses --------------------------
+// The wheel assembly's rotating parts are the TYRE, the RIM (wheel) and the
+// brake disc + HUB -- each a distinct part with its own mass and its own radius of
+// gyration, so inertia = SUM m_i * k_i^2 (the assembly's true integral(r^2 dm)).
+// This deliberately does NOT touch cfg.unsprungMass: the upright, caliper and
+// control arms are unsprung but do NOT rotate, and their share of unsprung mass
+// varies wildly (Fiat vs supercar vs live-axle SUV vs bus). unsprungMass is left
+// to the vertical (quarter-car) dynamics; the rotating masses are their own axis.
+//
+// Component masses are AUTHORED per axle when a preset overrides them (a heavy
+// truck tyre + steel rim on the bus); otherwise they DEFAULT to physical
+// construction estimates from the fitted size:
+//   tyre : casing+tread wrapping the circumference -> areal density * width * 2*pi*r
+//   rim  : alloy wheel, scaling with rim diameter * section width
+//   hub  : brake disc + hub + bearing, clustered near the axle
+// The default estimates land a 225/45R17 assembly at ~11 kg tyre + ~9 kg rim + ~8 kg
+// hub (~28 kg rotating, the balance of a ~45 kg corner being the non-rotating parts).
+const TYRE_AREAL = 24.5;  // kg/m^2 of tread footprint (calibrates 225/45R17 -> ~11 kg)
+const RIM_AREAL = 95;     // kg / (rim-dia.m * width.m) for a cast-alloy wheel
+const HUB_PER_RIMDIA = 18.5; // kg per m of rim diameter (disc + hub + bearing)
+const K_TYRE = 0.92; // tyre radius of gyration, as a fraction of OUTER radius (a tread ring)
+const K_RIM = 0.70;  // rim  radius of gyration, as a fraction of rim radius (barrel + spokes)
+const K_HUB = 0.45;  // disc+hub radius of gyration, as a fraction of rim radius (annulus near the axle)
+function defaultTyreMass({ width, radius }) { return TYRE_AREAL * width * 2 * Math.PI * radius; }
+function defaultRimMass({ width, radius, aspectRatio }) { return RIM_AREAL * 2 * (radius - width * aspectRatio) * width; }
+function defaultHubMass({ width, radius, aspectRatio }) { return HUB_PER_RIMDIA * 2 * (radius - width * aspectRatio); }
+
+// --- Rated load from the tyre's load index (ISO metric) -----------------------
+// A tyre's grip (mu) is quoted at its RATED load, and load sensitivity is measured
+// relative to it -- so rated load is a TYRE property (fixed by construction/size),
+// NOT the car's static corner load. Real placards encode it as the LOAD INDEX
+// (e.g. "255/35R19 96Y" -> 96): a standardized code for the max load in kg. This is
+// the EXACT standardized ISO/ETRTO metric load-index table (not a fitted curve) --
+// LI 100 = 800 kg, LI 148 = 3150 kg -- indexed directly by the integer index.
+const LOAD_INDEX_KG = {
+  60: 250, 61: 257, 62: 265, 63: 272, 64: 280, 65: 290, 66: 300, 67: 307, 68: 315, 69: 325,
+  70: 335, 71: 345, 72: 355, 73: 365, 74: 375, 75: 387, 76: 400, 77: 412, 78: 425, 79: 437,
+  80: 450, 81: 462, 82: 475, 83: 487, 84: 500, 85: 515, 86: 530, 87: 545, 88: 560, 89: 580,
+  90: 600, 91: 615, 92: 630, 93: 650, 94: 670, 95: 690, 96: 710, 97: 730, 98: 750, 99: 775,
+  100: 800, 101: 825, 102: 850, 103: 875, 104: 900, 105: 925, 106: 950, 107: 975, 108: 1000, 109: 1030,
+  110: 1060, 111: 1090, 112: 1120, 113: 1150, 114: 1180, 115: 1215, 116: 1250, 117: 1285, 118: 1320, 119: 1360,
+  120: 1400, 121: 1450, 122: 1500, 123: 1550, 124: 1600, 125: 1650, 126: 1700, 127: 1750, 128: 1800, 129: 1850,
+  130: 1900, 131: 1950, 132: 2000, 133: 2060, 134: 2120, 135: 2180, 136: 2240, 137: 2300, 138: 2360, 139: 2430,
+  140: 2500, 141: 2575, 142: 2650, 143: 2725, 144: 2800, 145: 2900, 146: 3000, 147: 3075, 148: 3150, 149: 3250,
+  150: 3350, 151: 3450, 152: 3550, 153: 3650, 154: 3750, 155: 3875, 156: 4000, 157: 4125, 158: 4250, 159: 4375, 160: 4500,
+};
+const LOAD_INDEX_MIN = 60, LOAD_INDEX_MAX = 160;
+export function loadIndexToKg(li) { return LOAD_INDEX_KG[clamp(Math.round(li), LOAD_INDEX_MIN, LOAD_INDEX_MAX)]; }
+// Nearest standard index for a target load in kg (inverse of the table, for the size fallback).
+export function kgToLoadIndex(kg) {
+  let best = LOAD_INDEX_MIN, bestErr = Infinity;
+  for (let li = LOAD_INDEX_MIN; li <= LOAD_INDEX_MAX; li++) {
+    const e = Math.abs(LOAD_INDEX_KG[li] - kg);
+    if (e < bestErr) { bestErr = e; best = li; }
+  }
+  return best;
+}
+
+// Size -> a load-appropriate index, for any tyre that carries NO authored index
+// (the default car; a user-set custom size). The load a pneumatic tyre carries at a
+// given inflation scales with its air-chamber size, and the ETRTO-style volume proxy
+// Vp = Sw^2 * aspect * (Drim + 2*Sh) (Sw section width, Sh = Sw*aspect sidewall,
+// Drim = 2*rimRadius rim diameter, all metres) tracks the published load index right
+// across the passenger range (calibrated so a 205/55R16 lands at 615 kg -> LI 91).
+// Trucks run far higher pressure than this constant assumes, so a commercial tyre's
+// AUTHORED index sits above this passenger-pressure proxy.
+export function sizeLoadIndex({ width, aspectRatio, radius }) {
+  const sh = width * aspectRatio; // sidewall height (m)
+  const drim = 2 * (radius - sh); // rim diameter (m)
+  const vp = width * width * aspectRatio * (drim + 2 * sh);
+  return clamp(kgToLoadIndex(42115 * vp), 60, 130);
+}
+
+// The RAW trailing numeric token after the size ("255/35R19 96Y" -> "96"; a bare
+// "255/35R19" -> null). Returns the whole digit run as a STRING (not parsed/validated)
+// so applySize can tell a real 2-3 digit index from a typo -- a 1- or 4+-digit run
+// ("...R17 5", "...R17 9999") or an out-of-table value -- and FLAG the typo rather than
+// silently treating it as "no index". Kept separate so an authored index stays optional.
+function parseLoadIndex(spec) {
+  const m = /[rR]\s*\d{1,2}(?:\.\d)?\s+(\d+)(?![.\d])/.exec(spec || "");
+  return m ? m[1] : null;
+}
 
 // Parse a real-world tyre placard ("245/35R19") into the metric carcass fields
 // the Tyre stores. This is the authoring unit for per-car sizing: you copy the
@@ -43,7 +126,7 @@ export function parseTyreSize(spec) {
   const width = section / 1000;
   const aspectRatio = aspect / 100;
   const radius = (rim * MM_PER_IN) / 2 / 1000 + width * aspectRatio;
-  return { section, aspect, rim, width, aspectRatio, radius };
+  return { section, aspect, rim, width, aspectRatio, radius, loadIndexToken: parseLoadIndex(spec) };
 }
 
 // Normalized linear-range slope of the combined-slip curve: the legacy global
@@ -92,7 +175,7 @@ const TYRE_CONTROLS = [
   { key: "longitudinal", label: "Long. stiff.", min: 6, max: 30, step: 0.5, fmt: (v) => v.toFixed(1) },
   { key: "lockGrip", label: "Sliding grip", min: 0.2, max: 0.95, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "loadSens", label: "Load sens.", min: 0, max: 0.4, step: 0.01, fmt: (v) => v.toFixed(2) },
-  { key: "ratedLoad", label: "Rated load", min: 1500, max: 7000, step: 100, fmt: (v) => `${Math.round(v)} N` },
+  { key: "loadIndex", label: "Load index", min: 60, max: 160, step: 1, fmt: (v) => `${Math.round(v)} (${loadIndexToKg(v)} kg)` }, // ISO load index -> rated load; range spans a city car (LI 60) to a truck (LI 160), so no fitted tyre pins the control
   { key: "trail", label: "Pneumatic trail", min: 0, max: 0.08, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)} cm` },
   { key: "camberStiff", label: "Camber stiff.", min: 0, max: 5, step: 0.1, fmt: (v) => (v === 0 ? "off" : v.toFixed(1)) },
   { key: "camberGain", label: "Camber gain", min: 0, max: 1.2, step: 0.05, fmt: (v) => v.toFixed(2) },
@@ -125,11 +208,17 @@ export class Tyre {
     // effective section width, out of scope). 0 = unset (renderer uses `width`).
     this.rimWidth = 0;
     this.badSize = null; // set by applySize when an authored size string won't parse (lint flag)
-    // Rated load (N): the vertical load this tyre's grip (mu) is quoted at. Load
-    // sensitivity is measured RELATIVE to it. A tyre property -- independent of
-    // the car's CG -- so the Vehicle seeds it per corner at build time, after
-    // which it stays put (changing mass/CG no longer silently re-references grip).
-    this.ratedLoad = 3500;
+    this.badLoadIndex = null; // set by applySize when an authored load index is off the standard table (lint flag)
+    // Authored OVERRIDES (null = derive live from the fitted size). Keeping these as
+    // the stored state -- and deriving ratedLoad / component masses / inertia through
+    // GETTERS off them -- means a size edit (radius/width/aspect slider) refreshes the
+    // derived ratings automatically, while an authored value stays put. `_loadIndex`
+    // is the placard's load index (rated load); `_tyreMass/_rimMass/_hubMass` are the
+    // per-axle rotating-component masses (kg) a preset overrides on a truck/steel wheel.
+    this._loadIndex = null;
+    this._tyreMass = null;
+    this._rimMass = null;
+    this._hubMass = null;
     // Camber: a leaned wheel makes a sideways "camber thrust". camberStiff is the
     // thrust per radian of camber (x load); 0 = OFF (default, byte-identical). Body
     // roll tilts the wheel by camberGain*roll; staticCamber is a constant alignment
@@ -175,6 +264,10 @@ export class Tyre {
     this.aspectRatio = BASE_ASPECT;
     this.rimWidth = 0;
     this.badSize = null;
+    this.badLoadIndex = null;
+    // Drop every authored override -> rated load + component masses all derive from
+    // the baseline size again (a car swap must not inherit the last car's index/masses).
+    this._loadIndex = this._tyreMass = this._rimMass = this._hubMass = null;
     return this;
   }
 
@@ -193,14 +286,56 @@ export class Tyre {
     this.radius = p.radius;
     this.width = p.width;
     this.aspectRatio = p.aspectRatio;
+    // Validate any trailing load-index token. A VALID index is a 2-3 digit run whose
+    // value sits in the standard table [60, 160]. Anything else present -- a 1- or
+    // 4+-digit run ("...R17 5"/"...R17 9999"), "00", or an out-of-table value like 999
+    // -- is an authoring typo: FLAG it (the raw token) for lintPreset and fall back to
+    // size-derived, rather than silently clamping preset data or reading it as absent.
+    // (The getter's clamp is for the UI slider only, not authored placards.)
+    const tok = p.loadIndexToken; // raw digit run after the size, or null if none
+    const li = tok != null ? +tok : null;
+    const valid = tok != null && tok.length >= 2 && tok.length <= 3 && li >= LOAD_INDEX_MIN && li <= LOAD_INDEX_MAX;
+    this.badLoadIndex = tok != null && !valid ? tok : null; // the offending token (string), or null
+    this._loadIndex = valid ? li : null;
     return true;
   }
 
-  // Rotating inertia grows with size (~ m r^2). Bigger tyre = lazier to spin up.
-  get inertia() {
-    const k = this.radius / BASE_RADIUS;
-    return BASE_INERTIA * k * k;
+  // Override the rotating-component masses (kg) for this axle -- a preset's authored
+  // truck tyre / steel rim / drum. Any left undefined keeps deriving from the size.
+  setComponentMasses({ tyre, rim, hub } = {}) {
+    if (typeof tyre === "number") this._tyreMass = tyre;
+    if (typeof rim === "number") this._rimMass = rim;
+    if (typeof hub === "number") this._hubMass = hub;
+    return this;
   }
+
+  // Load index: the AUTHORED placard index when set, else a size-appropriate one.
+  // (getter always yields a concrete index so the tuning slider has a value; the
+  // setter PINS an explicit index -- e.g. a user dragging the load-index control.)
+  get loadIndex() { return this._loadIndex ?? sizeLoadIndex(this); }
+  set loadIndex(v) { this._loadIndex = v == null ? null : clamp(Math.round(v), LOAD_INDEX_MIN, LOAD_INDEX_MAX); }
+
+  // Rotating-component masses (kg): authored override, else the size-derived default.
+  get tyreMass() { return this._tyreMass ?? defaultTyreMass(this); }
+  get rimMass() { return this._rimMass ?? defaultRimMass(this); }
+  get hubMass() { return this._hubMass ?? defaultHubMass(this); }
+
+  // Rotating inertia of the wheel assembly (kg.m^2) = SUM m_i * k_i^2 over the tyre,
+  // rim and hub, each at its own radius of gyration (see the component model up top).
+  // Reads the component-mass getters, so it tracks an authored override OR a live
+  // size edit -- and never touches cfg.unsprungMass (that is vertical dynamics only).
+  get inertia() {
+    const rrim = this.rimRadius;
+    return this.tyreMass * (K_TYRE * this.radius) ** 2
+      + this.rimMass * (K_RIM * rrim) ** 2
+      + this.hubMass * (K_HUB * rrim) ** 2;
+  }
+
+  // Rated load (N): the vertical load this tyre's grip (mu) is quoted at -- the
+  // EXACT ISO table load for the (authored or size-derived) index, times g. A derived
+  // getter, so it is fixed for an authored index yet refreshes live for a size edit,
+  // and is decoupled from the car's mass/CG entirely.
+  get ratedLoad() { return loadIndexToKg(this.loadIndex) * GRAVITY; }
 
   // Rim (alloy) radius: the outer radius less the sidewall (width * aspect).
   // Floored so a fat/low-profile combination can't invert the rim. Baseline
@@ -261,13 +396,16 @@ export class Tyre {
   get controls() { return TYRE_CONTROLS; }
 
   // Persist / restore the full tuned state (type + any slider overrides + size).
+  // ratedLoad / inertia are DERIVED (getters), so they aren't stored -- only the
+  // authored overrides they read from (_loadIndex, _tyreMass/_rimMass/_hubMass) are.
   serialize() {
     return {
       type: this.type, radius: this.radius, width: this.width, aspectRatio: this.aspectRatio, rimWidth: this.rimWidth,
       grip: this.grip, lockGrip: this.lockGrip,
       cornering: this.cornering, longitudinal: this.longitudinal,
       relaxLat: this.relaxLat, relaxLong: this.relaxLong, damp: this.damp,
-      loadSens: this.loadSens, trail: this.trail, ratedLoad: this.ratedLoad,
+      loadSens: this.loadSens, trail: this.trail,
+      loadIndex: this._loadIndex, tyreMass: this._tyreMass, rimMass: this._rimMass, hubMass: this._hubMass,
       camberStiff: this.camberStiff, camberGain: this.camberGain, staticCamber: this.staticCamber,
       camberGripGain: this.camberGripGain,
       muLongScale: this.muLongScale, muLatScale: this.muLatScale, peakSlipLoadGain: this.peakSlipLoadGain,
@@ -276,8 +414,15 @@ export class Tyre {
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens", "trail", "ratedLoad", "camberStiff", "camberGain", "staticCamber", "camberGripGain", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
+    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens", "trail", "camberStiff", "camberGain", "staticCamber", "camberGripGain", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
       if (typeof o[k] === "number") this[k] = o[k];
+    }
+    // Authored overrides: null (derive from size) is a legitimate saved value, so copy
+    // through when present. loadIndex goes via its setter (clamps); masses are raw.
+    if ("loadIndex" in o) this.loadIndex = o.loadIndex;
+    for (const k of ["_tyreMass", "_rimMass", "_hubMass"]) {
+      const src = { _tyreMass: "tyreMass", _rimMass: "rimMass", _hubMass: "hubMass" }[k];
+      if (src in o) this[k] = typeof o[src] === "number" ? o[src] : null;
     }
   }
 }
