@@ -463,6 +463,10 @@ export class Vehicle {
   // Author the rotating-component masses (kg) on an axle, both sides -- a preset's
   // heavy truck tyre / steel rim / drum, overriding the size-derived defaults.
   setTyreComponentMasses(axle, masses) { this.axleTyre(axle).setComponentMasses(masses); }
+  // Author the cold inflation pressure (Pa gauge) on an axle, both sides.
+  setTyrePressure(axle, pa) { if (typeof pa === "number") this.axleTyre(axle).pressureColdPa = pa; }
+  // Author how many tyres share the load at each corner of an axle (a truck's dual rear = 2).
+  setTyreCount(axle, n) { if (typeof n === "number") this.axleTyre(axle).tyreCount = n; }
   // Restore an axle (both sides) to the baseline tyre size. Preset load calls this
   // before applying any per-axle override, so a car with no `modes.wheels` fits
   // the default size instead of keeping the previous car's fitted one.

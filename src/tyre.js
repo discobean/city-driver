@@ -50,6 +50,38 @@ function defaultTyreMass({ width, radius }) { return TYRE_AREAL * width * 2 * Ma
 function defaultRimMass({ width, radius, aspectRatio }) { return RIM_AREAL * 2 * (radius - width * aspectRatio) * width; }
 function defaultHubMass({ width, radius, aspectRatio }) { return HUB_PER_RIMDIA * 2 * (radius - width * aspectRatio); }
 
+// --- Inflation pressure + nominal contact-patch geometry ----------------------
+// A pneumatic tyre is a pressure vessel: to first order the vertical load is carried
+// by the inflation pressure acting over the contact patch, so patch AREA = load /
+// patch-pressure. This gives real, load- and pressure-dependent geometry with NO
+// tuning -- the physical foundation the later transient (relaxation length) and
+// camber (pressure-across-the-patch) models consume. It changes NO force yet.
+//
+// The load is carried by the pressure DIFFERENTIAL across the carcass (atmosphere
+// pushes back on the outside everywhere but the patch), so the load-bearing pressure
+// is GAUGE, not absolute:
+//   p_gauge = pressureColdPa                                      [cold gauge pressure]
+//   p_patch = carcassFactor * p_gauge                             [mean contact pressure]
+//   area    = load / p_patch
+//   width   = PATCH_WIDTH_FRAC * sectionWidth  (reduced model, below)
+//   length  = area / width
+// (pressureAbs = pressureColdPa + P_ATM is kept ONLY for the future gas-law model,
+// where absolute pressure and temperature scale together -- it is NOT the patch pressure.)
+//
+// carcassFactor (>= 1) is the one honest fudge made EXPLICIT: the carcass/sidewall
+// carries ~20-35% of the load in parallel with the air, so the mean contact pressure
+// is really ~1.1-1.4x gauge and area = load/p_gauge alone OVER-reads the patch.
+// Kept at 1.0 here (pure membrane) and exposed per tyre so it can be raised (or made
+// construction-dependent) later WITHOUT a silent hidden constant -- it will matter
+// once relaxation length is tied to patch length (an over-long patch -> over-long sigma).
+const P_ATM = 101325; // Pa, standard atmosphere (gauge -> absolute)
+const DEFAULT_PRESSURE_PA = 230000; // Pa gauge (~2.3 bar): a sane car cold placard pressure
+// Effective contact WIDTH as a fraction of section width. The tread that actually
+// touches is narrower than the nominal section (rounded crown + shoulders). This is a
+// REDUCED construction model held constant for now -- it is NOT tuned per vehicle, and
+// load/pressure-dependent widening + camber-driven narrowing arrive with the strip model.
+const PATCH_WIDTH_FRAC = 0.8;
+
 // --- Rated load from the tyre's load index (ISO metric) -----------------------
 // A tyre's grip (mu) is quoted at its RATED load, and load sensitivity is measured
 // relative to it -- so rated load is a TYRE property (fixed by construction/size),
@@ -176,6 +208,7 @@ const TYRE_CONTROLS = [
   { key: "lockGrip", label: "Sliding grip", min: 0.2, max: 0.95, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "loadSens", label: "Load sens.", min: 0, max: 0.4, step: 0.01, fmt: (v) => v.toFixed(2) },
   { key: "loadIndex", label: "Load index", min: 60, max: 160, step: 1, fmt: (v) => `${Math.round(v)} (${loadIndexToKg(v)} kg)` }, // ISO load index -> rated load; range spans a city car (LI 60) to a truck (LI 160), so no fitted tyre pins the control
+  { key: "pressureColdPa", label: "Tyre pressure", min: 120000, max: 900000, step: 5000, fmt: (v) => `${(v / 1000).toFixed(0)} kPa (${(v / 1e5).toFixed(1)} bar)` }, // cold gauge pressure; range spans a city car (~1.5 bar) to a commercial truck (~8 bar). Feeds contact-patch geometry only (no force yet)
   { key: "trail", label: "Pneumatic trail", min: 0, max: 0.08, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)} cm` },
   { key: "camberStiff", label: "Camber stiff.", min: 0, max: 5, step: 0.1, fmt: (v) => (v === 0 ? "off" : v.toFixed(1)) },
   { key: "camberGain", label: "Camber gain", min: 0, max: 1.2, step: 0.05, fmt: (v) => v.toFixed(2) },
@@ -219,6 +252,18 @@ export class Tyre {
     this._tyreMass = null;
     this._rimMass = null;
     this._hubMass = null;
+    // Inflation setup (a per-axle SPEC property, like size/compound). `pressureColdPa`
+    // is the COLD gauge pressure (Pa); "cold" leaves room for the later gas-law rise
+    // with temperature. `carcassFactor` (>= 1) is the load share the carcass carries
+    // in parallel with the air -- 1.0 = pure membrane (see contactPatch). Nothing reads
+    // these for FORCE yet; they feed only the nominal contact-patch geometry.
+    this.pressureColdPa = DEFAULT_PRESSURE_PA;
+    this.carcassFactor = 1.0;
+    // Tyres AT this corner sharing the load (a truck's dual rear = 2). One per corner
+    // for a car; the corner's vertical load is split across them, so contactPatch()
+    // returns ONE tyre's patch. Patch-geometry only for now (grip-neutral); folding it
+    // into rated-load capacity / grip is a later, force-changing step.
+    this.tyreCount = 1;
     // Camber: a leaned wheel makes a sideways "camber thrust". camberStiff is the
     // thrust per radian of camber (x load); 0 = OFF (default, byte-identical). Body
     // roll tilts the wheel by camberGain*roll; staticCamber is a constant alignment
@@ -268,6 +313,12 @@ export class Tyre {
     // Drop every authored override -> rated load + component masses all derive from
     // the baseline size again (a car swap must not inherit the last car's index/masses).
     this._loadIndex = this._tyreMass = this._rimMass = this._hubMass = null;
+    // Reset the inflation SETUP too -- a preset that doesn't author pressure/count/carcass
+    // must land on car defaults, not inherit the previous car's (e.g. the bus's 8 bar +
+    // dual rear leaking onto the next car loaded). Same "clean slate on swap" contract.
+    this.pressureColdPa = DEFAULT_PRESSURE_PA;
+    this.carcassFactor = 1.0;
+    this.tyreCount = 1;
     return this;
   }
 
@@ -322,12 +373,13 @@ export class Tyre {
 
   // Rotating inertia of the wheel assembly (kg.m^2) = SUM m_i * k_i^2 over the tyre,
   // rim and hub, each at its own radius of gyration (see the component model up top).
-  // Reads the component-mass getters, so it tracks an authored override OR a live
-  // size edit -- and never touches cfg.unsprungMass (that is vertical dynamics only).
+  // Reads the component-mass getters, so it tracks an authored override OR a live size
+  // edit -- and never touches cfg.unsprungMass (that is vertical dynamics only). A dual
+  // (tyreCount > 1) spins tyreCount tyres and rims but shares ONE hub/brake, so the
+  // tyre + rim terms scale with the count and the hub term does not.
   get inertia() {
     const rrim = this.rimRadius;
-    return this.tyreMass * (K_TYRE * this.radius) ** 2
-      + this.rimMass * (K_RIM * rrim) ** 2
+    return this.tyreCount * (this.tyreMass * (K_TYRE * this.radius) ** 2 + this.rimMass * (K_RIM * rrim) ** 2)
       + this.hubMass * (K_HUB * rrim) ** 2;
   }
 
@@ -336,6 +388,30 @@ export class Tyre {
   // getter, so it is fixed for an authored index yet refreshes live for a size edit,
   // and is decoupled from the car's mass/CG entirely.
   get ratedLoad() { return loadIndexToKg(this.loadIndex) * GRAVITY; }
+
+  // Absolute inflation pressure (Pa): the cold gauge pressure plus one atmosphere.
+  get pressureAbs() { return this.pressureColdPa + P_ATM; }
+
+  // Nominal contact-patch geometry for ONE tyre at this corner, given the corner's
+  // vertical load (N). The tyre supports the load through the pressure DIFFERENTIAL
+  // across the carcass -- the atmosphere pushes back everywhere except the patch -- so
+  // the load-bearing pressure is the GAUGE pressure, not the absolute (using absolute
+  // would undersize the patch by ~p_gauge/p_abs, ~30% at 2.3 bar). Per-tyre AREA =
+  // (load / tyreCount) / (carcassFactor * p_gauge); the effective WIDTH is a reduced
+  // fraction of the section width (the tread is narrower than the nominal section);
+  // LENGTH is area / width. Pure geometry -- no force, no tuning -- and exact under
+  // conservation: area * (carcassFactor * p_gauge) * tyreCount == load. Returns zeros
+  // for a non-positive load (an airborne / unloaded wheel has no patch).
+  //   - patch area grows with load, shrinks with pressure
+  //   - a WIDER tyre gives a SHORTER, wider patch at the same load + pressure
+  // (pressureAbs is NOT used here -- it is reserved for the future gas-law temperature
+  // model, where absolute pressure and temperature scale together.)
+  contactPatch(load) {
+    if (!(load > 0)) return { area: 0, width: 0, length: 0 };
+    const area = load / this.tyreCount / (this.carcassFactor * this.pressureColdPa);
+    const width = PATCH_WIDTH_FRAC * this.width;
+    return { area, width, length: area / width };
+  }
 
   // Rim (alloy) radius: the outer radius less the sidewall (width * aspect).
   // Floored so a fat/low-profile combination can't invert the rim. Baseline
@@ -406,6 +482,7 @@ export class Tyre {
       relaxLat: this.relaxLat, relaxLong: this.relaxLong, damp: this.damp,
       loadSens: this.loadSens, trail: this.trail,
       loadIndex: this._loadIndex, tyreMass: this._tyreMass, rimMass: this._rimMass, hubMass: this._hubMass,
+      pressureColdPa: this.pressureColdPa, carcassFactor: this.carcassFactor, tyreCount: this.tyreCount,
       camberStiff: this.camberStiff, camberGain: this.camberGain, staticCamber: this.staticCamber,
       camberGripGain: this.camberGripGain,
       muLongScale: this.muLongScale, muLatScale: this.muLatScale, peakSlipLoadGain: this.peakSlipLoadGain,
@@ -414,7 +491,7 @@ export class Tyre {
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens", "trail", "camberStiff", "camberGain", "staticCamber", "camberGripGain", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
+    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens", "trail", "pressureColdPa", "carcassFactor", "tyreCount", "camberStiff", "camberGain", "staticCamber", "camberGripGain", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
     // Authored overrides: null (derive from size) is a legitimate saved value, so copy
