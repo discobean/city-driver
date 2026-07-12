@@ -301,6 +301,9 @@ export class Vehicle {
       mAlign: 0, // self-aligning torque this step (Nm), for telemetry / steering feel
       contactTorque: 0, // Fx*R_e reaction applied by the wheel integrator this step (Nm)
       srPeak: 0, saPeak: 0, hasShearPatch: false, // Stage-5 derived peak telemetry
+      pneumaticTrail: 0, // live base trail from the same bounded brush patch (m)
+      alignTrail: 0, // trail after the existing saturation-collapse factor (m)
+      alignRollDir: 0, // signed rolling-direction blend used by aligning torque
     }));
 
     // Telemetry
@@ -592,6 +595,9 @@ export class Vehicle {
       w.mAlign = 0;
       w.srPeak = w.saPeak = 0;
       w.hasShearPatch = false;
+      w.pneumaticTrail = 0;
+      w.alignTrail = 0;
+      w.alignRollDir = 0;
     }
   }
 
@@ -1005,8 +1011,10 @@ export class Vehicle {
       // is explicitly NO SHEAR PATCH and must release state before any peak division below.
       const peaks = tyre.brushPeakSlips(N, radiusGeom);
       const srPeak = peaks.longitudinalRatio, saPeak = peaks.lateralTan;
+      const pneumaticTrail = peaks.pneumaticTrail;
       const hasShearPatch = N > LOAD_EPSILON && srPeak > 0 && saPeak > 0;
       w.srPeak = srPeak; w.saPeak = saPeak; w.hasShearPatch = hasShearPatch;
+      w.pneumaticTrail = pneumaticTrail;
       const Vabs = Math.abs(vFwd); // raw rolling speed; NO 1.5 floor
       // Relaxation lengths DERIVED from the live contact patch (load/pressure/width/
       // dual-share), floored at SIGMA_MIN -- no longer fixed per-compound constants.
@@ -1222,8 +1230,10 @@ export class Vehicle {
       // a standstill (no roll, no trail) and FLIPS in reverse -- where it turns
       // destabilising (the shopping-trolley / caster-flip effect). tanh blends
       // smoothly through zero so there's no jump at the standstill.
-      const tp = tyre.trail * Math.max(0, 1 - Math.abs(sy)); // effective pneumatic trail (m)
+      const tp = pneumaticTrail * Math.max(0, 1 - Math.abs(sy)); // existing saturation collapse, now over derived base trail
+      w.alignTrail = tp;
       const rollDir = Math.tanh(vFwd / 1.5); // +1 forward, 0 at rest, -1 reverse
+      w.alignRollDir = rollDir;
       const mAlign = -rollDir * tp * fLat;
       w.mAlign = mAlign;
 

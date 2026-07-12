@@ -41,9 +41,9 @@ const C = (o = {}) => ({ throttle: 0, brake: 0, steer: 0, ebrake: false, clutch:
 // Retirement pin: these empirical inputs cannot leak back through a stale slider or save file.
 {
   const v = new Vehicle(0, 0, 0), t = v.tyres[0], keys = t.controls.map((x) => x.key), saved = t.serialize();
-  const retired = ["cornering", "longitudinal", "peakSlipLoadGain"];
+  const retired = ["cornering", "longitudinal", "peakSlipLoadGain", "trail"];
   ok(retired.every((k) => !(k in t) && !keys.includes(k) && !(k in saved)),
-    "cornering, longitudinal and peakSlipLoadGain are absent from physics, controls and persistence");
+    "cornering, longitudinal, peakSlipLoadGain and authored trail are absent from physics, controls and persistence");
 }
 
 // Rated longitudinal stiffness sits at the independently-declared measured-radial ceiling,
@@ -81,6 +81,24 @@ for (const name of ["gtr_r35", "volvo_bus", "carrera_s_997"]) {
     finite &&= Number.isFinite(v.localVx) && Number.isFinite(v.rpm) && v.wheels.every((w) => Number.isFinite(w.omega));
   }
   ok(finite && v.localVx < 0 && v.reverse, "volvo_bus converter reverse remains finite and moves backward");
+}
+
+// Dual rear: one per-tyre patch trail multiplies the aggregate corner lateral force once.
+// The same response trail feeds stiffness and mAlign; tyreCount must not multiply it again.
+{
+  const v = new Vehicle(0, 0, 0); applyPreset("volvo_bus", v); v.setChassis("quarter");
+  v.vx = 15; v.localVx = 15; v.vy = 1; v.localVy = 1;
+  for (const w of v.wheels) w.omega = 15 / w.radius;
+  v.update(PHYSICS_DT, C());
+  let pinned = true;
+  for (const i of [2, 3]) {
+    const w = v.wheels[i], t = v.tyres[i];
+    const g = t.radiusGeometryFromDeflection(v.chassis.tyreDeflection(i));
+    const response = t.brushResponse(w.load, g);
+    pinned &&= near(w.pneumaticTrail, response.pneumaticTrail) &&
+      near(w.mAlign, -w.alignRollDir * w.alignTrail * w.fLat) && w.alignTrail <= w.pneumaticTrail;
+  }
+  ok(pinned, "dual mAlign uses one shared per-tyre trail × aggregate corner fLat, with no tyreCount multiplier");
 }
 
 console.log(failed ? "\nFAIL" : "\nOK  Stage 5 live brush peaks sane");

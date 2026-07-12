@@ -194,11 +194,6 @@ const CURVE_SLOPE = 1.83 * 1.46;
 // harder you press it, and that concavity is what makes lateral load transfer
 // (and its front/rear split) actually move the handling balance. Slicks are the
 // most load-sensitive (peaky); off-road/all-terrain the least.
-// `trail` is the base PNEUMATIC TRAIL (m): how far behind the contact centre the
-// lateral force acts. It sets the self-aligning torque -- the wheel's tendency to
-// steer back toward its travel (straight-line stability + self-straightening). It
-// shrinks toward 0 as the tyre saturates, so the aligning torque (and steering
-// feel) peaks before peak grip then collapses -- the "going light" cue.
 // `lockGrip` is the SLIDING/PEAK friction ratio (kinetic/static of the compound):
 // it sets the force curve's full-slide plateau per tyre (see `get curve`), so a
 // LOCKED wheel -- handbrake, service brake, ESC, any -- falls to sliding grip
@@ -239,10 +234,9 @@ const rf = (legacySigma) => legacySigma / REF_PATCH_LENGTH; // legacy sigma (m) 
 //
 //   C = 2 k_t w a^2                 [N per unit slip]
 //
-// (radians and slip ratio are dimensionless). The ONE k_t per compound below is initially
-// identified from the old lateral small-slip stiffness at this documented reference point;
-// it is now an explicit measurable material input and the dormant brush model carries it to
-// every other load/pressure/size. No longitudinal calibration factor is introduced.
+// (radians and slip ratio are dimensionless). The ONE k_t per compound is the physical
+// material anchor (sport = G/d ~= 125 MN/m^3); the brush model carries it to every other
+// load/pressure/size. No longitudinal calibration factor is introduced.
 const REF_PATCH_WIDTH = PATCH_WIDTH_FRAC * BASE_WIDTH;
 const REF_RATED_LOAD = loadIndexToKg(sizeLoadIndex({ width: BASE_WIDTH, aspectRatio: BASE_ASPECT, radius: BASE_RADIUS })) * GRAVITY;
 const REF_CORNER_VERTICAL_RATE = 250e3; // default car reference used only to identify k_t
@@ -282,16 +276,19 @@ function boundedBrushFootprint({ load, tyreCount, membranePatch, rollingGeometry
     longitudinalBound, transverseBound,
   };
 }
-const stage5InputsFromLegacy = (grip, cornering, trail, beltYawStiffness) => {
-  const peakTan = 2.2 / cornering;
+const REF_PNEUMATIC_TRAIL = REF_PATCH_LENGTH / 6; // a/3, where a is patch half-length
+const stage6InputsFromPhysicalTread = (grip, legacyCornering, treadShearStiffness) => {
+  const peakTan = 2.2 / legacyCornering;
   const lateralTarget = grip * REF_RATED_LOAD * CURVE_SLOPE / peakTan;
-  // Invert C_eff = C_t/(1 + C_t*t/k_yaw) at the one reference point. k_yaw must
-  // exceed C_eff*t or no finite positive tread stiffness can reproduce the target.
-  if (!(beltYawStiffness > lateralTarget * trail)) throw new RangeError("belt yaw stiffness is too low for the reference lateral stiffness");
-  const treadTarget = lateralTarget / (1 - lateralTarget * trail / beltYawStiffness);
+  const treadTarget = 2 * treadShearStiffness * REF_PATCH_WIDTH * (REF_PATCH_LENGTH / 2) ** 2;
+  // k_t is now the physical material anchor (sport ~G/d). Identify the remaining belt-yaw
+  // construction uncertainty from the legacy lateral derivative at ONE reference point:
+  // 1/C_eff = 1/C_t + trail/k_yaw. A finite positive solution requires C_t>C_eff.
+  if (!(treadTarget > lateralTarget)) throw new RangeError("physical tread stiffness must exceed the reference lateral stiffness");
+  const beltYawStiffness = (lateralTarget * treadTarget * REF_PNEUMATIC_TRAIL) / (treadTarget - lateralTarget);
   return {
     beltYawStiffness,
-    treadShearStiffness: treadTarget / (2 * REF_PATCH_WIDTH * (REF_PATCH_LENGTH / 2) ** 2),
+    treadShearStiffness,
   };
 };
 
@@ -299,9 +296,9 @@ const stage5InputsFromLegacy = (grip, cornering, trail, beltYawStiffness) => {
 // tread face. The initial compound values are construction-class engineering estimates;
 // they are explicit (UI/persistence-visible) pending per-tyre profile measurements.
 // `beltYawStiffness` (N*m/rad) is the belt/carcass rotational stiffness about the vertical
-// axis. The initial values are explicit construction-class estimates. Together with the
-// re-identified physical tread stiffness they preserve the old lateral reference derivative;
-// both await measured footprint/shear/yaw data rather than further force-curve tuning.
+// axis. It is identified from the old lateral reference derivative after k_t and derived
+// reference trail are fixed; it awaits direct construction measurement rather than further
+// force-curve tuning.
 //
 // `carcassVerticalRate` (N/m) is the belt/sidewall STRUCTURAL vertical stiffness that
 // resists differential (camber) compression across the tread -- the width-strip camber
@@ -313,11 +310,11 @@ const stage5InputsFromLegacy = (grip, cornering, trail, beltYawStiffness) => {
 // total vertical rate, on the same footing as the other TYRE_TYPES parameters -- exact
 // per-construction values await a pressure-sweep intercept measurement.
 export const TYRE_TYPES = [ // relaxLat/LongFactor derived from the legacy fixed sigmas (m) at the reference above
-  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, ...stage5InputsFromLegacy(1.12, 17, 0.032, 10.5e3), treadCrownRadius: 0.22, relaxLatFactor: rf(0.55), relaxLongFactor: rf(0.35), damp: 0.4, loadSens: 0.15, trail: 0.032, carcassVerticalRate: 135e3 }, // summer performance: stiff-ish carcass
-  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, ...stage5InputsFromLegacy(0.95, 14, 0.030, 7.0e3), treadCrownRadius: 0.20, relaxLatFactor: rf(0.65), relaxLongFactor: rf(0.42), damp: 0.4, loadSens: 0.12, trail: 0.030, carcassVerticalRate: 95e3 }, // all-season road: compliant carcass
-  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, ...stage5InputsFromLegacy(1.50, 22, 0.036, 22e3), treadCrownRadius: 0.30, relaxLatFactor: rf(0.42), relaxLongFactor: rf(0.28), damp: 0.4, loadSens: 0.22, trail: 0.036, carcassVerticalRate: 180e3 }, // race slick: very stiff low-profile construction
-  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, ...stage5InputsFromLegacy(0.95, 12, 0.030, 5.2e3), treadCrownRadius: 0.24, relaxLatFactor: rf(0.6),  relaxLongFactor: rf(0.4),  damp: 0.4, loadSens: 0.10, trail: 0.030, carcassVerticalRate: 140e3 }, // hard drift construction: stiff sidewall
-  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, ...stage5InputsFromLegacy(0.75, 10, 0.026, 3.2e3), treadCrownRadius: 0.22, relaxLatFactor: rf(0.75), relaxLongFactor: rf(0.5),  damp: 0.4, loadSens: 0.08, trail: 0.026, carcassVerticalRate: 80e3 }, // tall flexible A/T sidewall: soft carcass
+  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, ...stage6InputsFromPhysicalTread(1.12, 17, 125e6), treadCrownRadius: 0.22, relaxLatFactor: rf(0.55), relaxLongFactor: rf(0.35), damp: 0.4, loadSens: 0.15, carcassVerticalRate: 135e3 }, // legacy trail 32 mm; summer performance
+  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, ...stage6InputsFromPhysicalTread(0.95, 14, 87.5e6), treadCrownRadius: 0.20, relaxLatFactor: rf(0.65), relaxLongFactor: rf(0.42), damp: 0.4, loadSens: 0.12, carcassVerticalRate: 95e3 }, // legacy trail 30 mm; all-season road
+  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, ...stage6InputsFromPhysicalTread(1.50, 22, 209.3e6), treadCrownRadius: 0.30, relaxLatFactor: rf(0.42), relaxLongFactor: rf(0.28), damp: 0.4, loadSens: 0.22, carcassVerticalRate: 180e3 }, // legacy trail 36 mm; race slick
+  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, ...stage6InputsFromPhysicalTread(0.95, 12, 84.3e6), treadCrownRadius: 0.24, relaxLatFactor: rf(0.6),  relaxLongFactor: rf(0.4),  damp: 0.4, loadSens: 0.10, carcassVerticalRate: 140e3 }, // legacy trail 30 mm; hard drift construction
+  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, ...stage6InputsFromPhysicalTread(0.75, 10, 51.9e6), treadCrownRadius: 0.22, relaxLatFactor: rf(0.75), relaxLongFactor: rf(0.5),  damp: 0.4, loadSens: 0.08, carcassVerticalRate: 80e3 }, // legacy trail 26 mm; flexible A/T
 ];
 
 // The sliders a tyre presents to the tuning panel (they target the tyre instance,
@@ -331,7 +328,6 @@ const TYRE_CONTROLS = [
   { key: "loadSens", label: "Load sens.", min: 0, max: 0.4, step: 0.01, fmt: (v) => v.toFixed(2) },
   { key: "loadIndex", label: "Load index", min: 60, max: 160, step: 1, fmt: (v) => `${Math.round(v)} (${loadIndexToKg(v)} kg)` }, // ISO load index -> rated load; range spans a city car (LI 60) to a truck (LI 160), so no fitted tyre pins the control
   { key: "pressureColdPa", label: "Tyre pressure", min: 120000, max: 900000, step: 5000, fmt: (v) => `${(v / 1000).toFixed(0)} kPa (${(v / 1e5).toFixed(1)} bar)` }, // cold gauge pressure; range spans a city car (~1.5 bar) to a commercial truck (~8 bar). Feeds contact-patch geometry only (no force yet)
-  { key: "trail", label: "Pneumatic trail", min: 0, max: 0.08, step: 0.005, fmt: (v) => `${(v * 100).toFixed(1)} cm` },
   { key: "camberGain", label: "Camber gain", min: 0, max: 1.2, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "staticCamber", label: "Static camber", min: -0.06, max: 0.06, step: 0.005, fmt: (v) => `${(v * 57.3).toFixed(1)}°` },
   { key: "muLongScale", label: "Long grip ×", min: 0.7, max: 1.3, step: 0.01, fmt: (v) => v.toFixed(2) },
@@ -417,7 +413,6 @@ export class Tyre {
     this.relaxLongFactor = t.relaxLongFactor;
     this.damp = t.damp;
     this.loadSens = t.loadSens;
-    this.trail = t.trail;
     // Construction default (a compound proxy); a preset overrides it where its construction
     // differs from the compound (the bus). applyType is the sole owner -> every compound swap
     // resets it, so it cannot leak across a preset load (no separate resetSize entry needed).
@@ -562,42 +557,39 @@ export class Tyre {
     });
   }
 
-  // Named reference-only helper for dormant calibration/UI reporting. The live force path must
+  // Named reference-only helper for calibration/UI reporting. The live force path must
   // pass its Stage-4 per-wheel geometry explicitly; this 250 kN/m reference must never become a
   // silent fallback (it is especially invalid for a commercial tyre).
   referenceBrushGeometry(load) { return this.radiusGeometry(load, REF_CORNER_VERTICAL_RATE); }
 
-  // Raw isotropic TREAD stiffness at this corner, before carcass/belt compliance.
-  treadBrushStiffness(load, rollingGeometry) {
+  // One coupled brush evaluation: the bounded patch owns BOTH its force centroid (trail)
+  // and stiffness, so the yaw-series law and aligning-moment consumer cannot accidentally
+  // recompute different descriptions. Base trail = a/3 = patch.length/6 for the triangular
+  // linear-bristle force distribution; saturation collapse remains in vehicle.js.
+  brushResponse(load, rollingGeometry) {
     if (!Number.isFinite(load)) throw new RangeError(`tyre load must be finite, got ${load}`);
     if (!Number.isFinite(this.treadShearStiffness) || !(this.treadShearStiffness > 0)) {
       throw new RangeError(`tread shear stiffness must be finite and > 0, got ${this.treadShearStiffness}`);
     }
-    if (!(load > LOAD_EPSILON)) return 0;
-    const patch = this.brushContactPatch(load, rollingGeometry);
-    if (!(patch.area > 0)) return 0;
-    const a = patch.length / 2;
-    return this.tyreCount * 2 * this.treadShearStiffness * patch.width * a * a;
-  }
-
-  // Stage 5B (ACTIVE): belt YAW compliance acts in series with lateral tread shear:
-  // C_Fa = C_t/(1 + C_t*trail/k_yaw). A steady longitudinal slip produces no trail yaw
-  // moment, so C_Fk = C_t and C_Fk > C_Fa emerges without a directional tread multiplier.
-  // COUPLING MARKER: `trail` is currently the authored base pneumatic trail. When trail is
-  // derived from the live patch (approximately a/3), this stiffness law changes with load and
-  // beltYawStiffness MUST be re-identified in that same force-changing round; the two parameters
-  // must never drift into independently calibrated descriptions of the same yaw mechanism.
-  // A translational carcass spring is deliberately absent: it changes relaxation/transients,
-  // not steady-state stiffness. Units are N per dimensionless slip (N/rad laterally).
-  brushStiffnesses(load, rollingGeometry) {
     if (!Number.isFinite(this.beltYawStiffness) || !(this.beltYawStiffness > 0)) {
       throw new RangeError(`belt yaw stiffness must be finite and > 0, got ${this.beltYawStiffness}`);
     }
-    const tread = this.treadBrushStiffness(load, rollingGeometry);
-    if (!(tread > 0)) return { tread: 0, longitudinal: 0, lateral: 0 };
+    if (!(load > LOAD_EPSILON)) return { patch: null, pneumaticTrail: 0, tread: 0, longitudinal: 0, lateral: 0 };
+    const patch = this.brushContactPatch(load, rollingGeometry);
+    if (!(patch.area > 0)) return { patch, pneumaticTrail: 0, tread: 0, longitudinal: 0, lateral: 0 };
+    const a = patch.length / 2;
+    const tread = this.tyreCount * 2 * this.treadShearStiffness * patch.width * a * a;
+    const pneumaticTrail = a / 3;
     const cornerYawStiffness = this.tyreCount * this.beltYawStiffness;
-    const lateral = tread / (1 + tread * this.trail / cornerYawStiffness);
-    return { tread, longitudinal: tread, lateral };
+    const lateral = tread / (1 + tread * pneumaticTrail / cornerYawStiffness);
+    return { patch, pneumaticTrail, tread, longitudinal: tread, lateral };
+  }
+
+  // Compatibility/readability views over the single coupled response.
+  treadBrushStiffness(load, rollingGeometry) { return this.brushResponse(load, rollingGeometry).tread; }
+  brushStiffnesses(load, rollingGeometry) {
+    const { pneumaticTrail, tread, longitudinal, lateral } = this.brushResponse(load, rollingGeometry);
+    return { pneumaticTrail, tread, longitudinal, lateral };
   }
 
   // Peak coordinates implied by the derived initial stiffness and the LIVE force capacity.
@@ -606,12 +598,13 @@ export class Tyre {
   // with the shipped curve shape). `lateralTan` is tan(alpha_peak), matching vehicle.js's
   // normalized lateral coordinate; no empirical clamps or peak-slip load gain are applied.
   brushPeakSlips(load, rollingGeometry) {
-    const stiffness = this.brushStiffnesses(load, rollingGeometry);
-    if (!(stiffness.lateral > 0)) return { longitudinalRatio: 0, lateralTan: 0 };
+    const response = this.brushResponse(load, rollingGeometry);
+    if (!(response.lateral > 0)) return { longitudinalRatio: 0, lateralTan: 0, pneumaticTrail: 0 };
     const capacity = this.capacityAt(load);
     return {
-      longitudinalRatio: capacity * CURVE_SLOPE / stiffness.longitudinal,
-      lateralTan: capacity * CURVE_SLOPE / stiffness.lateral,
+      longitudinalRatio: capacity * CURVE_SLOPE / response.longitudinal,
+      lateralTan: capacity * CURVE_SLOPE / response.lateral,
+      pneumaticTrail: response.pneumaticTrail,
     };
   }
 
@@ -858,7 +851,7 @@ export class Tyre {
       grip: this.grip, lockGrip: this.lockGrip,
       treadShearStiffness: this.treadShearStiffness, treadCrownRadius: this.treadCrownRadius, beltYawStiffness: this.beltYawStiffness,
       relaxLatFactor: this.relaxLatFactor, relaxLongFactor: this.relaxLongFactor, damp: this.damp,
-      loadSens: this.loadSens, trail: this.trail,
+      loadSens: this.loadSens,
       loadIndex: this._loadIndex, tyreMass: this._tyreMass, rimMass: this._rimMass, hubMass: this._hubMass,
       pressureColdPa: this.pressureColdPa, carcassFactor: this.carcassFactor, tyreCount: this.tyreCount, carcassVerticalRate: this.carcassVerticalRate,
       camberGain: this.camberGain, staticCamber: this.staticCamber,
@@ -868,7 +861,7 @@ export class Tyre {
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "treadShearStiffness", "treadCrownRadius", "beltYawStiffness", "relaxLatFactor", "relaxLongFactor", "damp", "loadSens", "trail", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "camberGain", "staticCamber", "muLongScale", "muLatScale"]) {
+    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "treadShearStiffness", "treadCrownRadius", "beltYawStiffness", "relaxLatFactor", "relaxLongFactor", "damp", "loadSens", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "camberGain", "staticCamber", "muLongScale", "muLatScale"]) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
     // Authored overrides: null (derive from size) is a legitimate saved value, so copy

@@ -26,8 +26,20 @@ const LEGACY = {
     `brush integral exact; isotropic tread ${(Ct / 1000).toFixed(1)} kN/rad, yaw compliance softens lateral only`);
 }
 
-// The one new compound input is calibrated at the documented baseline to preserve each old
-// lateral small-slip derivative. Peak is a tan(angle) coordinate, as used by vehicle.js.
+// One bounded patch calculation owns both series stiffness and base aligning trail.
+{
+  const t = new Tyre("sport"), N = t.ratedLoad, g = geom(t, N);
+  const patch = t.brushContactPatch(N, g), response = t.brushResponse(N, g), peaks = t.brushPeakSlips(N, g);
+  const low = t.brushResponse(0.5 * N, geom(t, 0.5 * N)).pneumaticTrail;
+  const high = t.brushResponse(1.5 * N, geom(t, 1.5 * N)).pneumaticTrail;
+  const p0 = t.pressureColdPa; t.pressureColdPa = 2 * p0;
+  const pressurised = t.brushResponse(N, geom(t, N)).pneumaticTrail;
+  ok(near(response.pneumaticTrail, patch.length / 6) && peaks.pneumaticTrail === response.pneumaticTrail &&
+      low < response.pneumaticTrail && high > response.pneumaticTrail && pressurised < response.pneumaticTrail,
+    `trail=a/3=${(response.pneumaticTrail * 1000).toFixed(1)} mm from the shared patch; rises with load and falls with pressure`);
+}
+
+// Physical k_t plus identified k_yaw preserve each old lateral reference derivative.
 for (const type of TYRE_TYPES) {
   const t = new Tyre(type.name);
   const legacy = LEGACY[type.name];
@@ -46,12 +58,12 @@ for (const type of TYRE_TYPES) {
     const C = t.brushStiffnesses(N, g);
     const oldKt = C.lateral / (2 * t.contactPatch(N).width * (t.contactPatch(N).length / 2) ** 2);
     all &&= C.longitudinal > C.lateral && t.treadShearStiffness > oldKt &&
-      near(C.lateral, C.tread / (1 + C.tread * t.trail / t.beltYawStiffness));
+      near(C.lateral, C.tread / (1 + C.tread * C.pneumaticTrail / t.beltYawStiffness));
   }
-  ok(all, "yaw-series law exact for every compound; C_Fκ>C_Fα and re-identified k_t rises");
+  ok(all, "yaw-series law exact for every compound; C_Fκ>C_Fα and physical k_t exceeds the old whole-tyre identification");
   const sport = new Tyre("sport");
-  ok(sport.treadShearStiffness > 100e6 && sport.treadShearStiffness < 150e6,
-    `sport k_t ${(sport.treadShearStiffness / 1e6).toFixed(1)} MN/m³ rises into the G/d≈125 MN/m³ tread-only range`);
+  ok(sport.treadShearStiffness === 125e6,
+    `sport k_t ${(sport.treadShearStiffness / 1e6).toFixed(1)} MN/m³ is anchored directly at G/d≈125 MN/m³`);
 }
 
 // Yaw saturation must materially reduce sensitivity to the uncertain crown-radius estimate.
@@ -165,7 +177,7 @@ for (const type of TYRE_TYPES) {
     "zero load returns zero; missing geometry and invalid material/yaw inputs fail loudly");
 }
 
-console.log("\n=== dormant Stage-5 compound inputs and reference peaks ===");
+console.log("\n=== live brush compound inputs and reference peaks ===");
 console.log("compound     k_t (MN/m³)  k_yaw(kNm/rad)  lateral peak  derived long peak  old long peak");
 for (const type of TYRE_TYPES) {
   const t = new Tyre(type.name), p = t.brushPeakSlips(t.ratedLoad, geom(t, t.ratedLoad));
