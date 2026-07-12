@@ -13,7 +13,7 @@ import { makeGearbox } from "./transmission.js";
 import { makeDriveline } from "./driveline.js";
 import { makePowerplant } from "./powerplant.js";
 import { makeAids } from "./aids.js";
-import { makeTyre } from "./tyre.js";
+import { makeTyre, LOAD_EPSILON } from "./tyre.js";
 import { makeChassis } from "./chassis.js";
 import { compileLayout, makeSpec } from "./layout.js";
 import { makeTerrain } from "./terrain.js";
@@ -951,8 +951,11 @@ export class Vehicle {
       const r = tyre.radius;
       w.radius = r; // carry the tyre size out for the renderer
       const Vabs = Math.abs(vFwd); // raw rolling speed; NO 1.5 floor
-      const sigX = tyre.relaxLong;
-      const sigY = tyre.relaxLat;
+      // Relaxation lengths DERIVED from the live contact patch (load/pressure/width/
+      // dual-share), floored at SIGMA_MIN -- no longer fixed per-compound constants.
+      // Fed the contact-NORMAL load N (= load on flat, load*cos(tilt) on a slope), the
+      // force that actually presses the patch -- same load grip + peak-slip already use.
+      const { longitudinal: sigX, lateral: sigY } = tyre.relaxationLengths(N);
       const Vsx = w.omega * r - vFwd; // longitudinal slip speed (m/s)
       const Vsy = vLatW; // lateral slip speed (m/s)
       // ELASTOPLASTIC carcass state (Dupont-Hayward-Armstrong return map -- the
@@ -986,7 +989,10 @@ export class Vehicle {
       const uxPrev = w.ux, uyPrev = w.uy; // state rates feed the carcass hysteresis below
       const Vref = Math.max(Vabs, Math.abs(w.omega * r));
       let slipping = false;
-      if (load === 0) {
+      if (N <= LOAD_EPSILON) {
+        // No patch (airborne / unloaded, or a normal force pressed to nothing): release
+        // the stored shear -- nothing to wind. N, not raw vertical load: on a slope the
+        // patch is set by the contact-normal force.
         w.ux = 0;
         w.uy = 0;
       } else {

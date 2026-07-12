@@ -2,7 +2,7 @@
 // but fitted PER AXLE -- the car has a front tyre and a rear tyre, each a Tyre
 // instance you can pick a TYPE for (a preset bundle of grip + carcass) and set a
 // DIAMETER on independently (a free axis). The vehicle's per-wheel force model
-// reads `grip`/`cornering`/`relaxLat`/... straight off the relevant axle's tyre.
+// reads `grip`/`cornering`/`relaxationLengths(load)`/... off the relevant axle's tyre.
 //
 // Diameter isn't cosmetic: `radius` feeds the gearing (axle rad/s -> road speed),
 // so a taller tyre is taller gearing -- higher top speed, lazier acceleration,
@@ -191,12 +191,40 @@ const CURVE_SLOPE = 1.83 * 1.46;
 // LOCKED wheel -- handbrake, service brake, ESC, any -- falls to sliding grip
 // through one mechanism. Dry rubber slides at ~0.7-0.8 of peak; slicks lower
 // (peakier compounds shed more), hard drift rubber higher (flatter curve).
-export const TYRE_TYPES = [
-  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, cornering: 17, longitudinal: 18, relaxLat: 0.55, relaxLong: 0.35, damp: 0.4, loadSens: 0.15, trail: 0.032 }, // summer performance (Model 3 P etc.): ~1.0 g, peak 7.4 deg
-  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, cornering: 14, longitudinal: 15, relaxLat: 0.65, relaxLong: 0.42, damp: 0.4, loadSens: 0.12, trail: 0.030 }, // all-season road: ~0.85-0.9 g, peak 8.9 deg
-  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, cornering: 22, longitudinal: 23, relaxLat: 0.42, relaxLong: 0.28, damp: 0.4, loadSens: 0.22, trail: 0.036 }, // race slick: ~1.5 g, sharp peak 5.7 deg
-  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, cornering: 12, longitudinal: 14, relaxLat: 0.6,  relaxLong: 0.4,  damp: 0.4, loadSens: 0.10, trail: 0.030 }, // hard, slide-friendly: ~0.95 g, broad/forgiving peak 10.4 deg
-  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, cornering: 10, longitudinal: 11, relaxLat: 0.75, relaxLong: 0.5,  damp: 0.4, loadSens: 0.08, trail: 0.026 }, // A/T on tarmac: ~0.7 g, vague peak 12.4 deg
+
+// --- Relaxation length from the contact patch ---------------------------------
+// Relaxation length sigma is the rolling distance over which the contact force
+// responds to a slip change. It is derived (NOT a fixed per-car constant) from the
+// live contact-patch LENGTH times a per-COMPOUND construction factor -- how much
+// carcass outside the footprint participates in the deformation. A REDUCED model on
+// purpose: patch length already carries load, pressure and width, so those are NOT
+// multiplied in again (no invented load^-0.5 / pressure exponents / sidewall term --
+// their real coupling to cornering vs carcass stiffness isn't known from geometry
+// alone; put construction differences in the factors, and add measured dependence
+// later). Longitudinal < lateral (the belt is stiffer fore-aft than the sidewall).
+//   sigma_lat  = max(SIGMA_MIN, patch.length * relaxLatFactor)
+//   sigma_long = max(SIGMA_MIN, patch.length * relaxLongFactor)
+// LOAD_EPSILON: below this the patch has physically vanished -> release the stored
+// shear (handled in the force loop). SIGMA_MIN: a pure NUMERICAL/domain guard so the
+// breakaway deflections bx = srPeak*sigma, by = saPeak*sigma never hit zero (it is
+// NOT a physical "free" relaxation length -- there is no rolling contact to define one).
+export const LOAD_EPSILON = 1; // N -- below this the tyre is treated as unloaded (no patch)
+const SIGMA_MIN = 0.02; // m -- numerical floor on sigma (guards divisions by bx/by), not physical
+// The factors are calibrated at ONE documented reference so sigma reproduces the
+// legacy fixed relaxation lengths there: a 225/45R17 at its rated load, 230 kPa gauge,
+// carcassFactor 1 (=> this contact-patch length). Everywhere else sigma scales with
+// the live patch length. factor = legacy_sigma / REF_PATCH_LENGTH (dimensionless).
+const REF_PATCH_LENGTH =
+  (loadIndexToKg(sizeLoadIndex({ width: BASE_WIDTH, aspectRatio: BASE_ASPECT, radius: BASE_RADIUS })) * GRAVITY)
+  / DEFAULT_PRESSURE_PA / (PATCH_WIDTH_FRAC * BASE_WIDTH); // ~0.146 m
+const rf = (legacySigma) => legacySigma / REF_PATCH_LENGTH; // legacy sigma (m) -> construction factor
+
+export const TYRE_TYPES = [ // relaxLat/LongFactor derived from the legacy fixed sigmas (m) at the reference above
+  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, cornering: 17, longitudinal: 18, relaxLatFactor: rf(0.55), relaxLongFactor: rf(0.35), damp: 0.4, loadSens: 0.15, trail: 0.032 }, // summer performance (Model 3 P etc.): ~1.0 g, peak 7.4 deg
+  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, cornering: 14, longitudinal: 15, relaxLatFactor: rf(0.65), relaxLongFactor: rf(0.42), damp: 0.4, loadSens: 0.12, trail: 0.030 }, // all-season road: ~0.85-0.9 g, peak 8.9 deg
+  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, cornering: 22, longitudinal: 23, relaxLatFactor: rf(0.42), relaxLongFactor: rf(0.28), damp: 0.4, loadSens: 0.22, trail: 0.036 }, // race slick: ~1.5 g, sharp peak 5.7 deg
+  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, cornering: 12, longitudinal: 14, relaxLatFactor: rf(0.6),  relaxLongFactor: rf(0.4),  damp: 0.4, loadSens: 0.10, trail: 0.030 }, // hard, slide-friendly: ~0.95 g, broad/forgiving peak 10.4 deg
+  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, cornering: 10, longitudinal: 11, relaxLatFactor: rf(0.75), relaxLongFactor: rf(0.5),  damp: 0.4, loadSens: 0.08, trail: 0.026 }, // A/T on tarmac: ~0.7 g, vague peak 12.4 deg
 ];
 
 // The sliders a tyre presents to the tuning panel (they target the tyre instance,
@@ -291,8 +319,8 @@ export class Tyre {
     this.lockGrip = t.lockGrip;
     this.cornering = t.cornering;
     this.longitudinal = t.longitudinal;
-    this.relaxLat = t.relaxLat;
-    this.relaxLong = t.relaxLong;
+    this.relaxLatFactor = t.relaxLatFactor;
+    this.relaxLongFactor = t.relaxLongFactor;
     this.damp = t.damp;
     this.loadSens = t.loadSens;
     this.trail = t.trail;
@@ -393,7 +421,9 @@ export class Tyre {
   get pressureAbs() { return this.pressureColdPa + P_ATM; }
 
   // Nominal contact-patch geometry for ONE tyre at this corner, given the corner's
-  // vertical load (N). The tyre supports the load through the pressure DIFFERENTIAL
+  // contact-NORMAL load (N -- the force pressing the patch; on a slope this is the
+  // vertical load times cos(tilt), not the raw vertical load). The tyre supports the
+  // load through the pressure DIFFERENTIAL
   // across the carcass -- the atmosphere pushes back everywhere except the patch -- so
   // the load-bearing pressure is the GAUGE pressure, not the absolute (using absolute
   // would undersize the patch by ~p_gauge/p_abs, ~30% at 2.3 bar). Per-tyre AREA =
@@ -411,6 +441,20 @@ export class Tyre {
     const area = load / this.tyreCount / (this.carcassFactor * this.pressureColdPa);
     const width = PATCH_WIDTH_FRAC * this.width;
     return { area, width, length: area / width };
+  }
+
+  // Relaxation lengths (m) at a given corner contact-normal load: the contact-patch LENGTH
+  // (which already carries load, pressure, width and dual-share via contactPatch)
+  // times each direction's per-compound construction factor, floored at SIGMA_MIN.
+  // At/below LOAD_EPSILON the patch has vanished -> return the floor (the force loop
+  // separately releases the stored shear). Longitudinal is shorter than lateral.
+  relaxationLengths(load) {
+    if (!(load > LOAD_EPSILON)) return { longitudinal: SIGMA_MIN, lateral: SIGMA_MIN };
+    const { length } = this.contactPatch(load);
+    return {
+      longitudinal: Math.max(SIGMA_MIN, length * this.relaxLongFactor),
+      lateral: Math.max(SIGMA_MIN, length * this.relaxLatFactor),
+    };
   }
 
   // Rim (alloy) radius: the outer radius less the sidewall (width * aspect).
@@ -479,7 +523,7 @@ export class Tyre {
       type: this.type, radius: this.radius, width: this.width, aspectRatio: this.aspectRatio, rimWidth: this.rimWidth,
       grip: this.grip, lockGrip: this.lockGrip,
       cornering: this.cornering, longitudinal: this.longitudinal,
-      relaxLat: this.relaxLat, relaxLong: this.relaxLong, damp: this.damp,
+      relaxLatFactor: this.relaxLatFactor, relaxLongFactor: this.relaxLongFactor, damp: this.damp,
       loadSens: this.loadSens, trail: this.trail,
       loadIndex: this._loadIndex, tyreMass: this._tyreMass, rimMass: this._rimMass, hubMass: this._hubMass,
       pressureColdPa: this.pressureColdPa, carcassFactor: this.carcassFactor, tyreCount: this.tyreCount,
@@ -491,7 +535,7 @@ export class Tyre {
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "cornering", "longitudinal", "relaxLat", "relaxLong", "damp", "loadSens", "trail", "pressureColdPa", "carcassFactor", "tyreCount", "camberStiff", "camberGain", "staticCamber", "camberGripGain", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
+    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "cornering", "longitudinal", "relaxLatFactor", "relaxLongFactor", "damp", "loadSens", "trail", "pressureColdPa", "carcassFactor", "tyreCount", "camberStiff", "camberGain", "staticCamber", "camberGripGain", "muLongScale", "muLatScale", "peakSlipLoadGain"]) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
     // Authored overrides: null (derive from size) is a legitimate saved value, so copy
