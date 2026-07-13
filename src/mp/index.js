@@ -76,10 +76,10 @@ export class Multiplayer {
     });
   }
 
-  // Queue local skid segments (each {x1,y1,x2,y2,a}) to be relayed on the next send.
+  // Queue local skid segments; width is optional for backward-compatible peers.
   pushSkids(segs) {
     if (!this.connected || !segs || !segs.length) return;
-    for (const s of segs) this._skidOut.push([s.x1, s.y1, s.x2, s.y2, s.a]);
+    for (const s of segs) this._skidOut.push([s.x1, s.y1, s.x2, s.y2, s.a, s.w, s.lx1, s.ly1, s.lx2, s.ly2]);
   }
 
   update(dt, localCar, newLocalSkids) {

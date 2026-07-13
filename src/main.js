@@ -14,6 +14,7 @@ import monzaTrack from "./tracks/monza.json";
 import monzaScenery from "./tracks/monza-scenery.json";
 import { Multiplayer } from "./mp/index.js";
 import { GLRenderer } from "./gl/renderer.js";
+import { skidContacts } from "./skids.js";
 
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
@@ -627,11 +628,11 @@ window.__game = { vehicle, camera, controllers, tweaks, inputDisplay, rpmGauge, 
 // (w.slidePower = |F|*Vs), normalised by the car's static corner load so the
 // thresholds read as m/s-of-slide at nominal load in every car. A gripping
 // (stick) patch or an unloaded (airborne) wheel dissipates nothing -> no mark.
-const SKID_MAX = 2600;
+const SKID_MAX = 9000;
 const SKID_MIN_SLIP = 2.0; // load-weighted slide m/s before a mark appears
 const SKID_FULL_SLIP = 14; // load-weighted slide m/s for a full-darkness mark
 const skids = [];
-const prevWheel = [null, null, null, null];
+const prevWheel = [new Map(), new Map(), new Map(), new Map()];
 
 // ---- canvas sizing (devicePixelRatio aware) -------------------------------
 function resize() {
@@ -804,18 +805,30 @@ function updateSkids() {
   const N0 = (vehicle.cfg.mass * 9.81) / 4; // static corner load (N)
   for (let i = 0; i < 4; i++) {
     const ss = vehicle.wheels[i].slidePower / N0; // load-weighted slide speed (m/s)
-    const pos = vehicle.wheelWorldPos(i);
-    if (ss > SKID_MIN_SLIP && prevWheel[i]) {
-      const a = Math.max(
+    const contacts = skidContacts(vehicle, i);
+    const previous = prevWheel[i] instanceof Map ? prevWheel[i] : new Map();
+    const next = new Map();
+    if (ss > SKID_MIN_SLIP) {
+      const baseAlpha = Math.max(
         0.12,
         Math.min(1, (ss - SKID_MIN_SLIP) / (SKID_FULL_SLIP - SKID_MIN_SLIP))
       );
-      const seg = { x1: prevWheel[i].x, y1: prevWheel[i].y, x2: pos.x, y2: pos.y, a };
-      skids.push(seg);
-      fresh.push(seg);
+      for (const contact of contacts) {
+        const prev = previous.get(contact.key);
+        if (prev) {
+          const seg = { x1: prev.x, y1: prev.y, x2: contact.x, y2: contact.y,
+            a: Math.min(1, baseAlpha * contact.loadScale), w: contact.width,
+            lx1: prev.lx, ly1: prev.ly, lx2: contact.lx, ly2: contact.ly };
+          skids.push(seg); fresh.push(seg);
+        }
+        next.set(contact.key, contact);
+      }
+    } else if (ss > SKID_MIN_SLIP * 0.7) {
+      for (const contact of contacts) next.set(contact.key, contact);
     }
-    // Keep continuity while sliding (slight hysteresis), else drop the trail.
-    prevWheel[i] = ss > SKID_MIN_SLIP * 0.7 ? pos : null;
+    // Per-strip continuity: a lifted shoulder disappears without bridging a
+    // black ribbon across the part of the tread that is no longer touching.
+    prevWheel[i] = next;
   }
   while (skids.length > SKID_MAX) skids.shift();
   return fresh;

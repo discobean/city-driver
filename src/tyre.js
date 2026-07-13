@@ -845,10 +845,10 @@ export class Tyre {
   // globally concave, provably <= 1 for EVERY load/camber (Jensen), with no domain caveat.
   // A pure dimensionless redistribution factor applied to the common force capacity. The
   // strip stiffness is the tyre's explicit carcass structural rate (see carcassVerticalRate).
-  camberCapacityRatio(load, camber, patch) {
+  camberCapacityRatio(load, camber, patch, stripState = null) {
     if (camber === 0) return 1; // exact no-op (and skips the solve) when the tyre is upright
     if (!(this.ratedLoad > 0) || !(load > LOAD_EPSILON) || !(this.carcassVerticalRate > 0)) return 1;
-    const { strips } = this.normalStrips({ load, patch, camber });
+    const { strips } = stripState || this.normalStrips({ load, patch, camber });
     const K = strips.length, ratedStrip = this.ratedLoad / K, uniform = load / this.tyreCount / K;
     let cap = 0;
     for (const s of strips) cap += this._capAt(s.load, ratedStrip);

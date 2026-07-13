@@ -304,6 +304,7 @@ export class Vehicle {
       pneumaticTrail: 0, // live base trail from the same bounded brush patch (m)
       alignTrail: 0, // trail after the existing saturation-collapse factor (m)
       alignRollDir: 0, // signed rolling-direction blend used by aligning torque
+      skidStrips: null, // active transverse contact strips while this patch slides
     }));
 
     // Telemetry
@@ -603,6 +604,7 @@ export class Vehicle {
       w.pneumaticTrail = 0;
       w.alignTrail = 0;
       w.alignRollDir = 0;
+      w.skidStrips = null;
     }
   }
 
@@ -1149,9 +1151,15 @@ export class Vehicle {
       // cornering. 1.0 at zero camber. Uses the SAME contact-relative `camber` as the thrust above,
       // so the Stage-2 downside and Stage-3 upside act on one camber value: moderate camber gains
       // lateral force (thrust) while excess loses it (capacity) -- the optimum emerges, not tuned.
-      const camberCap = tyre.camberCapacityRatio(N, camber, brush.patch);
+      // Reuse the width-strip solve for skid-mark geometry. Cambered force already
+      // needs it; an upright tyre solves it only while actually sliding. No visual
+      // approximation feeds back into force, and there is never a second strip solve.
+      const stripState = camber !== 0 || slipping
+        ? tyre.normalStrips({ load: N, patch: brush.patch, camber }) : null;
+      const camberCap = tyre.camberCapacityRatio(N, camber, brush.patch, stripState);
       cap *= camberCap;
       w.camberCap = camberCap; // telemetry (not in the golden trace)
+      w.skidStrips = slipping && stripState ? stripState.strips : null;
       w.capEff = cap;          // final post-terrain, post-camber force capacity (N)
 
       // Combined-slip force from the parabolic-pressure brush integral. Direction follows

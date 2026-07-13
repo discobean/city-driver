@@ -88,7 +88,7 @@ const SCENERY_STYLE = {
   urban: 0x3c3f47, grass: 0x47613f, sand: 0x7d7350, wood: 0x38512f, water: 0x37566e, // areas
   path: 0x574d3c, road_minor: 0x43464e, road_mid: 0x4b4e57, road_major: 0x53565f, building: 0x615b64,
 };
-const SKID_CAP = 6000; // quad capacity (local ring 2600 + remote players)
+const SKID_CAP = 18000; // contact-strip quads from local ring + remote players
 const PERSP_FOV = 55; // vertical field of view (deg) for the perspective camera
 
 // Dark rubber warming to orange with slip -- same ramp as the 2D renderer.
@@ -439,7 +439,6 @@ export class GLRenderer {
   }
 
   _fillSkids(lists, opacity = 0.4) {
-    const hw = 0.17; // 2D stroke was 0.34 m wide
     let q = 0;
     for (const list of lists) {
       if (!list) continue;
@@ -447,10 +446,15 @@ export class GLRenderer {
         if (q >= SKID_CAP) break;
         let dx = s.x2 - s.x1, dy = s.y2 - s.y1;
         const L = Math.hypot(dx, dy) || 1;
-        const nx = (-dy / L) * hw, ny = (dx / L) * hw;
+        const hw = (s.w ?? 0.34) / 2; // old/network marks retain their legacy width
+        // New contact-strip marks carry the wheel's lateral axis at both ends,
+        // which remains correct in a sideways drift. Legacy/network marks fall
+        // back to perpendicular-to-path, preserving backward compatibility.
+        const n1x = (s.lx1 ?? -dy / L) * hw, n1y = (s.ly1 ?? dx / L) * hw;
+        const n2x = (s.lx2 ?? -dy / L) * hw, n2y = (s.ly2 ?? dx / L) * hw;
         this._skidPos.set([
-          s.x1 + nx, s.y1 + ny, Z.skid, s.x1 - nx, s.y1 - ny, Z.skid,
-          s.x2 + nx, s.y2 + ny, Z.skid, s.x2 - nx, s.y2 - ny, Z.skid,
+          s.x1 + n1x, s.y1 + n1y, Z.skid, s.x1 - n1x, s.y1 - n1y, Z.skid,
+          s.x2 + n2x, s.y2 + n2y, Z.skid, s.x2 - n2x, s.y2 - n2y, Z.skid,
         ], q * 12);
         const a = Math.min(1, opacity * s.a); // near-opaque so the grey asphalt doesn't wash the mark to grey
         const c = [0, 0, 0, a]; // pure black rubber (darkness driven by cfg.skidOpacity)
