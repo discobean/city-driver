@@ -76,10 +76,10 @@ export class Multiplayer {
     });
   }
 
-  // Queue local skid segments; width is optional for backward-compatible peers.
+  // Queue local contact-cell stamps. Older segment packets remain readable.
   pushSkids(segs) {
     if (!this.connected || !segs || !segs.length) return;
-    for (const s of segs) this._skidOut.push([s.x1, s.y1, s.x2, s.y2, s.a, s.w, s.lx1, s.ly1, s.lx2, s.ly2]);
+    for (const s of segs) this._skidOut.push([s.x, s.y, s.fx, s.fy, s.lx, s.ly, s.length, s.width, s.a]);
   }
 
   update(dt, localCar, newLocalSkids) {

@@ -623,12 +623,14 @@ const tweaks = createTweakPanel(vehicle, engineAudio);
 // Exposed for debugging / tuning in the console.
 window.__game = { vehicle, camera, controllers, tweaks, inputDisplay, rpmGauge, engineAudio, ctx, renderer, mp, get skids() { return skids; } };
 
-// Skid marks: ring buffer of segments. The tyre model decides when rubber is
+// Skid marks: ring buffer of oriented contact-cell stamps. The tyre model decides when rubber is
 // laid: marks come from the frictional power a SLIDING contact patch dissipates
 // (w.slidePower = |F|*Vs), normalised by the car's static corner load so the
 // thresholds read as m/s-of-slide at nominal load in every car. A gripping
 // (stick) patch or an unloaded (airborne) wheel dissipates nothing -> no mark.
-const SKID_MAX = 9000;
+// Footprint stamps are much shorter than the old swept ribbons, so retain an
+// order of magnitude more of them to preserve a comparable stretch of road.
+const SKID_MAX = 90000;
 const SKID_MIN_SLIP = 2.0; // load-weighted slide m/s before a mark appears
 const SKID_FULL_SLIP = 14; // load-weighted slide m/s for a full-darkness mark
 const skids = [];
@@ -800,8 +802,8 @@ function garageDropCar() {
 // Lay a mark under any wheel whose contact patch is actually sliding (spin,
 // lockup, or lateral slide); darkness scales with the frictional power the
 // slide dissipates, so light wheels fade the mark and airborne wheels lay none.
-function updateSkids() {
-  const fresh = []; // segments laid this frame (also handed to multiplayer to relay)
+function updateSkids(dt) {
+  const fresh = []; // stamps laid this frame (also handed to multiplayer to relay)
   const N0 = (vehicle.cfg.mass * 9.81) / 4; // static corner load (N)
   for (let i = 0; i < 4; i++) {
     const ss = vehicle.wheels[i].slidePower / N0; // load-weighted slide speed (m/s)
@@ -815,13 +817,41 @@ function updateSkids() {
       );
       for (const contact of contacts) {
         const prev = previous.get(contact.key);
-        if (prev) {
-          const seg = { x1: prev.x, y1: prev.y, x2: contact.x, y2: contact.y,
-            a: Math.min(1, baseAlpha * contact.loadScale), w: contact.width,
-            lx1: prev.lx, ly1: prev.ly, lx2: contact.lx, ly2: contact.ly };
-          skids.push(seg); fresh.push(seg);
+        const spacing = Math.max(0.008, 0.45 * Math.min(contact.width, contact.length));
+        const emit = (t) => {
+          const lerp = (a, b) => a + (b - a) * t;
+          let fx = prev ? lerp(prev.fx, contact.fx) : contact.fx;
+          let fy = prev ? lerp(prev.fy, contact.fy) : contact.fy;
+          const fm = Math.hypot(fx, fy) || 1; fx /= fm; fy /= fm;
+          const stamp = {
+            x: prev ? lerp(prev.x, contact.x) : contact.x,
+            y: prev ? lerp(prev.y, contact.y) : contact.y,
+            fx, fy, lx: -fy, ly: fx,
+            length: prev ? lerp(prev.length, contact.length) : contact.length,
+            width: prev ? lerp(prev.width, contact.width) : contact.width,
+            a: Math.min(1, baseAlpha * contact.loadScale),
+          };
+          skids.push(stamp); fresh.push(stamp);
+        };
+        let toNext = spacing, idle = 0;
+        if (!prev) {
+          emit(1);
+        } else {
+          const distance = Math.hypot(contact.x - prev.x, contact.y - prev.y);
+          toNext = prev.toNext ?? spacing;
+          let emitted = false;
+          while (distance > 0 && toNext <= distance) {
+            emit(toNext / distance);
+            emitted = true;
+            toNext += spacing;
+          }
+          toNext -= distance;
+          // A locked-wheel burnout deposits rubber without translating its
+          // footprint. Re-stamp at a physical-time cadence, not once per frame.
+          idle = emitted ? 0 : (prev.idle || 0) + dt;
+          if (idle >= 0.1) { emit(1); idle %= 0.1; }
         }
-        next.set(contact.key, contact);
+        next.set(contact.key, { ...contact, toNext, idle });
       }
     } else if (ss > SKID_MIN_SLIP * 0.7) {
       for (const contact of contacts) next.set(contact.key, contact);
@@ -830,7 +860,7 @@ function updateSkids() {
     // black ribbon across the part of the tread that is no longer touching.
     prevWheel[i] = next;
   }
-  while (skids.length > SKID_MAX) skids.shift();
+  if (skids.length > SKID_MAX) skids.splice(0, skids.length - SKID_MAX);
   return fresh;
 }
 
@@ -999,7 +1029,7 @@ function frame(now) {
     vehicle.shiftEvent = null;
   }
 
-  const newSkids = updateSkids();
+  const newSkids = updateSkids(dt);
   mp.update(dt, vehicle, newSkids); // relay our state + skids, ease remote cars
   inputDisplay.update(controls, vehicle);
   rpmGauge.update(vehicle.rpm, vehicle.cfg.redlineRpm);

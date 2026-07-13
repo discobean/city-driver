@@ -9,7 +9,7 @@
 //   vehicle: x, y, heading, cfg dims, chassis.{rollAngle,pitchAngle,
 //            heightAboveGround,strokeZ}, wheels[i].{radius,steer,spin},
 //            tyres[i].{width,rimRadius}, layout.wheels
-//   skids:   [{x1,y1,x2,y2,a}]           (local, from main.js)
+//   skids:   [{x,y,fx,fy,lx,ly,length,width,a}] (local contact-cell stamps)
 //   world:   mp RemoteWorld (players with x,y,h,st,color,dims,skids)
 //   track:   baked OSM json (ways of [x,y] metre points)
 // The physics never sees this module. The 2D canvas stays stacked on top purely as a transparent
@@ -23,6 +23,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { stripNodes, buildBrakeLights, setBrake } from "./modelMods.js";
+import { skidStampCorners } from "../skids.js";
 
 // One loader + a URL->Promise cache: a body mesh is loaded once and cloned per rig, so
 // re-selecting a car (or a slider rebuild) never re-fetches or re-parses the GLB.
@@ -88,7 +89,8 @@ const SCENERY_STYLE = {
   urban: 0x3c3f47, grass: 0x47613f, sand: 0x7d7350, wood: 0x38512f, water: 0x37566e, // areas
   path: 0x574d3c, road_minor: 0x43464e, road_mid: 0x4b4e57, road_major: 0x53565f, building: 0x615b64,
 };
-const SKID_CAP = 18000; // contact-strip quads from local ring + remote players
+const SKID_CAP = 180000; // footprint stamps from the longer local + remote histories
+const SKID_ALPHA_SCALE = 0.1; // UI 50% = 5% deposited alpha; overlaps build real darkness
 const PERSP_FOV = 55; // vertical field of view (deg) for the perspective camera
 
 // Dark rubber warming to orange with slip -- same ramp as the 2D renderer.
@@ -444,19 +446,25 @@ export class GLRenderer {
       if (!list) continue;
       for (const s of list) {
         if (q >= SKID_CAP) break;
-        let dx = s.x2 - s.x1, dy = s.y2 - s.y1;
-        const L = Math.hypot(dx, dy) || 1;
-        const hw = (s.w ?? 0.34) / 2; // old/network marks retain their legacy width
-        // New contact-strip marks carry the wheel's lateral axis at both ends,
-        // which remains correct in a sideways drift. Legacy/network marks fall
-        // back to perpendicular-to-path, preserving backward compatibility.
-        const n1x = (s.lx1 ?? -dy / L) * hw, n1y = (s.ly1 ?? dx / L) * hw;
-        const n2x = (s.lx2 ?? -dy / L) * hw, n2y = (s.ly2 ?? dx / L) * hw;
-        this._skidPos.set([
-          s.x1 + n1x, s.y1 + n1y, Z.skid, s.x1 - n1x, s.y1 - n1y, Z.skid,
-          s.x2 + n2x, s.y2 + n2y, Z.skid, s.x2 - n2x, s.y2 - n2y, Z.skid,
-        ], q * 12);
-        const a = Math.min(1, opacity * s.a); // near-opaque so the grey asphalt doesn't wash the mark to grey
+        if (Number.isFinite(s.x) && s.length > 0 && s.width > 0) {
+          const p = skidStampCorners(s);
+          this._skidPos.set([
+            p[0][0], p[0][1], Z.skid, p[1][0], p[1][1], Z.skid,
+            p[2][0], p[2][1], Z.skid, p[3][0], p[3][1], Z.skid,
+          ], q * 12);
+        } else {
+          // Backward compatibility for swept ribbons from older peers.
+          let dx = s.x2 - s.x1, dy = s.y2 - s.y1;
+          const L = Math.hypot(dx, dy) || 1;
+          const hw = (s.w ?? 0.34) / 2;
+          const n1x = (s.lx1 ?? -dy / L) * hw, n1y = (s.ly1 ?? dx / L) * hw;
+          const n2x = (s.lx2 ?? -dy / L) * hw, n2y = (s.ly2 ?? dx / L) * hw;
+          this._skidPos.set([
+            s.x1 + n1x, s.y1 + n1y, Z.skid, s.x1 - n1x, s.y1 - n1y, Z.skid,
+            s.x2 + n2x, s.y2 + n2y, Z.skid, s.x2 - n2x, s.y2 - n2y, Z.skid,
+          ], q * 12);
+        }
+        const a = Math.min(1, SKID_ALPHA_SCALE * opacity * s.a);
         const c = [0, 0, 0, a]; // pure black rubber (darkness driven by cfg.skidOpacity)
         this._skidCol.set([...c, ...c, ...c, ...c], q * 16);
         q++;

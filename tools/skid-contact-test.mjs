@@ -1,7 +1,7 @@
 // Visual skid footprint must be a read-only projection of the live contact strips.
 
 import { Vehicle } from "../src/vehicle.js";
-import { skidContacts } from "../src/skids.js";
+import { skidContacts, skidStampCorners } from "../src/skids.js";
 
 let failed = false;
 const ok = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`); if (!cond) failed = true; };
@@ -24,6 +24,17 @@ function install(v, i, load, camber) {
     `upright skid uses 7 strips spanning bounded patch ${(span * 1000).toFixed(0)} mm, not section width ${(r.t.width * 1000).toFixed(0)} mm`);
   ok(near(r.contacts.reduce((s, c) => s + c.loadScale, 0), 7), "uniform strip darkness averages exactly 1");
   ok(r.contacts.every((c) => near(Math.hypot(c.lx, c.ly), 1)), "each strip carries a unit wheel-lateral axis for drift-correct ribbon orientation");
+  ok(r.contacts.every((c) => near(c.length, r.patch.length)), "each lane carries the live bounded patch length");
+}
+
+// The old swept ribbon collapsed when its lateral axis aligned with travel.
+// A contact-cell stamp retains its physical area in every travel direction.
+{
+  const stamp = { x: 0, y: 0, fx: 1, fy: 0, lx: 0, ly: 1, length: 0.11, width: 0.03 };
+  const p = skidStampCorners(stamp);
+  const triArea = (a, b, c) => Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2;
+  const area = triArea(p[0], p[2], p[1]) + triArea(p[1], p[2], p[3]);
+  ok(near(area, stamp.length * stamp.width), "oriented stamp retains contact-cell area during sideways travel");
 }
 
 // High camber: lifted shoulder lanes disappear and the visible print narrows/shifts.

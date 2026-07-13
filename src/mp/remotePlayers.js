@@ -9,7 +9,7 @@
 // correction, not a visible step. Extrapolation is capped so a car freezes (rather
 // than flying off) if packets stop.
 
-const SKID_CAP = 6000; // contact-strip segments remembered per remote car
+const SKID_CAP = 60000; // footprint stamps remembered per remote car
 const STALE_MS = 5000; // drop a player we haven't seen in a snapshot for this long
 const CORR_TAU = 0.08; // s -- how fast the render pose eases toward the target
 const MAX_EXTRAP = 0.5; // s -- cap on how far ahead of the last packet we predict
@@ -59,9 +59,14 @@ class RemotePlayer {
 
   addSkids(segs) {
     for (const s of segs) {
-      // wire form adds width + wheel-lateral axes; older peers omit them.
-      this.skids.push({ x1: s[0], y1: s[1], x2: s[2], y2: s[3], a: s[4], w: s[5],
-        lx1: s[6], ly1: s[7], lx2: s[8], ly2: s[9] });
+      if (s.length === 9) {
+        this.skids.push({ x: s[0], y: s[1], fx: s[2], fy: s[3], lx: s[4], ly: s[5],
+          length: s[6], width: s[7], a: s[8] });
+      } else {
+        // Backward compatibility with the previous swept-strip wire form.
+        this.skids.push({ x1: s[0], y1: s[1], x2: s[2], y2: s[3], a: s[4], w: s[5],
+          lx1: s[6], ly1: s[7], lx2: s[8], ly2: s[9] });
+      }
     }
     if (this.skids.length > SKID_CAP) this.skids.splice(0, this.skids.length - SKID_CAP);
   }

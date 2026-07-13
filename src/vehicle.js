@@ -81,7 +81,9 @@ export const DEFAULTS = {
   bodyModelDX: 0, // fore/aft shift of the mesh (m, + = forward)
   bodyModelDZ: 0, // vertical shift of the mesh (m, + = up)
   bodyModelScale: 1, // uniform scale trim on the fitted mesh
-  skidOpacity: 0.4, // cosmetic: darkness of skid-mark rubber (renderer.js); 0 = invisible, 1 = solid black
+  // Cosmetic deposition scale: renderer maps 50% here to 5% alpha per stamp,
+  // allowing overlapping contact patches to build darkness progressively.
+  skidOpacity: 0.5,
   latXferDistF: 0.5, // front share of lateral (side-to-side) load transfer -- the roll-couple
   // distribution. 0.5 = even (legacy); >0.5 loads the front more -> understeer; <0.5 -> oversteer.
   // (Used by the RigidChassis; SprungChassis uses rollStiffFrac below.)
