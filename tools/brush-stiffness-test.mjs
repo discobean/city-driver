@@ -73,7 +73,8 @@ for (const type of TYRE_TYPES) {
 {
   const t = new Tyre("sport"), N0 = t.ratedLoad;
   let worstAxle = 0, worstSingle = 0;
-  const stiffness = (load, Rc) => { t.treadCrownRadius = Rc; return t.brushStiffnesses(load, geom(t, load)).lateral; };
+  const refWidth = t.contactPatch(N0).width;
+  const stiffness = (load, Rc) => { t.treadCrownRatio = Rc / refWidth; return t.brushStiffnesses(load, geom(t, load)).lateral; };
   for (let j = 0; j <= 50; j++) {
     const lambda = 0.5 + j / 100; // 0.5..1.0; mate carries 1.5..1.0
     const low = lambda * N0, high = (2 - lambda) * N0;
@@ -84,6 +85,34 @@ for (const type of TYRE_TYPES) {
   }
   ok(worstAxle < 0.05,
     `R_c 0.22→1.0 m sensitivity after yaw: axle ≤${(100 * worstAxle).toFixed(1)}% over 0.5/1.5× transfer (single light tyre ≤${(100 * worstSingle).toFixed(1)}%)`);
+}
+
+// Crown PROFILE scales with the fitted tread. The 225 reference remains exactly
+// 0.22 m, while wider/narrower geometrically-similar tyres no longer share that
+// absolute radius. At equal load and pressure this must make the wide footprint
+// wider and shorter, with exactly the same pressure-requested area.
+{
+  const ref = new Tyre("sport"), N = 4000;
+  const narrow = new Tyre("sport"); narrow.applySize("205/55R16 91", 7);
+  const wide = new Tyre("sport"); wide.applySize("335/30R20 108", 12);
+  const pr = ref.brushContactPatch(N, geom(ref, N));
+  const pn = narrow.brushContactPatch(N, geom(narrow, N));
+  const pw = wide.brushContactPatch(N, geom(wide, N));
+  ok(near(pr.treadCrownRadius, 0.22) && pw.treadCrownRadius > pr.treadCrownRadius && pr.treadCrownRadius > pn.treadCrownRadius,
+    `size-aware crown: 205/225/335 radii ${(pn.treadCrownRadius * 1000).toFixed(0)}/${(pr.treadCrownRadius * 1000).toFixed(0)}/${(pw.treadCrownRadius * 1000).toFixed(0)} mm`);
+  ok(pw.width > pn.width && pw.length < pn.length && near(pw.area, pn.area),
+    `equal-load footprint responds to width: 205 ${Math.round(pn.width * 1000)}x${Math.round(pn.length * 1000)} mm → 335 ${Math.round(pw.width * 1000)}x${Math.round(pw.length * 1000)} mm`);
+}
+
+// Persistence retires the absolute parameter but migrates an old save without
+// changing its effective crown at the saved fitted width.
+{
+  const t = new Tyre("sport"); t.applySize("335/30R20 108", 12);
+  t.restore({ width: t.width, treadCrownRadius: 0.22 });
+  const saved = t.serialize();
+  ok(near(t.treadCrownRatio * t.contactPatch(4000).width, 0.22) &&
+      "treadCrownRatio" in saved && !("treadCrownRadius" in saved),
+    "legacy absolute crown save migrates once; persistence stores only the scale-aware profile");
 }
 
 // The derived peak must reproduce the requested initial stiffness through the actual curve
@@ -132,7 +161,7 @@ for (const type of TYRE_TYPES) {
 // Both min() engagements are continuous in force-relevant stiffness: probe immediately around
 // the analytically-known crown cap and the numerically-found longitudinal chord crossing.
 {
-  const t = new Tyre("sport"), w = t.contactPatch(t.ratedLoad).width, Rc = t.treadCrownRadius;
+  const t = new Tyre("sport"), w = t.contactPatch(t.ratedLoad).width, Rc = t.treadCrownRatio * w;
   const dCap = Rc - Math.sqrt(Rc * Rc - (w / 2) ** 2);
   const nCap = dCap * RATE;
   let lo = t.ratedLoad, hi = 8 * t.ratedLoad;
@@ -168,9 +197,9 @@ for (const type of TYRE_TYPES) {
   try { t.brushStiffnesses(NaN); } catch { badLoad = true; }
   t.treadShearStiffness = 0;
   try { t.brushStiffnesses(1000); } catch { badKt = true; }
-  t.treadShearStiffness = 1e8; t.treadCrownRadius = 0;
+  t.treadShearStiffness = 1e8; t.treadCrownRatio = 0;
   try { t.brushContactPatch(1000, geom(t, 1000)); } catch { badCrown = true; }
-  t.treadCrownRadius = 0.22;
+  t.treadCrownRatio = 0.22 / t.contactPatch(t.ratedLoad).width;
   try { t.brushContactPatch(1000); } catch { missingGeometry = true; }
   t.beltYawStiffness = 0;
   try { t.brushStiffnesses(0, geom(t, 0)); } catch { badYaw = true; }

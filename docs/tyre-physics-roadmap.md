@@ -2,7 +2,7 @@
 
 Goal: replace empirical shortcuts in the tyre/wheel model with behaviour that
 **emerges** from measurable physical inputs (size placard, load index, inflation
-pressure, component masses, tread shear stiffness, tread crown radius and carcass/belt stiffness). Everything builds on the tyre's
+pressure, component masses, tread shear stiffness, dimensionless tread-crown profile and carcass/belt stiffness). Everything builds on the tyre's
 physical identity; camber, grip and radius effects then fall out of the
 contact-patch model instead of being tuned in.
 
@@ -147,6 +147,9 @@ Tests: `radius-test.mjs`, `radius-wire-test.mjs`.
   geometric crown-width law and an independent Stage-4 chord length bound.
   It consumes the exact per-wheel live spring geometry; there is no second
   `N/k` reconstruction in the force path.
+- Crown construction is stored as `R_c / treadWidth`, not one absolute radius
+  shared by every size. The fitted width therefore scales the crown geometry;
+  the former radii are preserved exactly on the 225 mm reference tyre.
 - Raw tread stiffness is `C_t = 2·k_t·w·a²`. Sport `k_t` is physically anchored
   at `G/d ≈ 125 MN/m³`; the other compound anchors remain plausible
   construction estimates pending explicit modulus/tread-depth measurements.
@@ -215,7 +218,7 @@ Built last because it consumes the unified patch outputs from everything above.
   Combined grip is a circular rubber capacity; directional response differences
   emerge from the derived longitudinal and yaw-softened lateral stiffnesses.
 - Compound identity reduces to measurable rubber/construction properties:
-  μ, tread shear stiffness, tread crown radius, belt yaw stiffness,
+  μ, tread shear stiffness, tread crown profile, belt yaw stiffness,
   translational carcass rates and `loadSens`.
 
 ---

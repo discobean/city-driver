@@ -233,7 +233,7 @@ const REF_CORNER_VERTICAL_RATE = 250e3; // default car reference used only to id
 // Allocate the pressure-requested area using a geometric transverse intersection width, then
 // apply the independent longitudinal chord as a validity ceiling. If that ceiling binds, area
 // becomes geometry-limited and mean pressure rises so load conservation remains exact.
-function boundedBrushFootprint({ load, tyreCount, membranePatch, rollingGeometry, treadCrownRadius }) {
+function boundedBrushFootprint({ load, tyreCount, membranePatch, rollingGeometry, treadCrownRatio }) {
   const perTyreLoad = load / tyreCount;
   if (!(perTyreLoad > LOAD_EPSILON)) {
     return { area: 0, width: 0, length: 0, pressure: 0, pressureRequestedArea: 0, geometryLimited: false, longitudinalBound: 0, transverseBound: 0 };
@@ -242,9 +242,14 @@ function boundedBrushFootprint({ load, tyreCount, membranePatch, rollingGeometry
     throw new RangeError("rolling geometry with finite deflection and rollingContactHalfChord is required");
   }
   const longitudinalBound = Math.max(0, 2 * rollingGeometry.rollingContactHalfChord);
-  if (!Number.isFinite(treadCrownRadius) || !(treadCrownRadius > 0)) {
-    throw new RangeError(`tread crown radius must be finite and > 0, got ${treadCrownRadius}`);
+  if (!Number.isFinite(treadCrownRatio) || !(treadCrownRatio >= 0.5)) {
+    throw new RangeError(`tread crown radius/tread width must be finite and >= 0.5, got ${treadCrownRatio}`);
   }
+  // Crown geometry belongs to the fitted tread, not to the rubber compound in
+  // absolute metres. Preserve the construction's dimensionless profile R_c/w:
+  // geometrically similar wider tyres therefore have proportionally larger,
+  // flatter absolute crown radii instead of every sport tyre inheriting 0.22 m.
+  const treadCrownRadius = treadCrownRatio * membranePatch.width;
   const crownDeflection = clamp(rollingGeometry.deflection, 0, treadCrownRadius);
   const transverseBound = Math.min(membranePatch.width,
     2 * Math.sqrt(Math.max(0, 2 * treadCrownRadius * crownDeflection - crownDeflection ** 2)));
@@ -261,6 +266,7 @@ function boundedBrushFootprint({ load, tyreCount, membranePatch, rollingGeometry
     pressureRequestedArea: membranePatch.area,
     geometryLimited: requestedLength > longitudinalBound,
     widthCapped: transverseBound === membranePatch.width,
+    treadCrownRadius,
     requestedLength,
     longitudinalBound, transverseBound,
   };
@@ -283,9 +289,11 @@ const stage11InputsFromPhysicalTread = (grip, legacyCornering, treadShearStiffne
   };
 };
 
-// `treadCrownRadius` (m) is the measurable transverse curvature radius of the unloaded
-// tread face. The initial compound values are construction-class engineering estimates;
-// they are explicit (UI/persistence-visible) pending per-tyre profile measurements.
+// `treadCrownRatio = R_c / treadWidth` is the dimensionless transverse profile of the
+// unloaded tread face. Unlike the former absolute radius, it scales with fitted width:
+// a geometrically similar 335 mm tyre cannot silently retain a 225 tyre's 0.22 m crown.
+// Values preserve the former estimates exactly on the 225 mm reference tyre and remain
+// explicit (UI/persistence-visible) pending measured per-construction mould profiles.
 // `beltYawStiffness` (N*m/rad) is the belt/carcass rotational stiffness about the vertical
 // axis. It is identified from the old lateral reference derivative after k_t and derived
 // reference trail are fixed; it awaits direct construction measurement rather than further
@@ -304,11 +312,11 @@ const stage11InputsFromPhysicalTread = (grip, legacyCornering, treadShearStiffne
 // It must not be conflated with the width-tilt rate above: both are carcass modes,
 // but a radial pressure sweep and a camber footprint test measure different DOFs.
 export const TYRE_TYPES = [ // final two helper args are legacy sigma_lat/sigma_long provenance (m)
-  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, ...stage11InputsFromPhysicalTread(1.12, 17, 125e6, 0.55, 0.35), treadCrownRadius: 0.22, damp: 0.4, loadSens: 0.15, carcassVerticalRate: 135e3, carcassRadialRate: 135e3, inflationVerticalFactor: inflationFactorFromReference(135e3) }, // legacy trail 32 mm; summer performance
-  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.95, 14, 87.5e6, 0.65, 0.42), treadCrownRadius: 0.20, damp: 0.4, loadSens: 0.12, carcassVerticalRate: 95e3, carcassRadialRate: 95e3, inflationVerticalFactor: inflationFactorFromReference(95e3) }, // legacy trail 30 mm; all-season road
-  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, ...stage11InputsFromPhysicalTread(1.50, 22, 209.3e6, 0.42, 0.28), treadCrownRadius: 0.30, damp: 0.4, loadSens: 0.22, carcassVerticalRate: 180e3, carcassRadialRate: 180e3, inflationVerticalFactor: inflationFactorFromReference(180e3) }, // legacy trail 36 mm; race slick
-  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, ...stage11InputsFromPhysicalTread(0.95, 12, 84.3e6, 0.60, 0.40), treadCrownRadius: 0.24, damp: 0.4, loadSens: 0.10, carcassVerticalRate: 140e3, carcassRadialRate: 140e3, inflationVerticalFactor: inflationFactorFromReference(140e3) }, // legacy trail 30 mm; hard drift construction
-  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.75, 10, 51.9e6, 0.75, 0.50), treadCrownRadius: 0.22, damp: 0.4, loadSens: 0.08, carcassVerticalRate: 80e3, carcassRadialRate: 80e3, inflationVerticalFactor: inflationFactorFromReference(80e3) }, // legacy trail 26 mm; flexible A/T
+  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, ...stage11InputsFromPhysicalTread(1.12, 17, 125e6, 0.55, 0.35), treadCrownRatio: 0.22 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.15, carcassVerticalRate: 135e3, carcassRadialRate: 135e3, inflationVerticalFactor: inflationFactorFromReference(135e3) }, // legacy R_c=0.22 m @ reference; summer performance
+  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.95, 14, 87.5e6, 0.65, 0.42), treadCrownRatio: 0.20 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.12, carcassVerticalRate: 95e3, carcassRadialRate: 95e3, inflationVerticalFactor: inflationFactorFromReference(95e3) }, // legacy R_c=0.20 m @ reference; all-season road
+  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, ...stage11InputsFromPhysicalTread(1.50, 22, 209.3e6, 0.42, 0.28), treadCrownRatio: 0.30 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.22, carcassVerticalRate: 180e3, carcassRadialRate: 180e3, inflationVerticalFactor: inflationFactorFromReference(180e3) }, // legacy R_c=0.30 m @ reference; race slick
+  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, ...stage11InputsFromPhysicalTread(0.95, 12, 84.3e6, 0.60, 0.40), treadCrownRatio: 0.24 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.10, carcassVerticalRate: 140e3, carcassRadialRate: 140e3, inflationVerticalFactor: inflationFactorFromReference(140e3) }, // legacy R_c=0.24 m @ reference; hard drift construction
+  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.75, 10, 51.9e6, 0.75, 0.50), treadCrownRatio: 0.22 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.08, carcassVerticalRate: 80e3, carcassRadialRate: 80e3, inflationVerticalFactor: inflationFactorFromReference(80e3) }, // legacy R_c=0.22 m @ reference; flexible A/T
 ];
 
 // The sliders a tyre presents to the tuning panel (they target the tyre instance,
@@ -316,7 +324,7 @@ export const TYRE_TYPES = [ // final two helper args are legacy sigma_lat/sigma_
 const TYRE_CONTROLS = [
   { key: "grip", label: "Grip (μ)", min: 0.6, max: 2.5, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "treadShearStiffness", label: "Tread shear stiff.", min: 2e7, max: 3e8, step: 5e6, fmt: (v) => `${(v / 1e6).toFixed(0)} MN/m³` },
-  { key: "treadCrownRadius", label: "Tread crown radius", min: 0.10, max: 0.60, step: 0.01, fmt: (v) => `${(v * 1000).toFixed(0)} mm` },
+  { key: "treadCrownRatio", label: "Crown radius / tread", min: 0.5, max: 4, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "beltYawStiffness", label: "Belt yaw stiff.", min: 1000, max: 40000, step: 500, fmt: (v) => `${(v / 1000).toFixed(1)} kNm/rad` },
   { key: "carcassShearStiffnessLat", label: "Carcass lateral shear", min: 50e3, max: 500e3, step: 10e3, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` },
   { key: "carcassShearStiffnessLong", label: "Carcass long. shear", min: 150e3, max: 1500e3, step: 25e3, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` },
@@ -399,7 +407,7 @@ export class Tyre {
     this.grip = t.grip;
     this.lockGrip = t.lockGrip;
     this.treadShearStiffness = t.treadShearStiffness;
-    this.treadCrownRadius = t.treadCrownRadius;
+    this.treadCrownRatio = t.treadCrownRatio;
     this.beltYawStiffness = t.beltYawStiffness;
     this.carcassShearStiffnessLat = t.carcassShearStiffnessLat;
     this.carcassShearStiffnessLong = t.carcassShearStiffnessLong;
@@ -567,7 +575,7 @@ export class Tyre {
       tyreCount: this.tyreCount,
       membranePatch: this.contactPatch(load),
       rollingGeometry,
-      treadCrownRadius: this.treadCrownRadius,
+      treadCrownRatio: this.treadCrownRatio,
     });
   }
 
@@ -887,7 +895,7 @@ export class Tyre {
     return {
       type: this.type, radius: this.radius, width: this.width, aspectRatio: this.aspectRatio, rimWidth: this.rimWidth,
       grip: this.grip, lockGrip: this.lockGrip,
-      treadShearStiffness: this.treadShearStiffness, treadCrownRadius: this.treadCrownRadius, beltYawStiffness: this.beltYawStiffness,
+      treadShearStiffness: this.treadShearStiffness, treadCrownRatio: this.treadCrownRatio, beltYawStiffness: this.beltYawStiffness,
       carcassShearStiffnessLat: this.carcassShearStiffnessLat, carcassShearStiffnessLong: this.carcassShearStiffnessLong, damp: this.damp,
       loadSens: this.loadSens,
       loadIndex: this._loadIndex, tyreMass: this._tyreMass, rimMass: this._rimMass, hubMass: this._hubMass,
@@ -898,8 +906,13 @@ export class Tyre {
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "treadShearStiffness", "treadCrownRadius", "beltYawStiffness", "carcassShearStiffnessLat", "carcassShearStiffnessLong", "damp", "loadSens", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "carcassRadialRate", "inflationVerticalFactor", "camberGain", "staticCamber"]) {
+    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "treadShearStiffness", "treadCrownRatio", "beltYawStiffness", "carcassShearStiffnessLat", "carcassShearStiffnessLong", "damp", "loadSens", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "carcassRadialRate", "inflationVerticalFactor", "camberGain", "staticCamber"]) {
       if (typeof o[k] === "number") this[k] = o[k];
+    }
+    // One-way migration for pre-ratio saves: preserve the old effective crown
+    // at that saved fitted width, then let subsequent size changes scale it.
+    if (!("treadCrownRatio" in o) && typeof o.treadCrownRadius === "number") {
+      this.treadCrownRatio = o.treadCrownRadius / (PATCH_WIDTH_FRAC * this.width);
     }
     // Authored overrides: null (derive from size) is a legitimate saved value, so copy
     // through when present. loadIndex goes via its setter (clamps); masses are raw.
