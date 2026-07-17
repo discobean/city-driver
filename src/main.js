@@ -722,7 +722,9 @@ window.addEventListener("mousemove", (e) => {
   const dy = e.clientY - orbitY;
   orbitX = e.clientX;
   orbitY = e.clientY;
-  camera.orbitBy(dx * ORBIT_SENS);
+  // Drag RIGHT and the scene swings LEFT on screen (drag left and it swings right) -- the negation is
+  // the whole of that convention; dx>0 is rightward, and that sweep decreases the yaw.
+  camera.orbitBy(-dx * ORBIT_SENS);
   // Drag DOWN to raise the camera (more overhead); drag UP to lower it into an oblique/chase angle.
   // (dy>0 is downward, and raising the camera increases the tilt.)
   camera.tiltBy(dy * TILT_SENS);

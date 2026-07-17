@@ -108,7 +108,10 @@ const SYSTEMS = [
 ];
 
 const TYRE_CODE = { sport: "SPT", touring: "TUR", slick: "SLK", drift: "DRF", offroad: "ORD" };
-const CORNER = ["Front-left", "Front-right", "Rear-left", "Rear-right"];
+// Indexed by WHEEL INDEX, named for the side that wheel is really on (+y = the car's right; see the sx()
+// note in schematicSVG). Deliberately the mirror of the FL/FR/RL/RR constants in vehicle.js, which name
+// the same indices by the opposite side -- those are internal labels, these are what the driver sees.
+const CORNER = ["Front-right", "Front-left", "Rear-right", "Rear-left"];
 
 const STORAGE_KEY = "city-driver-tweaks"; // scalar values
 const MODES_KEY = "city-driver-modes"; // selected modules + per-corner tyres
@@ -609,14 +612,20 @@ export function createTweakPanel(vehicle, audio) {
     const halfLen = Math.max(c.cgToFront, c.cgToRear, ...L.wheels.map((w) => Math.abs(w.pos[0]))) || 1;
     const halfWid = Math.max(c.halfWidth, ...L.wheels.map((w) => Math.abs(w.pos[1]))) || 1;
     const k = Math.min((VW / 2 - M) / halfWid, (VH / 2 - M) / halfLen); // px per metre
-    const sx = (py) => CX - k * py; // +y body (LEFT) -> left on screen
+    // Body +y is the car's RIGHT as the world actually renders it: the game draws +y screen-DOWN (the
+    // GL scene's y-mirror) and heading 0 faces screen-RIGHT, which puts +y on the car's right-hand side.
+    // The physics agrees -- it loads the +y wheels on the outside of a LEFT-hand turn. So in this nose-up
+    // schematic, +y belongs on the RIGHT. (The FL/FR/RL/RR names in vehicle.js/aids.js are mirrored
+    // against this, which is what this diagram used to follow; the names are labels only -- every wheel
+    // INDEX here is the corner you see.)
+    const sx = (py) => CX + k * py; // +y body (the car's RIGHT) -> right on screen
     const sy = (px) => CY - k * px; // +x body (FORWARD) -> up on screen
     const n = (v) => v.toFixed(1);
     const parts = [];
 
     // Body box (rear bumper -> front bumper), the chassis hit-target.
     const bw = k * 2 * c.halfWidth, bh = k * (c.cgToFront + c.cgToRear);
-    parts.push(`<rect data-sel='{"kind":"chassis"}' class="tw-chassis" x="${n(sx(c.halfWidth))}" y="${n(sy(c.cgToFront))}" width="${n(bw)}" height="${n(bh)}" rx="${n(Math.min(16, bw * 0.22))}"/>`);
+    parts.push(`<rect data-sel='{"kind":"chassis"}' class="tw-chassis" x="${n(sx(-c.halfWidth))}" y="${n(sy(c.cgToFront))}" width="${n(bw)}" height="${n(bh)}" rx="${n(Math.min(16, bw * 0.22))}"/>`);
     // Nose marker at the front bumper.
     const ny = sy(c.cgToFront);
     parts.push(`<path class="tw-nose" d="M${n(CX - 9)} ${n(ny + 1)} L${n(CX + 9)} ${n(ny + 1)} L${n(CX)} ${n(ny - 11)} Z"/>`);

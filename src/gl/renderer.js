@@ -687,7 +687,11 @@ export class GLRenderer {
     const dist = (cam.viewH / 2 / cam.scale) / Math.tan((PERSP_FOV * Math.PI) / 360);
     c.fov = PERSP_FOV;
     c.aspect = cam.viewW / cam.viewH;
-    c.near = Math.max(1, dist * 0.08);
+    // Near tracks the eye distance so a close-up doesn't clip the car: at the camera's push-in limit the
+    // eye is about a bumper's width off the bodywork, and a fixed 1 m near ate the whole body (you saw the
+    // rear wheels and nothing between them). The floor is what keeps near/far -- and so depth precision --
+    // bounded when zoomed right in; 0.1 m is far closer than the eye is ever framed.
+    c.near = Math.max(0.1, dist * 0.08);
     c.far = dist + 1800; // just past the fog (uFogFar ~1400) -- a tight range keeps depth precision high
     //                      so the ground/road/decals don't z-fight (the horizon is the fog, not a clip).
     c.position.set(cam.x + dist * Math.cos(el) * dx, -cam.y - dist * Math.cos(el) * dy, dist * Math.sin(el));

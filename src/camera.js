@@ -13,8 +13,18 @@ import { lerp, clamp } from "./utils.js";
 function shortestDelta(a, b) { return Math.atan2(Math.sin(b - a), Math.cos(b - a)); }
 
 const ZOOM_MIN = 0.15; // how far you can pull back (multiplier on the speed-based zoom)
-const ZOOM_MAX = 20; // how far you can push in (this is the wheel-zoom cap; the chase cams multiply it by
-//                      FOLLOW_ZOOM on top, so they reach even closer)
+const GARAGE_ZOOM_MAX = 20; // the garage's push-in cap; its framing is already the car's (GARAGE_FILL), so
+//                             the wheel just scales that and a plain multiplier is the honest limit.
+// On track the push-in limit is NOT a multiplier -- see TRACK_FILL. It can't be: top mode applies the zoom
+// at 1x and the chase cams at FOLLOW_ZOOM, so any one number is either short of the car in top or well
+// inside it in chase (20 used to put the chase eye through the bodywork, framing the rear wheels).
+
+// Closest approach, framed by the CAR rather than a magic multiplier: at full push-in the car's own length
+// spans this fraction of the viewport WIDTH -- i.e. you zoom in until its ends are the frame, and no
+// further. Same limit in every non-garage mode, and it scales per car (a Veyron stops further out than a
+// kei car). Just under 1 so the near end stays off the near plane: at full width the eye sits ~at the
+// bumper, and there'd be nothing left to draw.
+const TRACK_FILL = 0.9;
 
 // Look-ahead: at full lead the car sits this fraction of the visible half-view
 // off-centre, toward the trailing edge, so you see more of where you're going.
@@ -24,9 +34,11 @@ const LEAD_SPEED = 22; // m/s (~80 km/h) at which the look-ahead saturates
 // Tilt (elevation of the camera above the ground). TOPDOWN = straight down, the
 // only value Tier 1 uses; the projection math below already foreshortens the
 // ground and lifts height as tilt drops, so Tier 2 just needs to drive viewTilt
-// between TILT_MIN (a low, oblique "hero" angle) and TOPDOWN via a vertical drag.
+// between TILT_MIN (a ground-level "hero" angle) and TOPDOWN via a vertical drag.
 const TILT_TOPDOWN = Math.PI / 2;
-const TILT_MIN = 0.44; // ~25 deg above the ground; below this there's no sky to draw
+const TILT_MIN = 0.05; // ~3 deg above the ground -- a ground-level "on the tarmac" view. Matches the
+//                        garage floor: the eye is at dist*sin(tilt), so this just puts it near z=0
+//                        rather than through it; the fog is the horizon, so there's nothing to clip.
 
 // Follow ("chase") camera: a low view that swings BEHIND the car and looks the way it's pointing, so
 // you drive into the screen. It just auto-drives the same orbit yaw + tilt the manual view uses, eased
@@ -66,6 +78,9 @@ export class Camera {
     this.y = 0;
     this.scale = PX_PER_M; // pixels per meter (effective zoom)
     this.zoom = 1; // user zoom multiplier (mouse wheel), on top of the speed auto-zoom
+    this._zoomMax = GARAGE_ZOOM_MAX; // push-in cap; update() re-solves it each frame for the live mode
+    //                                  (on track it's framed by the car -- TRACK_FILL). Seeded with the
+    //                                  garage's plain cap so a wheel event before the first update is sane.
     this.viewW = 1;
     this.viewH = 1;
     this._leadX = 0; // smoothed look-ahead offset (m), eased so turns swing gently
@@ -91,9 +106,15 @@ export class Camera {
                            // then holds the grabbed scale + framing instead of the usual overhead ones.
   }
 
-  // Multiply the manual zoom (factor > 1 zooms in), clamped to a sane range.
+  // The car's overall length (m), the yardstick both the garage framing and the push-in limit measure by.
+  _carLen(vehicle) {
+    return (vehicle.cfg && vehicle.cfg.cgToFront + vehicle.cfg.cgToRear) || 4.4;
+  }
+
+  // Multiply the manual zoom (factor > 1 zooms in), clamped to a sane range. The push-in end is _zoomMax,
+  // which update() sets for the live mode/window/car (see TRACK_FILL).
   zoomBy(factor) {
-    this.zoom = clamp(this.zoom * factor, ZOOM_MIN, ZOOM_MAX);
+    this.zoom = clamp(this.zoom * factor, ZOOM_MIN, this._zoomMax);
   }
 
   // Grabbing the view (right-drag) always orbits in TOP mode. If you grab while in a chase cam, the
@@ -109,6 +130,9 @@ export class Camera {
     this._manualTilt = this.viewTilt; // exact current tilt -- no lift
     this._grabOffsetY = this.frameOffsetY; // hold the chase framing so the car doesn't jump to centre
     this.zoom *= FOLLOW_ZOOM;          // chase sat FOLLOW_ZOOM closer; cancel it so the scale is unchanged
+    this._zoomMax *= FOLLOW_ZOOM;      // the push-in limit is a SCALE, so it rides the same bump -- else a
+    //                                    wheel notch landing before the next update() would clamp the
+    //                                    just-bumped zoom against the chase cap and yank the view out 10x
     this._grabbed = true;
   }
 
@@ -117,6 +141,7 @@ export class Camera {
   _leaveGrab() {
     if (!this._grabbed) return;
     this.zoom /= FOLLOW_ZOOM;
+    this._zoomMax /= FOLLOW_ZOOM; // stays with the zoom it caps (see _grabToTop)
     this._grabbed = false;
   }
 
@@ -215,11 +240,20 @@ export class Camera {
     let targetScale;
     if (this.mode === "garage") {
       // Frame by the car's own length so it fills GARAGE_FILL of the width at any window aspect.
-      const carLen = (vehicle.cfg && vehicle.cfg.cgToFront + vehicle.cfg.cgToRear) || 4.4;
-      targetScale = ((this.viewW * GARAGE_FILL) / carLen) * this.zoom;
+      this._zoomMax = GARAGE_ZOOM_MAX;
+      targetScale = ((this.viewW * GARAGE_FILL) / this._carLen(vehicle)) * this.zoom;
     } else {
       const zoomFactor = this.mode === "top" ? 1 : FOLLOW_ZOOM;
-      targetScale = PX_PER_M * lerp(1.0, 0.72, speedT) * this.zoom * zoomFactor;
+      const perZoom = PX_PER_M * lerp(1.0, 0.72, speedT) * zoomFactor; // scale per unit of manual zoom
+      // Push-in stops when the car's ends are the frame (TRACK_FILL). Back-solve that limit into the
+      // MANUAL zoom and clamp THERE rather than clamping targetScale: clamping the scale would let the
+      // wheel keep winding this.zoom up past the limit, and you'd then scroll back a long dead stretch
+      // before the view moved. Speed widens the limit (the speed zoom-out already pulled the car in).
+      this._zoomMax = (this.viewW * TRACK_FILL) / this._carLen(vehicle) / perZoom;
+      // The cap outranks the pull-back floor: on a viewport too narrow to hold the car even at ZOOM_MIN
+      // the two bounds cross, and the car -- not a zoom preference -- is what has to fit.
+      this.zoom = clamp(this.zoom, Math.min(ZOOM_MIN, this._zoomMax), this._zoomMax);
+      targetScale = perZoom * this.zoom;
     }
 
     // Where to centre relative to the car. TOP view: a velocity look-ahead pushes the car toward the

@@ -75,6 +75,8 @@ function defaultHubMass({ width, radius, aspectRatio }) { return HUB_PER_RIMDIA 
 // construction-dependent) later WITHOUT a silent hidden constant -- it will matter
 // once relaxation length is tied to patch length (an over-long patch -> over-long sigma).
 const P_ATM = 101325; // Pa, standard atmosphere (gauge -> absolute)
+const PA_PER_PSI = 6894.757; // exact-enough lbf/in^2 -> Pa; pressure is stored in Pa and only DISPLAYED in psi
+const PSI = (pa) => pa / PA_PER_PSI;
 const DEFAULT_PRESSURE_PA = 230000; // Pa gauge (~2.3 bar): a sane car cold placard pressure
 // Effective contact WIDTH as a fraction of section width. The tread that actually
 // touches is narrower than the nominal section (rounded crown + shoulders). This is a
@@ -331,7 +333,10 @@ const TYRE_CONTROLS = [
   { key: "lockGrip", label: "Sliding grip", min: 0.2, max: 0.95, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "loadSens", label: "Load sens.", min: 0, max: 0.4, step: 0.01, fmt: (v) => v.toFixed(2) },
   { key: "loadIndex", label: "Load index", min: 60, max: 160, step: 1, fmt: (v) => `${Math.round(v)} (${loadIndexToKg(v)} kg)` }, // ISO load index -> rated load; range spans a city car (LI 60) to a truck (LI 160), so no fitted tyre pins the control
-  { key: "pressureColdPa", label: "Tyre pressure", min: 120000, max: 900000, step: 5000, geom: true, fmt: (v) => `${(v / 1000).toFixed(0)} kPa (${(v / 1e5).toFixed(1)} bar)` },
+  // min 0 = fully flat: the ring law keeps a finite rate on the structural intercept and the patch goes
+  // geometry-limited (see verticalRate/boundedBrushFootprint), so a deflated tyre is a state you can drive
+  // on, not a divide-by-zero. Step stays 5 kPa, which keeps the bar readout round.
+  { key: "pressureColdPa", label: "Tyre pressure", min: 0, max: 900000, step: 5000, geom: true, fmt: (v) => `${PSI(v).toFixed(1)} psi (${(v / 1e5).toFixed(2)} bar)` },
   { key: "inflationVerticalFactor", label: "Inflation rate slope", min: 0.2, max: 2.5, step: 0.05, geom: true, fmt: (v) => v.toFixed(2) },
   { key: "carcassRadialRate", label: "Carcass radial rate", min: 20e3, max: 800e3, step: 10e3, geom: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` },
   { key: "camberGain", label: "Camber gain", min: 0, max: 1.2, step: 0.05, fmt: (v) => v.toFixed(2) },
@@ -533,8 +538,12 @@ export class Tyre {
     if (!Number.isFinite(this.inflationVerticalFactor) || !(this.inflationVerticalFactor > 0)) {
       throw new RangeError(`inflation vertical factor must be finite and > 0, got ${this.inflationVerticalFactor}`);
     }
-    if (!Number.isFinite(this.pressureColdPa) || !(this.pressureColdPa > 0)) {
-      throw new RangeError(`cold gauge pressure must be finite and > 0, got ${this.pressureColdPa}`);
+    // ZERO gauge is a legitimate state -- a flat tyre, carrying its load on the carcass alone. The ring
+    // law above is written for exactly that: the pressure term vanishes and the positive zero-pressure
+    // structural intercept remains, so Kz stays finite and > 0. Only a NEGATIVE gauge is unphysical here
+    // (the carcass would be sucked in, which this membrane model does not describe).
+    if (!Number.isFinite(this.pressureColdPa) || !(this.pressureColdPa >= 0)) {
+      throw new RangeError(`cold gauge pressure must be finite and >= 0, got ${this.pressureColdPa}`);
     }
     return this.tyreCount * (this.carcassRadialRate
       + this.inflationVerticalFactor * this.pressureColdPa * 2 * this.radius);
