@@ -90,8 +90,8 @@ function set(v, over, modes, gbKey) {
   v.resetTyreSize("rear");
   const wh = modes.wheels;
   if (wh) {
-    if (wh.front) { v.setTyreSize("front", wh.front.size, wh.front.rimWidth); if (wh.front.offset != null) v.cfg.frontOffset = wh.front.offset; if (wh.front.masses) v.setTyreComponentMasses("front", wh.front.masses); if (wh.front.pressure != null) v.setTyrePressure("front", wh.front.pressure); if (wh.front.count != null) v.setTyreCount("front", wh.front.count); if (wh.front.carcassRate != null) v.setTyreCarcassRate("front", wh.front.carcassRate); if (wh.front.radialRate != null) v.setTyreRadialRate("front", wh.front.radialRate); if (wh.front.beltRate != null) v.setTyreBeltRate("front", wh.front.beltRate); }
-    if (wh.rear)  { v.setTyreSize("rear",  wh.rear.size,  wh.rear.rimWidth);  if (wh.rear.offset  != null) v.cfg.rearOffset  = wh.rear.offset;  if (wh.rear.masses)  v.setTyreComponentMasses("rear",  wh.rear.masses);  if (wh.rear.pressure  != null) v.setTyrePressure("rear",  wh.rear.pressure);  if (wh.rear.count  != null) v.setTyreCount("rear",  wh.rear.count); if (wh.rear.carcassRate != null) v.setTyreCarcassRate("rear", wh.rear.carcassRate); if (wh.rear.radialRate != null) v.setTyreRadialRate("rear", wh.rear.radialRate); if (wh.rear.beltRate != null) v.setTyreBeltRate("rear", wh.rear.beltRate); }
+    if (wh.front) { v.setTyreSize("front", wh.front.size, wh.front.rimWidth); if (wh.front.offset != null) v.cfg.frontOffset = wh.front.offset; if (wh.front.masses) v.setTyreComponentMasses("front", wh.front.masses); if (wh.front.pressure != null) v.setTyrePressure("front", wh.front.pressure); if (wh.front.count != null) v.setTyreCount("front", wh.front.count); if (wh.front.carcassRate != null) v.setTyreCarcassRate("front", wh.front.carcassRate); if (wh.front.radialRate != null) v.setTyreRadialRate("front", wh.front.radialRate); if (wh.front.beltRate != null) v.setTyreBeltRate("front", wh.front.beltRate); if (wh.front.crownRatio != null) v.setTyreCrownRatio("front", wh.front.crownRatio); }
+    if (wh.rear)  { v.setTyreSize("rear",  wh.rear.size,  wh.rear.rimWidth);  if (wh.rear.offset  != null) v.cfg.rearOffset  = wh.rear.offset;  if (wh.rear.masses)  v.setTyreComponentMasses("rear",  wh.rear.masses);  if (wh.rear.pressure  != null) v.setTyrePressure("rear",  wh.rear.pressure);  if (wh.rear.count  != null) v.setTyreCount("rear",  wh.rear.count); if (wh.rear.carcassRate != null) v.setTyreCarcassRate("rear", wh.rear.carcassRate); if (wh.rear.radialRate != null) v.setTyreRadialRate("rear", wh.rear.radialRate); if (wh.rear.beltRate != null) v.setTyreBeltRate("rear", wh.rear.beltRate); if (wh.rear.crownRatio != null) v.setTyreCrownRatio("rear", wh.rear.crownRatio); }
   }
   v.relayout(); // recompile layout (now carrying the fitted radii) + driveline + chassis + inertia + static loads
 }
@@ -220,7 +220,7 @@ const INLINE_PRESETS = [
       rollGradient: 0.061, rollStiffFrac: 0.46, // soft, lots of body lean (~3.5 deg/g)
       brakeTorque: 2200, ebrakeTorque: 900, brakeBias: 0.58, maxSteer: 0.66, steerSpeed: 2.6, steeringRatio: 18, // tiny drums, slow unassisted rack
       // No driver aids: a 1973-2000 economy car had NO ABS / TC / ESC (all stay 0).
-    }, { powerplant: "engine", gearbox: "manual", drive: "RWD", tyre: "touring", wheels: { front: { size: "135/70R12 62", rimWidth: 4, offset: 30, carcassRate: 30e3, radialRate: 30e3, beltRate: 35.87e3 }, rear: { size: "135/70R12 62", rimWidth: 4, offset: 30, carcassRate: 30e3, radialRate: 30e3, beltRate: 35.87e3 } } }) }, // skinny economy tyres, not performance rubber
+    }, { powerplant: "engine", gearbox: "manual", drive: "RWD", tyre: "touring", wheels: { front: { size: "135/70R12 62", rimWidth: 4, offset: 30, carcassRate: 30e3, radialRate: 30e3, beltRate: 36.85e3, crownRatio: 2.0654 }, rear: { size: "135/70R12 62", rimWidth: 4, offset: 30, carcassRate: 30e3, radialRate: 30e3, beltRate: 36.85e3, crownRatio: 2.0654 } } }) }, // skinny economy tyres, not performance rubber
 
   // Body-on-frame off-roader: heavy, TALL CG (tip-prone), big V8, AWD.
   { name: "g63", label: "Mercedes-AMG G63", apply: (v) => set(v, {
@@ -281,8 +281,8 @@ const INLINE_PRESETS = [
         // Commercial tyres run ~8 bar cold vs a car's ~2.3 (small stiff patch under the axle load).
         // The rear is a DUAL (two tyres per corner sharing the drive-axle load) -> count 2. A high-ply
         // truck carcass is far stiffer than the touring-compound default -> carcassRate ~450 kN/m.
-        wheels: { front: { size: "275/70R22.5 148", rimWidth: 9, offset: 120, masses: { tyre: 55, rim: 45, hub: 40 }, pressure: 800000, carcassRate: 450e3, radialRate: 450e3, beltRate: 683.14e3 },
-                  rear:  { size: "275/70R22.5 148", rimWidth: 9, offset: 120, masses: { tyre: 55, rim: 45, hub: 40 }, pressure: 800000, count: 2, carcassRate: 450e3, radialRate: 450e3, beltRate: 683.14e3 } } }) }, // commercial bus tyres, low grip
+        wheels: { front: { size: "275/70R22.5 148", rimWidth: 9, offset: 120, masses: { tyre: 55, rim: 45, hub: 40 }, pressure: 800000, carcassRate: 450e3, radialRate: 450e3, beltRate: 727.80e3, crownRatio: 2.2311 },
+                  rear:  { size: "275/70R22.5 148", rimWidth: 9, offset: 120, masses: { tyre: 55, rim: 45, hub: 40 }, pressure: 800000, count: 2, carcassRate: 450e3, radialRate: 450e3, beltRate: 727.80e3, crownRatio: 2.2311 } } }) }, // commercial bus tyres, low grip
 
   // 1995 Mazda RX-7 FD: 13B-REW twin-rotor sequential twin-turbo -- modest torque, revs to 8000, a
   // LIGHT flywheel (snappy rotary pickup), near 50/50 front-mid layout (low polar moment + low CG), RWD.

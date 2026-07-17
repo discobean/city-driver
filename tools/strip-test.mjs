@@ -59,10 +59,12 @@ const strips = (tyre, args, rate = tyre._stripTestRate ?? 250e3) => {
 }
 
 // 6b) a LIFTED strip reports zero contact area + zero pressure (nominalArea kept separate),
-//     so downstream pressure/capacity code can't treat a lifted cell as real contact.
+//     so downstream pressure/capacity code can't treat a lifted cell as real contact. (Stage 12: the
+//     belt-model reference patch is narrower, so a shoulder lifts at a larger camber than before --
+//     the tilt moment arm is smaller. 45deg here where 30deg sufficed with the old full-width patch.)
 {
   const { tyre, rate, load } = rig("golf_gti");
-  const s = strips(tyre, { load, camber: 30 * DEG });
+  const s = strips(tyre, { load, camber: 45 * DEG });
   const lifted = s.strips.filter((x) => x.load === 0);
   const contradictory = lifted.some((x) => x.area !== 0 || x.pressure !== 0);
   const nominalKept = s.strips.every((x) => x.nominalArea > 0);

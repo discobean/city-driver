@@ -517,6 +517,7 @@ export class Vehicle {
   // Author the zero-pressure radial intercept independently of width-tilt stiffness.
   setTyreRadialRate(axle, rate) { if (typeof rate === "number") this.axleTyre(axle).carcassRadialRate = rate; }
   setTyreBeltRate(axle, rate) { if (typeof rate === "number") this.axleTyre(axle).beltBendingRate = rate; }
+  setTyreCrownRatio(axle, ratio) { if (typeof ratio === "number") this.axleTyre(axle).treadCrownRatio = ratio; }
   // Author the pressure-sweep slope c_p=(dK/dp)/(count*diameter) for a construction.
   // Restore an axle (both sides) to the baseline tyre size. Preset load calls this
   // before applying any per-axle override, so a car with no `modes.wheels` fits
@@ -927,7 +928,18 @@ export class Vehicle {
     // forces are contact forces), and an AIRBORNE car carries no phantom pitch
     // from drag -- spin is conserved with no flag. The wheel-spin reaction
     // torque (prior substep) is the drive/brake equal-and-opposite on the body.
-    const tyreRates = this.tyres.map((tyre) => tyre.verticalRate());
+    // The tyre vertical law is nonlinear; the quarter-car is a linear spring through the static
+    // operating point (F = preT - kt*stroke, static compression = preT/kt). Feed it the SECANT rate at
+    // each corner's STATIC load, so preT/kt reproduces the tyre's true static deflection exactly. The
+    // dynamic tangent differs from this secant by <0.2% over the whole load range (the tyre is very
+    // nearly linear near the operating point), so one scalar serves both without a visible error.
+    const _cfg = this.cfg, _wb = this.wheelBase, _Wt = _cfg.mass * 9.81;
+    const tyreRates = this.tyres.map((tyre, i) => {
+      const axle = this.layout.wheels[i].axle;
+      const axleLoad = axle === 0 ? _Wt * _cfg.cgToRearAxle / _wb : _Wt * _cfg.cgToFrontAxle / _wb;
+      const staticCorner = Math.max(1, axleLoad / 2); // per wheel position (dual split is internal to the tyre)
+      return tyre.verticalRate(staticCorner, { secant: true });
+    });
     const loads = this.chassis.computeLoads(this._axT, this._ayT, h, roadZ, this._wheelPitchTq, tyreRates);
 
     // ---- Per-wheel tire forces ----

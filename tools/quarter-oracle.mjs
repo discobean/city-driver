@@ -39,14 +39,16 @@ function quarterChassis(mutate) {
   if (mutate) mutate(v.cfg, v);
   v.setChassis("quarter");
   const compute = v.chassis.computeLoads.bind(v.chassis);
+  // The tyre rate is EMERGENT now (Stage 12), so a chassis oracle that wants a KNOWN tyre stiffness
+  // overrides the rate the wrapper feeds the chassis (v._cornerRates) rather than back-solving a
+  // construction. Absent an override, the wrapper uses the tyre's own secant rate at the corner load.
   v.chassis.computeLoads = (ax, ay, h, roadZ, wheelPitchTorque = 0) =>
-    compute(ax, ay, h, roadZ, wheelPitchTorque, v.tyres.map((t) => t.verticalRate()));
+    compute(ax, ay, h, roadZ, wheelPitchTorque,
+      v._cornerRates ?? v.tyres.map((t) => t.verticalRate()));
   return { ch: v.chassis, cfg: v.cfg };
 }
 function setCornerRate(v, rate) {
-  for (const t of v.tyres) {
-    t.inflationVerticalFactor = (rate / t.tyreCount - t.carcassRadialRate) / (t.pressureColdPa * 2 * t.radius);
-  }
+  v._cornerRates = v.tyres.map(() => rate); // whole-corner rate per wheel, straight into chassis _kt
 }
 
 // Interpolated zero-crossing times of a sampled signal -> mean period -> Hz.
