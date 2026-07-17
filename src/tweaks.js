@@ -329,6 +329,10 @@ export function createTweakPanel(vehicle, audio) {
       markCustom(); // a manual edit means you've left the named preset
       save();
     });
+    // A control that can change a SIBLING's authored value (e.g. the zero-pressure rate bumping belt
+    // bending to keep belt > pair) re-renders the pane on release, so the sibling slider isn't stale.
+    // On 'change' (not 'input') to avoid rebuilding the DOM mid-drag.
+    if (item.pairMember) input.addEventListener("change", () => renderDetail());
     row.append(head, input);
     return row;
   }

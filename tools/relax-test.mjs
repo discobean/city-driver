@@ -3,13 +3,11 @@
 // response used by peaks/trail.
 //
 // STAGE 12 NOTE: the reference relaxation lengths SHIFTED from their legacy values (sport was
-// 0.55/0.35, now ~0.44/0.25). The brush stiffness -> sigma provenance (carcassShearStiffnessLat/Long)
-// is still anchored to the OLD single reference patch (REF_PATCH_WIDTH, full section), but each
-// construction's LIVE reference patch is now narrower (the belt carries part of the load structurally,
-// so the air patch is smaller than the old all-air membrane). Re-identifying that provenance against
-// each compound's OWN belt-model reference patch is a KNOWN REMAINING sub-stage. These tests therefore
-// assert the MECHANISM (monotonicities, ordering, dual/floor/stability) plus the measured emergent
-// references, NOT the legacy magnitudes.
+// 0.55/0.35, now ~0.44/0.25) because the belt-model reference patch is narrower than the old all-air
+// membrane (the belt carries part of the load structurally). These emergent lengths are ACCEPTED, not
+// pending: the owner chose to trust k_t + the corrected geometry rather than re-fit the construction
+// to hold the legacy numbers (the slick has no positive re-fit anyway). These tests therefore assert
+// the MECHANISM (monotonicities, ordering, dual/floor/stability) plus the accepted emergent references.
 
 import { Tyre } from "../src/tyre.js";
 import { Vehicle } from "../src/vehicle.js";
@@ -109,5 +107,5 @@ const sig = (t, load) => t.relaxationLengths(load, t.radiusGeometry(load));
   ok(finite, `600-frame launch/brake/corner/handbrake cycle stays finite (aventador, bus, fiat)`);
 }
 
-console.log(failed ? "\nFAIL" : "\nOK  relaxation-length model sane (Stage 12: emergent, provenance re-id pending)");
+console.log(failed ? "\nFAIL" : "\nOK  relaxation-length model sane (Stage 12: emergent, accepted)");
 process.exit(failed ? 1 : 0);

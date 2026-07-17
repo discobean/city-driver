@@ -40,11 +40,16 @@ function quarterChassis(mutate) {
   v.setChassis("quarter");
   const compute = v.chassis.computeLoads.bind(v.chassis);
   // The tyre rate is EMERGENT now (Stage 12), so a chassis oracle that wants a KNOWN tyre stiffness
-  // overrides the rate the wrapper feeds the chassis (v._cornerRates) rather than back-solving a
-  // construction. Absent an override, the wrapper uses the tyre's own secant rate at the corner load.
+  // overrides the rate the wrapper feeds the chassis (v._cornerRates). Absent an override, the wrapper
+  // reproduces PRODUCTION exactly (Vehicle.update): the SECANT rate at each corner's STATIC load, so
+  // the oracle exercises the same system the game does -- not the tangent at rated load.
+  const prodRates = () => {
+    const s = statics(v.cfg); // [FL, FR, RL, RR] static corner loads
+    return v.tyres.map((t, i) => t.verticalRate(Math.max(1, s[i]), { secant: true }));
+  };
   v.chassis.computeLoads = (ax, ay, h, roadZ, wheelPitchTorque = 0) =>
     compute(ax, ay, h, roadZ, wheelPitchTorque,
-      v._cornerRates ?? v.tyres.map((t) => t.verticalRate()),
+      v._cornerRates ?? prodRates(),
       v.tyres.map((t) => t.sidewallClearance),
       v.tyres.map((t) => t.cornerRimRate));
   return { ch: v.chassis, cfg: v.cfg };
@@ -261,6 +266,45 @@ function measureFreq(samples, dt, tStart, tEnd) {
   const decaying = envs.every((p, k) => k === 0 || p < envs[k - 1]);
   check("worst-corner-drop", ok && decaying && envs[envs.length - 1] < 1e-3,
     `finite=${ok}, peak load ${(maxLoad / 1000).toFixed(0)} kN, 5s velocity envelopes [${envs.map((p) => p.toExponential(1)).join(" -> ")}] m/s`);
+}
+
+// ---- 7b. RIM CONTACT pinned (Stage 12) ----------------------------------------
+// The worst-corner drop stays finite + decaying even with the rim spring REMOVED (it asserts only
+// those), so it cannot catch a regression that un-wires the rim. Pin the rim explicitly: a hard drop
+// must load FAR higher WITH the rim than without (proving it engages), and the stiff-dual + 0-psi
+// flat cases the single drop never covers must stay finite and settle.
+{
+  const hardDrop = (preset, { rim = true, psi = 33 } = {}) => {
+    const v = new Vehicle(0, 0, 0); applyPreset(preset, v); v.setChassis("quarter");
+    for (const t of v.tyres) t.pressureColdPa = psi * 6894.757;
+    const s = statics(v.cfg);
+    const rates = v.tyres.map((t, i) => t.verticalRate(Math.max(1, s[i]), { secant: true }));
+    const clr = v.tyres.map((t) => t.sidewallClearance);
+    const rimRate = v.tyres.map((t) => (rim ? t.cornerRimRate : 0));
+    v.chassis.computeLoads(0, 0, H, null, 0, rates, clr, rimRate); // seat at rest
+    v.chassis.vz = -8.0; v.chassis.vzw.fill(-8.0); // hard arrival (~3.3 m) -> bottoms deep onto the rim
+    let maxLoad = 0, finite = true, bottomed = false; const envs = []; let peak = 0;
+    for (let i = 0; i < 480 * 12; i++) {
+      const loads = v.chassis.computeLoads(0, 0, H, null, 0, rates, clr, rimRate);
+      for (const l of loads) { if (!Number.isFinite(l) || l < 0) finite = false; maxLoad = Math.max(maxLoad, l); }
+      for (let w = 0; w < loads.length; w++) if (v.chassis.tyreDeflection(w) > clr[w]) bottomed = true;
+      peak = Math.max(peak, Math.max(Math.abs(v.chassis.vz), ...v.chassis.vzw.map(Math.abs)));
+      if ((i + 1) % (480 * 2) === 0) { envs.push(peak); peak = 0; }
+    }
+    const decayed = envs.every((p, k) => k === 0 || p <= envs[k - 1] + 1e-9) && envs[envs.length - 1] < 1e-2;
+    return { maxLoad, finite, decayed, bottomed };
+  };
+  // A 0-psi flat bottoms DEEPLY (soft belt+sidewall), so without the rim the corner carries little and
+  // with it the near-rigid rim carries most -- the rim's contribution is unmissable.
+  const on = hardDrop("golf_gti", { rim: true, psi: 0 }), off = hardDrop("golf_gti", { rim: false, psi: 0 });
+  check("rim-engages", on.finite && on.bottomed && on.maxLoad > 1.5 * off.maxLoad,
+    `rim engages on a hard drop onto a flat: peak ${(on.maxLoad / 1e3).toFixed(0)} kN with rim vs ${(off.maxLoad / 1e3).toFixed(0)} kN without (rim must dominate a bottoming)`);
+  const flat = hardDrop("golf_gti", { psi: 0 });
+  check("rim-flat-single", flat.finite && flat.decayed && flat.bottomed,
+    `single 0-psi flat hard drop bottoms, stays finite and decays (${(flat.maxLoad / 1e3).toFixed(0)} kN peak)`);
+  const dual = hardDrop("volvo_bus", { psi: 0 });
+  check("rim-flat-dual", dual.finite && dual.decayed && dual.bottomed,
+    `dual 0-psi flat (5 MN/m rim) hard drop bottoms, stays finite and decays (${(dual.maxLoad / 1e3).toFixed(0)} kN peak)`);
 }
 
 // ---- 8. Reduction: stiff tyre + light wheel ==> the compliant chassis ----------

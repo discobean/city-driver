@@ -9,7 +9,9 @@
 //   node tools/replay.mjs --write   force re-baseline ALL scenarios (INTENTIONAL change)
 //   node tools/replay.mjs --check   run physics invariants only (no golden I/O)
 //
-// The DEFAULT scenario is the primary gate -> golden.json (unchanged since Step 0).
+// The DEFAULT scenario is the primary gate -> golden.json. The goldens are a DETERMINISTIC byte
+// oracle (the current implementation reproduces them exactly); they are RE-BASELINED on an intended
+// physics change (last: the Stage 12 belt/sidewall tyre law), not frozen since the project's start.
 // The other scenarios cover the high-risk paths the default trace never touches --
 // the compliant 6-DOF chassis (wheel-lift), slope + ice terrain, and the FWD / AWD
 // drivelines -- each with its own golden file. On TOP of byte-identity, every run

@@ -376,6 +376,9 @@ export class Vehicle {
 
   recompute() {
     const c = this.cfg;
+    // Keep every tyre's vertical construction physical after a panel edit (belt > zero-pressure pair);
+    // a sibling-slider edit can otherwise leave the authored pair invalid (Codex P2).
+    if (this.tyres) for (const t of this.tyres) t.normalizeVerticalPair();
     // Geometry comes from the compiled layout (wheel positions, wheelbase), updated
     // live by relayout() when a dimension changes. mass / dynamicIndex are read live.
     this.wheelBase = this.layout.wheelBase;
