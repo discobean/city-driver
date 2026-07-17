@@ -101,8 +101,162 @@ const STRIP_COUNT = 7; // odd, so there is a centre strip
 // + pressure the model has. This default is a placeholder pending a per-construction
 // pressure-sweep intercept; it only drives the width-strip camber gradient (normalStrips).
 const DEFAULT_CARCASS_RATE = 120e3;
-const inflationFactorFromReference = (structuralRate, totalRate = 250e3) =>
-  (totalRate - structuralRate) / (DEFAULT_PRESSURE_PA * 2 * BASE_RADIUS);
+// Belt bending default, identified from DEFAULT_CARCASS_RATE at the same legacy reference as the
+// compounds (tools/identify-belt.mjs). Only reached by a construction that authors neither.
+const DEFAULT_BELT_RATE = 166.6e3;
+
+// --- Vertical constitutive law: belt flattening and sidewall compression IN SERIES ----------
+// The wheel-centre drop is NOT the belt's flattening, and conflating them was this model's central
+// error. A loaded tyre carries its load through two compliances in SERIES:
+//
+//   delta_b  the belt flattens against the road. This is the ONLY thing that MAKES contact patch.
+//            Air pressure and the belt's own bending stiffness resist it IN PARALLEL:
+//                F = p_patch * A(delta_b) + k_belt * delta_b
+//   delta_c  the sidewall/carcass compresses, carrying the belt bodily toward the hub WITHOUT
+//            flattening it further:
+//                F = k_sidewall * delta_c
+//   delta = delta_b + delta_c                                        [wheel-centre drop]
+//
+// ONE force passes through both, so solving the split gives F(delta) with NO authored stiffness
+// law: the vertical rate is dF/ddelta, an OUTPUT. Width enters where it physically must -- a
+// narrower tyre makes less area per mm of flattening, so it must flatten FURTHER to carry the same
+// load, giving a LONGER patch. That is the behaviour the old model could not express.
+//
+// This replaces the ring law Kz = n*(K_radial + c_p*p*D), whose dimensionless c_p had absorbed
+// width and the sqrt(delta) shape into one constant identified at a single reference: right at
+// placard pressure, width-blind everywhere else. It also repairs the patch geometry, which fed the
+// TOTAL drop into the chord L = 2*sqrt(2*R*d - d^2) as though sidewall squash flattened the belt.
+// That over-read the chord ~5x, collided with the pressure membrane's independently requested
+// area (F/p), and clamped to the chord -- and the clamp is exactly where width dependence died.
+//
+// IDENTIFICATION (two authored constants per construction, exactly as before -- nothing invented):
+//   `carcassRadialRate`  the zero-pressure radial intercept. At p = 0 the air term vanishes and the
+//                        two springs are simply in series, so this field IS
+//                            k_belt*k_sidewall/(k_belt + k_sidewall)
+//                        -- precisely its existing documented meaning. It keeps its authored value,
+//                        and it FIXES k_sidewall once k_belt is known. Live: sidewallFromBelt().
+//   `beltBendingRate`    the belt's own bending stiffness against flattening (N/m). This REPLACES
+//                        the dimensionless `inflationVerticalFactor` (c_p) one-for-one: same count,
+//                        but a physical stiffness instead of a fitted pressure slope.
+//
+// The authored beltBendingRate values were identified ONCE, offline, against the same legacy
+// reference the old c_p used (each construction's own placard size/pressure/rated load and its
+// legacy total corner rate) -- see tools/identify-belt.mjs, which recomputes them from scratch and
+// is the provenance for every number below. That keeps today's cars unmoved at the reference while
+// pressure, width and load now MOVE the rate as physics rather than holding a fitted slope.
+// Identifying offline (rather than re-solving at runtime against a reference operating point) also
+// avoids a subtle trap: re-identifying at the LIVE pressure would pin the rate to its reference at
+// every pressure and silently destroy the pressure sensitivity this whole stage exists to model.
+//
+// KNOWN GAP (deliberate, not a hack): k_belt/k_sidewall are construction constants and do not
+// themselves scale with section width. Width enters through A(delta_b), which is what the patch
+// physics needs; a width-scaling law for the structure awaits a per-construction pressure sweep,
+// exactly as c_p's did.
+const BELT_EPS = 1e-10;       // m -- belt-flattening solve tolerance (sub-nanometre)
+const RATE_PROBE = 1e-6;      // m -- central-difference step for the emergent tangent rate
+
+// Chord of a circle of radius r flattened by d. Pure geometry, no tyre in it.
+function flatChord(d, r) { return 2 * Math.sqrt(Math.max(0, 2 * r * d - d * d)); }
+
+// Contact area of ONE tyre at belt flattening delta_b. Length = belt chord; width = the tread crown
+// arc's intersection with the road, ceilinged by the effective tread width. Both are the same
+// flattened-circle chord, on different radii.
+function beltContactArea(deltaB, g) {
+  if (!(deltaB > 0)) return { area: 0, width: 0, length: 0, widthCapped: false };
+  const length = flatChord(Math.min(deltaB, g.radius), g.radius);
+  const crown = flatChord(Math.min(deltaB, g.treadCrownRadius), g.treadCrownRadius);
+  const widthCapped = crown >= g.contactWidth;
+  const width = Math.min(g.contactWidth, crown);
+  return { area: width * length, width, length, widthCapped };
+}
+
+// Force ONE tyre's belt resists delta_b with: the air over the patch it makes, plus belt bending.
+function beltForce(deltaB, g) {
+  return g.pressurePatch * beltContactArea(deltaB, g).area + g.beltRate * deltaB;
+}
+
+// Split a wheel-centre drop into (belt, sidewall) by equating the series force. beltForce rises with
+// delta_b and the sidewall's k*(delta - delta_b) falls, so the root is unique -- bisection is exact.
+// delta_b is capped at the sidewall height: the belt cannot flatten past the rim. Beyond that cap the
+// rim carries the excess through the sidewall, which is continuous and needs no new stiffness.
+function seriesSplit(delta, g) {
+  if (!(delta > 0)) return { deltaBelt: 0, deltaSidewall: 0, force: 0, rimBottomed: false };
+  const cap = Math.min(delta, g.sidewallHeight);
+  const excess = (d) => beltForce(d, g) - g.sidewallRate * (delta - d);
+  let deltaBelt;
+  if (excess(cap) < 0) deltaBelt = cap; // belt bottomed on the rim before it could balance the sidewall
+  else {
+    let lo = 0, hi = cap;
+    while (hi - lo > BELT_EPS) { const mid = (lo + hi) / 2; if (excess(mid) < 0) lo = mid; else hi = mid; }
+    deltaBelt = (lo + hi) / 2;
+  }
+  return {
+    deltaBelt,
+    deltaSidewall: delta - deltaBelt,
+    force: g.sidewallRate * (delta - deltaBelt),
+    rimBottomed: delta >= g.sidewallHeight - BELT_EPS,
+  };
+}
+
+// Belt flattening that lets ONE tyre's belt carry `force` (the INVERSE of beltForce). Capped at the
+// rim: past that the belt cannot make more area and the structure carries the rest.
+function beltFlatteningForForce(force, g) {
+  const cap = Math.min(g.sidewallHeight, g.radius);
+  if (!(force > 0) || !(cap > 0)) return 0;
+  if (beltForce(cap, g) <= force) return cap;
+  let lo = 0, hi = cap;
+  while (hi - lo > BELT_EPS) { const mid = (lo + hi) / 2; if (beltForce(mid, g) < force) lo = mid; else hi = mid; }
+  return (lo + hi) / 2;
+}
+
+// LIVE derivation: the authored zero-pressure intercept IS the series pair, so it fixes the sidewall
+// once the belt is authored. k_belt must exceed K0 -- two springs in series are always softer than
+// either leg, so a belt at or below the pair's rate cannot produce it at any sidewall stiffness.
+function sidewallFromBelt(zeroPressureRate, beltRate) {
+  if (!Number.isFinite(zeroPressureRate) || !(zeroPressureRate > 0)) {
+    throw new RangeError(`zero-pressure radial rate must be finite and > 0, got ${zeroPressureRate}`);
+  }
+  if (!Number.isFinite(beltRate) || !(beltRate > zeroPressureRate)) {
+    throw new RangeError(`belt bending rate must be finite and > the zero-pressure intercept ${zeroPressureRate} (series is softer than either leg), got ${beltRate}`);
+  }
+  return (zeroPressureRate * beltRate) / (beltRate - zeroPressureRate);
+}
+
+// OFFLINE identification -- the provenance of every authored beltBendingRate. Given a construction's
+// legacy reference (its own placard size/pressure, its rated load and its legacy total corner rate),
+// solve for the belt bending rate that reproduces that rate under the new law. Exported for
+// tools/identify-belt.mjs; the SIM never calls this (see the note above on why re-identifying at the
+// live pressure would destroy pressure sensitivity).
+export function identifyBeltRate({ zeroPressureRate, totalRate, ratedLoad, radius, width, aspectRatio, treadCrownRatio, pressurePa, tyreCount = 1 }) {
+  const K0 = zeroPressureRate, F = ratedLoad / tyreCount, Kref = totalRate / tyreCount;
+  if (!(K0 < Kref)) {
+    throw new RangeError(`zero-pressure rate ${K0} must be below the reference total ${Kref}: inflating a tyre cannot make it softer`);
+  }
+  const refGeom = {
+    radius,
+    sidewallHeight: width * aspectRatio,
+    contactWidth: PATCH_WIDTH_FRAC * width,
+    treadCrownRadius: treadCrownRatio * PATCH_WIDTH_FRAC * width,
+    pressurePatch: pressurePa,
+    beltRate: 0,
+  };
+  // Eq 1 fixes k_sidewall from k_belt; the reference secant then fixes delta_b; the belt's own
+  // equilibrium (air + bending must carry F at that delta_b) is the residual we drive to zero.
+  const deltaBeltFrom = (kb) => F * (1 / Kref - 1 / sidewallFromBelt(K0, kb));
+  const residual = (kb) => {
+    const db = deltaBeltFrom(kb);
+    if (!(db > 0)) return -Infinity; // this k_belt leaves no belt flattening at the reference secant
+    return beltForce(db, { ...refGeom, beltRate: kb }) - F;
+  };
+  const lo0 = K0 * (1 + 1e-9), hi0 = (Kref * K0) / (Kref - K0);
+  if (!(residual(lo0) > 0)) {
+    throw new RangeError(`cannot identify a belt rate for K0=${K0} at total ${Kref}: the belt is already too soft at the reference`);
+  }
+  let lo = lo0, hi = hi0;
+  for (let i = 0; i < 200; i++) { const mid = (lo + hi) / 2; if (residual(mid) > 0) lo = mid; else hi = mid; }
+  const beltRate = (lo + hi) / 2;
+  return { beltRate, sidewallRate: sidewallFromBelt(K0, beltRate), deltaBelt: deltaBeltFrom(beltRate) };
+}
 
 // --- Rated load from the tyre's load index (ISO metric) -----------------------
 // A tyre's grip (mu) is quoted at its RATED load, and load sensitivity is measured
@@ -233,44 +387,36 @@ const REF_RATED_LOAD = loadIndexToKg(sizeLoadIndex({ width: BASE_WIDTH, aspectRa
 const REF_CORNER_VERTICAL_RATE = 250e3; // default car reference used only to identify k_t
 
 // Allocate the pressure-requested area using a geometric transverse intersection width, then
-// apply the independent longitudinal chord as a validity ceiling. If that ceiling binds, area
-// becomes geometry-limited and mean pressure rises so load conservation remains exact.
-function boundedBrushFootprint({ load, tyreCount, membranePatch, rollingGeometry, treadCrownRatio }) {
+// apply the independent longitudinal chord as a validity ceiling.
+//
+// STAGE 12: that structure is GONE, and with it the bug it caused. There is no longer an
+// independently "requested" F/p area to reconcile against a chord, because the two were never
+// independent: the belt's flattening makes the patch, and the air's share of the load is whatever
+// pressure over THAT area comes to. Asking for F/p and then clamping it to a chord driven by the
+// wrong deflection is what erased width dependence at low pressure.
+//
+// The footprint is now pure geometry at the BELT flattening the vertical law solved for. Load
+// conservation is automatic and exact: the belt, the air and (once bottomed) the rim carry the load
+// between them by construction, so nothing has to be reconciled after the fact.
+function beltBrushFootprint({ load, tyreCount, rollingGeometry }) {
   const perTyreLoad = load / tyreCount;
   if (!(perTyreLoad > LOAD_EPSILON)) {
-    return { area: 0, width: 0, length: 0, pressure: 0, pressureRequestedArea: 0, geometryLimited: false, longitudinalBound: 0, transverseBound: 0 };
+    return { area: 0, width: 0, length: 0, pressure: 0, rimBottomed: false, widthCapped: false, deltaBelt: 0 };
   }
-  if (!rollingGeometry || !Number.isFinite(rollingGeometry.deflection) || !Number.isFinite(rollingGeometry.rollingContactHalfChord)) {
-    throw new RangeError("rolling geometry with finite deflection and rollingContactHalfChord is required");
+  if (!rollingGeometry || !Number.isFinite(rollingGeometry.deltaBelt) || !Number.isFinite(rollingGeometry.rollingContactHalfChord)) {
+    throw new RangeError("rolling geometry with finite deltaBelt and rollingContactHalfChord is required");
   }
-  const longitudinalBound = Math.max(0, 2 * rollingGeometry.rollingContactHalfChord);
-  if (!Number.isFinite(treadCrownRatio) || !(treadCrownRatio >= 0.5)) {
-    throw new RangeError(`tread crown radius/tread width must be finite and >= 0.5, got ${treadCrownRatio}`);
+  const p = rollingGeometry.patch;
+  if (!p || !(p.area > 0)) {
+    return { area: 0, width: 0, length: 0, pressure: 0, rimBottomed: !!rollingGeometry.rimBottomed, widthCapped: false, deltaBelt: rollingGeometry.deltaBelt };
   }
-  // Crown geometry belongs to the fitted tread, not to the rubber compound in
-  // absolute metres. Preserve the construction's dimensionless profile R_c/w:
-  // geometrically similar wider tyres therefore have proportionally larger,
-  // flatter absolute crown radii instead of every sport tyre inheriting 0.22 m.
-  const treadCrownRadius = treadCrownRatio * membranePatch.width;
-  const crownDeflection = clamp(rollingGeometry.deflection, 0, treadCrownRadius);
-  const transverseBound = Math.min(membranePatch.width,
-    2 * Math.sqrt(Math.max(0, 2 * treadCrownRadius * crownDeflection - crownDeflection ** 2)));
-  if (!(longitudinalBound > 0) || !(transverseBound > 0)) {
-    return { area: 0, width: 0, length: 0, pressure: 0, pressureRequestedArea: membranePatch.area, geometryLimited: true, longitudinalBound, transverseBound };
-  }
-  const requestedLength = membranePatch.area / transverseBound;
-  const length = Math.min(requestedLength, longitudinalBound);
-  const width = transverseBound;
-  const area = width * length;
   return {
-    area, width, length,
-    pressure: perTyreLoad / area,
-    pressureRequestedArea: membranePatch.area,
-    geometryLimited: requestedLength > longitudinalBound,
-    widthCapped: transverseBound === membranePatch.width,
-    treadCrownRadius,
-    requestedLength,
-    longitudinalBound, transverseBound,
+    area: p.area, width: p.width, length: p.length,
+    pressure: perTyreLoad / p.area, // MEAN contact pressure -- above gauge by the belt/rim share
+    widthCapped: p.widthCapped,     // the crown arc has reached the effective tread-width ceiling
+    rimBottomed: !!rollingGeometry.rimBottomed, // the belt has flattened onto the rim
+    deltaBelt: rollingGeometry.deltaBelt,
+    treadCrownRadius: rollingGeometry.treadCrownRadius,
   };
 }
 const REF_PNEUMATIC_TRAIL = REF_PATCH_LENGTH / 6; // a/3, where a is patch half-length
@@ -314,11 +460,11 @@ const stage11InputsFromPhysicalTread = (grip, legacyCornering, treadShearStiffne
 // It must not be conflated with the width-tilt rate above: both are carcass modes,
 // but a radial pressure sweep and a camber footprint test measure different DOFs.
 export const TYRE_TYPES = [ // final two helper args are legacy sigma_lat/sigma_long provenance (m)
-  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, ...stage11InputsFromPhysicalTread(1.12, 17, 125e6, 0.55, 0.35), treadCrownRatio: 0.22 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.15, carcassVerticalRate: 135e3, carcassRadialRate: 135e3, inflationVerticalFactor: inflationFactorFromReference(135e3) }, // legacy R_c=0.22 m @ reference; summer performance
-  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.95, 14, 87.5e6, 0.65, 0.42), treadCrownRatio: 0.20 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.12, carcassVerticalRate: 95e3, carcassRadialRate: 95e3, inflationVerticalFactor: inflationFactorFromReference(95e3) }, // legacy R_c=0.20 m @ reference; all-season road
-  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, ...stage11InputsFromPhysicalTread(1.50, 22, 209.3e6, 0.42, 0.28), treadCrownRatio: 0.30 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.22, carcassVerticalRate: 180e3, carcassRadialRate: 180e3, inflationVerticalFactor: inflationFactorFromReference(180e3) }, // legacy R_c=0.30 m @ reference; race slick
-  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, ...stage11InputsFromPhysicalTread(0.95, 12, 84.3e6, 0.60, 0.40), treadCrownRatio: 0.24 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.10, carcassVerticalRate: 140e3, carcassRadialRate: 140e3, inflationVerticalFactor: inflationFactorFromReference(140e3) }, // legacy R_c=0.24 m @ reference; hard drift construction
-  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.75, 10, 51.9e6, 0.75, 0.50), treadCrownRatio: 0.22 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.08, carcassVerticalRate: 80e3, carcassRadialRate: 80e3, inflationVerticalFactor: inflationFactorFromReference(80e3) }, // legacy R_c=0.22 m @ reference; flexible A/T
+  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, ...stage11InputsFromPhysicalTread(1.12, 17, 125e6, 0.55, 0.35), treadCrownRatio: 0.22 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.15, carcassVerticalRate: 135e3, carcassRadialRate: 135e3, beltBendingRate: 205.50e3 }, // legacy R_c=0.22 m @ reference; summer performance
+  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.95, 14, 87.5e6, 0.65, 0.42), treadCrownRatio: 0.20 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.12, carcassVerticalRate: 95e3, carcassRadialRate: 95e3, beltBendingRate: 121.06e3 }, // legacy R_c=0.20 m @ reference; all-season road
+  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, ...stage11InputsFromPhysicalTread(1.50, 22, 209.3e6, 0.42, 0.28), treadCrownRatio: 0.30 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.22, carcassVerticalRate: 180e3, carcassRadialRate: 180e3, beltBendingRate: 382.95e3 }, // legacy R_c=0.30 m @ reference; race slick
+  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, ...stage11InputsFromPhysicalTread(0.95, 12, 84.3e6, 0.60, 0.40), treadCrownRatio: 0.24 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.10, carcassVerticalRate: 140e3, carcassRadialRate: 140e3, beltBendingRate: 220.96e3 }, // legacy R_c=0.24 m @ reference; hard drift construction
+  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.75, 10, 51.9e6, 0.75, 0.50), treadCrownRatio: 0.22 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.08, carcassVerticalRate: 80e3, carcassRadialRate: 80e3, beltBendingRate: 97.70e3 }, // legacy R_c=0.22 m @ reference; flexible A/T
 ];
 
 // The sliders a tyre presents to the tuning panel (they target the tyre instance,
@@ -337,8 +483,8 @@ const TYRE_CONTROLS = [
   // geometry-limited (see verticalRate/boundedBrushFootprint), so a deflated tyre is a state you can drive
   // on, not a divide-by-zero. Step stays 5 kPa, which keeps the bar readout round.
   { key: "pressureColdPa", label: "Tyre pressure", min: 0, max: 900000, step: 5000, geom: true, fmt: (v) => `${PSI(v).toFixed(1)} psi (${(v / 1e5).toFixed(2)} bar)` },
-  { key: "inflationVerticalFactor", label: "Inflation rate slope", min: 0.2, max: 2.5, step: 0.05, geom: true, fmt: (v) => v.toFixed(2) },
-  { key: "carcassRadialRate", label: "Carcass radial rate", min: 20e3, max: 800e3, step: 10e3, geom: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` },
+  { key: "carcassRadialRate", label: "Zero-pressure rate", min: 20e3, max: 800e3, step: 10e3, geom: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` },
+  { key: "beltBendingRate", label: "Belt bending rate", min: 30e3, max: 1500e3, step: 5e3, geom: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` },
   { key: "camberGain", label: "Camber gain", min: 0, max: 1.2, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "staticCamber", label: "Static camber", min: -0.06, max: 0.06, step: 0.005, fmt: (v) => `${(v * 57.3).toFixed(1)}°` },
   { key: "radius", label: "Diameter", min: 0.22, max: 0.50, step: 0.005, geom: true, fmt: (v) => `${Math.round(v * 200)} cm` }, // spans a Fiat 126 (~0.25) to a city bus (~0.48). geom -> relayout() so a live radius edit syncs into layout.wheels + the QuarterCar chassis snapshot (gearing already reads the live tyre, but the chassis is rebuilt only on relayout)
@@ -423,7 +569,9 @@ export class Tyre {
     // resets it, so it cannot leak across a preset load (no separate resetSize entry needed).
     this.carcassVerticalRate = t.carcassVerticalRate ?? DEFAULT_CARCASS_RATE;
     this.carcassRadialRate = t.carcassRadialRate ?? DEFAULT_CARCASS_RATE;
-    this.inflationVerticalFactor = t.inflationVerticalFactor;
+    // Belt bending stiffness against flattening -- authored per construction, identified offline
+    // from this construction's legacy reference (tools/identify-belt.mjs is the provenance).
+    this.beltBendingRate = t.beltBendingRate ?? DEFAULT_BELT_RATE;
   }
 
   // Restore the baseline size (the shared default-size operation). Called on a
@@ -523,30 +671,76 @@ export class Tyre {
   // Absolute inflation pressure (Pa): the cold gauge pressure plus one atmosphere.
   get pressureAbs() { return this.pressureColdPa + P_ATM; }
 
-  // Total CORNER vertical tangent stiffness [N/m]. A pneumatic tyre is a tensioned
-  // membrane on a structural carcass; the reduced ring law separates the positive
-  // zero-pressure intercept from the pressure term:
-  //   Kz_corner = tyreCount * (K_structure + c_p * p_gauge * diameter).
-  // c_p is dimensionless and measurable from a pressure sweep:
-  //   c_p = (dKz/dp)/(tyreCount*diameter).
-  // It is identified once at the legacy reference for the initial constructions,
-  // not adjusted per vehicle outcome. Matched duals act in parallel exactly.
-  verticalRate() {
+  // This tyre's structure: belt bending is authored per construction, the sidewall follows from the
+  // authored zero-pressure intercept. A live panel edit of either re-derives immediately.
+  get _structure() {
+    return { beltRate: this.beltBendingRate, sidewallRate: sidewallFromBelt(this.carcassRadialRate, this.beltBendingRate) };
+  }
+
+  // The geometry + constitutive constants ONE tyre presents to the vertical law.
+  // ZERO gauge is a legitimate state -- a flat tyre, whose belt bending and sidewall still carry it.
+  // Only a NEGATIVE gauge is unphysical (the carcass would be sucked in; not this model's domain).
+  get _vertical() {
     if (!Number.isFinite(this.carcassRadialRate) || !(this.carcassRadialRate > 0)) {
       throw new RangeError(`structural radial rate must be finite and > 0, got ${this.carcassRadialRate}`);
     }
-    if (!Number.isFinite(this.inflationVerticalFactor) || !(this.inflationVerticalFactor > 0)) {
-      throw new RangeError(`inflation vertical factor must be finite and > 0, got ${this.inflationVerticalFactor}`);
-    }
-    // ZERO gauge is a legitimate state -- a flat tyre, carrying its load on the carcass alone. The ring
-    // law above is written for exactly that: the pressure term vanishes and the positive zero-pressure
-    // structural intercept remains, so Kz stays finite and > 0. Only a NEGATIVE gauge is unphysical here
-    // (the carcass would be sucked in, which this membrane model does not describe).
     if (!Number.isFinite(this.pressureColdPa) || !(this.pressureColdPa >= 0)) {
       throw new RangeError(`cold gauge pressure must be finite and >= 0, got ${this.pressureColdPa}`);
     }
-    return this.tyreCount * (this.carcassRadialRate
-      + this.inflationVerticalFactor * this.pressureColdPa * 2 * this.radius);
+    const { beltRate, sidewallRate } = this._structure;
+    return {
+      radius: this.radius,
+      sidewallHeight: Math.max(0, this.radius - this.rimRadius),
+      contactWidth: PATCH_WIDTH_FRAC * this.width,
+      treadCrownRadius: this.treadCrownRatio * PATCH_WIDTH_FRAC * this.width,
+      pressurePatch: this.carcassFactor * this.pressureColdPa,
+      beltRate, sidewallRate,
+    };
+  }
+
+  // CORNER vertical force [N] at a wheel-centre drop. THE constitutive law -- everything vertical is
+  // downstream of it. Matched duals act in parallel exactly (each carries the same drop).
+  verticalForce(delta) {
+    if (!Number.isFinite(delta) || delta < 0) throw new RangeError(`tyre deflection must be finite and >= 0, got ${delta}`);
+    return this.tyreCount * seriesSplit(delta, this._vertical).force;
+  }
+
+  // Full vertical state at a wheel-centre drop: how the drop splits, and who carries the load.
+  verticalState(delta) {
+    const g = this._vertical;
+    const s = seriesSplit(Math.max(0, delta), g);
+    const patch = beltContactArea(s.deltaBelt, g);
+    const airForce = g.pressurePatch * patch.area;
+    return {
+      ...s,
+      force: this.tyreCount * s.force,
+      airForce: this.tyreCount * airForce,
+      beltForce: this.tyreCount * g.beltRate * s.deltaBelt,
+      rimForce: this.tyreCount * Math.max(0, s.force - airForce - g.beltRate * s.deltaBelt),
+      patch,
+    };
+  }
+
+  // Wheel-centre drop that carries `load` -- the INVERSE of verticalForce. The belt's own flattening
+  // comes from its equilibrium; the sidewall then compresses under the same force, in series.
+  verticalDeflection(load) {
+    if (!Number.isFinite(load)) throw new RangeError(`tyre load must be finite, got ${load}`);
+    if (!(load > 0)) return 0;
+    const g = this._vertical, per = load / this.tyreCount;
+    return beltFlatteningForForce(per, g) + per / g.sidewallRate;
+  }
+
+  // CORNER vertical stiffness [N/m]. EMERGENT -- the slope of verticalForce, not an authored law, so
+  // its pressure/width/load dependence is a PREDICTION. `secant` gives load/delta, which is what a
+  // linear-spring consumer needs to reproduce this exact deflection at this load; the default is the
+  // true tangent dF/ddelta, which is what a small-oscillation (ride/hop) frequency needs.
+  verticalRate(load = this.ratedLoad, { secant = false } = {}) {
+    if (!Number.isFinite(load) || !(load > 0)) throw new RangeError(`rate reference load must be finite and > 0, got ${load}`);
+    const delta = this.verticalDeflection(load);
+    if (!(delta > 0)) throw new RangeError(`tyre carries ${load} N at zero deflection`);
+    if (secant) return load / delta;
+    const lo = Math.max(0, delta - RATE_PROBE);
+    return (this.verticalForce(delta + RATE_PROBE) - this.verticalForce(lo)) / (delta + RATE_PROBE - lo);
   }
 
   // LEGACY membrane contact-patch geometry for ONE tyre at this corner, given the corner's
@@ -574,24 +768,17 @@ export class Tyre {
     return { area, width, length: area / width };
   }
 
-  // Stage 5A (ACTIVE for brush stiffness/peak slips): pressure area allocated inside independent geometry bounds. The Stage-4
-  // rolling chord supplies only the longitudinal CEILING; the existing membrane patch supplies
-  // requested area; an ideal circular tread crown supplies the transverse ceiling.
+  // Stage 12 (ACTIVE for brush stiffness/peak slips): the footprint IS the belt's flattened geometry.
+  // No requested-area/clamp reconciliation -- see beltBrushFootprint.
   brushContactPatch(load, rollingGeometry) {
     if (!Number.isFinite(load)) throw new RangeError(`tyre load must be finite, got ${load}`);
-    return boundedBrushFootprint({
-      load,
-      tyreCount: this.tyreCount,
-      membranePatch: this.contactPatch(load),
-      rollingGeometry,
-      treadCrownRatio: this.treadCrownRatio,
-    });
+    return beltBrushFootprint({ load, tyreCount: this.tyreCount, rollingGeometry });
   }
 
   // Named reference-only helper for calibration/UI reporting. The live force path must
   // pass its Stage-4 per-wheel geometry explicitly; this 250 kN/m reference must never become a
   // silent fallback (it is especially invalid for a commercial tyre).
-  referenceBrushGeometry(load) { return this.radiusGeometry(load, REF_CORNER_VERTICAL_RATE); }
+  referenceBrushGeometry(load) { return this.radiusGeometry(load); }
 
   // One coupled brush evaluation: the bounded patch owns BOTH its force centroid (trail)
   // and stiffness, so the yaw-series law and aligning-moment consumer cannot accidentally
@@ -661,27 +848,8 @@ export class Tyre {
     return { longitudinal: response.relaxationLongitudinal, lateral: response.relaxationLateral };
   }
 
-  // QUASI-STATIC vertical radius geometry at a CORNER contact-normal load. `cornerVerticalRate` is the
-  // total spring rate supporting that corner (the exact semantics of verticalRate() and the
-  // QuarterCarChassis `_kt[i]`), not a per-physical-tyre value. For a dual, both the load and
-  // total rate are the sums of two matched tyres, so load/rate already gives the deflection
-  // of either tyre -- dividing by tyreCount again would be wrong.
-  //
-  // Do not feed a spring+damper contact-force transient into N/k: the live QuarterCarChassis
-  // exposes its actual spring compression state instead; simpler chassis use this quasi-static
-  // path. Compression is bounded by the available sidewall height, so even an invalid overload
-  // cannot put the hub below the rim. No unexplained numerical radius floor is involved.
-  verticalDeflection(load, cornerVerticalRate) {
-    if (!Number.isFinite(load)) throw new RangeError(`tyre load must be finite, got ${load}`);
-    if (!Number.isFinite(cornerVerticalRate) || !(cornerVerticalRate > 0)) {
-      throw new RangeError(`corner tyre rate must be finite and > 0, got ${cornerVerticalRate}`);
-    }
-    if (!(load > 0)) return 0;
-    return Math.min(load / cornerVerticalRate, Math.max(0, this.radius - this.rimRadius));
-  }
-
-  staticLoadedRadius(load, cornerVerticalRate) {
-    return this.radius - this.verticalDeflection(load, cornerVerticalRate);
+  staticLoadedRadius(load) {
+    return this.radius - this.verticalDeflection(load);
   }
 
   // Keep STATIC loaded radius and EFFECTIVE rolling radius separate. In this explicit IDEAL
@@ -693,19 +861,18 @@ export class Tyre {
   // pressure (Pacejka, Tyre and Vehicle Dynamics, sec. 8.3.1); this is the declared reduced
   // construction model, not a claim that R and delta uniquely determine measured R_e.
   //
-  // IMPORTANT: this chord length belongs to rolling-circumference kinematics and supplies
-  // only the longitudinal CEILING of brushContactPatch(). The pressure membrane supplies
-  // requested area; every live patch consumer reads the resulting bounded brush patch.
+  // STAGE 12 -- the chord is driven by the BELT's flattening, not the wheel-centre drop. Only the belt
+  // flattening presses tread against road; the sidewall compression in series with it carries the belt
+  // bodily toward the hub without making any contact length. Feeding the total drop here (as this did)
+  // over-read the chord ~5x and forced the old requested-area clamp that erased width dependence.
   //
   // Active assignment map: R_e -> rolling kinematics (Vsx/Vref, gearing/speedo,
   // camber wind and camberSlip denominator) AND the longitudinal-force torque transformer
   // arm, so angular/translational power is conserved; R_loaded -> wheel-centre height only;
   // R_free -> component inertia and undeformed rendering geometry. Using R_loaded for Fx torque
   // while using R_e for slip would create/lose power (Pacejka sec. 9.4 uses R_e for both).
-  radiusGeometry(load, cornerVerticalRate) {
-    const deflection = this.verticalDeflection(load, cornerVerticalRate);
-    const rawDeflection = load > 0 ? load / cornerVerticalRate : 0;
-    return this.radiusGeometryFromDeflection(deflection, rawDeflection);
+  radiusGeometry(load) {
+    return this.radiusGeometryFromDeflection(this.verticalDeflection(load));
   }
 
   // Dynamic chassis models that own a real tyre spring must pass their actual spring
@@ -713,11 +880,16 @@ export class Tyre {
   radiusGeometryFromDeflection(deflection, rawDeflection = deflection) {
     if (!Number.isFinite(deflection) || deflection < 0) throw new RangeError(`tyre deflection must be finite and >= 0, got ${deflection}`);
     if (!Number.isFinite(rawDeflection) || rawDeflection < 0) throw new RangeError(`raw tyre deflection must be finite and >= 0, got ${rawDeflection}`);
+    const g = this._vertical;
     const freeRadius = this.radius;
-    const sidewallHeight = Math.max(0, freeRadius - this.rimRadius);
-    deflection = Math.min(deflection, sidewallHeight);
-    const staticLoadedRadius = freeRadius - deflection;
-    const rollingContactHalfChord = Math.sqrt(Math.max(0, 2 * freeRadius * deflection - deflection * deflection));
+    const sidewallHeight = g.sidewallHeight;
+    // The hub drops by the TOTAL; the belt flattens by its share. Both are real, and they are not the
+    // same number -- that distinction is the whole point of this stage.
+    const split = seriesSplit(deflection, g);
+    const deltaBelt = split.deltaBelt;
+    const patch = beltContactArea(deltaBelt, g);
+    const staticLoadedRadius = freeRadius - Math.min(deflection, sidewallHeight);
+    const rollingContactHalfChord = patch.length / 2;
     const chordRatio = freeRadius > 0 ? clamp(rollingContactHalfChord / freeRadius, 0, 1) : 0;
     const rollingContactArcHalfAngle = Math.asin(chordRatio);
     const effectiveRollingRadius = rollingContactArcHalfAngle > 1e-12
@@ -726,14 +898,21 @@ export class Tyre {
       freeRadius,
       staticLoadedRadius,
       effectiveRollingRadius,
-      effectiveRollingRadiusModel: "ideal-inextensible-belt-chord",
+      effectiveRollingRadiusModel: "belt-flattening-chord",
       effectiveRollingRadiusBounds: { min: staticLoadedRadius, max: freeRadius },
       rollingContactHalfChord,
       rollingContactArcHalfAngle,
       deflection,
+      deltaBelt,
+      deltaSidewall: split.deltaSidewall,
+      patch,
+      treadCrownRadius: g.treadCrownRadius,
       rawDeflection,
       sidewallHeight,
-      bottomed: rawDeflection > 0 && rawDeflection >= sidewallHeight,
+      // The RIM reaches the road when the TOTAL drop uses up the sidewall clearance -- not when belt
+      // flattening alone equals it: the sidewall has already eaten part of that clearance.
+      rimBottomed: split.rimBottomed,
+      bottomed: split.rimBottomed,
     };
   }
 
@@ -908,14 +1087,14 @@ export class Tyre {
       carcassShearStiffnessLat: this.carcassShearStiffnessLat, carcassShearStiffnessLong: this.carcassShearStiffnessLong, damp: this.damp,
       loadSens: this.loadSens,
       loadIndex: this._loadIndex, tyreMass: this._tyreMass, rimMass: this._rimMass, hubMass: this._hubMass,
-      pressureColdPa: this.pressureColdPa, carcassFactor: this.carcassFactor, tyreCount: this.tyreCount, carcassVerticalRate: this.carcassVerticalRate, carcassRadialRate: this.carcassRadialRate, inflationVerticalFactor: this.inflationVerticalFactor,
+      pressureColdPa: this.pressureColdPa, carcassFactor: this.carcassFactor, tyreCount: this.tyreCount, carcassVerticalRate: this.carcassVerticalRate, carcassRadialRate: this.carcassRadialRate, beltBendingRate: this.beltBendingRate,
       camberGain: this.camberGain, staticCamber: this.staticCamber,
     };
   }
   restore(o) {
     if (!o) return;
     if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "treadShearStiffness", "treadCrownRatio", "beltYawStiffness", "carcassShearStiffnessLat", "carcassShearStiffnessLong", "damp", "loadSens", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "carcassRadialRate", "inflationVerticalFactor", "camberGain", "staticCamber"]) {
+    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "treadShearStiffness", "treadCrownRatio", "beltYawStiffness", "carcassShearStiffnessLat", "carcassShearStiffnessLong", "damp", "loadSens", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "carcassRadialRate", "beltBendingRate", "camberGain", "staticCamber"]) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
     // One-way migration for pre-ratio saves: preserve the old effective crown

@@ -516,8 +516,8 @@ export class Vehicle {
   setTyreCarcassRate(axle, rate) { if (typeof rate === "number") this.axleTyre(axle).carcassVerticalRate = rate; }
   // Author the zero-pressure radial intercept independently of width-tilt stiffness.
   setTyreRadialRate(axle, rate) { if (typeof rate === "number") this.axleTyre(axle).carcassRadialRate = rate; }
+  setTyreBeltRate(axle, rate) { if (typeof rate === "number") this.axleTyre(axle).beltBendingRate = rate; }
   // Author the pressure-sweep slope c_p=(dK/dp)/(count*diameter) for a construction.
-  setTyreInflationFactor(axle, factor) { if (typeof factor === "number") this.axleTyre(axle).inflationVerticalFactor = factor; }
   // Restore an axle (both sides) to the baseline tyre size. Preset load calls this
   // before applying any per-axle override, so a car with no `modes.wheels` fits
   // the default size instead of keeping the previous car's fitted one.
