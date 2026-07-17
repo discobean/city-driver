@@ -49,11 +49,32 @@ const near = (a, b, rel = 1e-12) => Math.abs(a - b) <= rel * Math.max(1, Math.ab
     "shared authored tyreRate is retired from config and chassis controls");
 }
 
-// Every material/domain input fails loudly, even before a loaded call.
-for (const key of ["carcassRadialRate", "inflationVerticalFactor", "pressureColdPa"]) {
+// Every CONSTRUCTION input fails loudly, even before a loaded call. Pressure is deliberately not in
+// this list: it is a STATE, not a construction property (see below).
+for (const key of ["carcassRadialRate", "inflationVerticalFactor"]) {
   const t = new Tyre("sport"); t[key] = 0; let threw = false;
   try { t.verticalRate(); } catch (e) { threw = e instanceof RangeError; }
   ok(threw, `invalid ${key} fails loudly`);
+}
+
+// ZERO gauge pressure is a legitimate STATE -- a flat tyre. The ring law is written for it: the
+// pressure term vanishes and the structural intercept carries the rate, so it must NOT throw and must
+// land exactly on tyreCount * carcassRadialRate. A NEGATIVE gauge is still outside the membrane model.
+{
+  const t = new Tyre("sport");
+  t.pressureColdPa = 0;
+  let threw = false, rate = NaN;
+  try { rate = t.verticalRate(); } catch { threw = true; }
+  ok(!threw, "zero gauge pressure (a flat tyre) does NOT throw -- it is a state, not an invalid construction");
+  ok(near(rate, t.tyreCount * t.carcassRadialRate),
+    `flat tyre rate ${(rate / 1000).toFixed(1)} kN/m == the structural intercept (air term vanishes)`);
+  ok(rate > 0, "flat tyre keeps a finite, positive vertical rate (it rides on the carcass)");
+
+  for (const bad of [-1, -100000, NaN]) {
+    const n = new Tyre("sport"); n.pressureColdPa = bad; let t2 = false;
+    try { n.verticalRate(); } catch (e) { t2 = e instanceof RangeError; }
+    ok(t2, `pressure ${bad} still fails loudly (below-atmosphere gauge is not modelled)`);
+  }
 }
 
 console.log(failed ? "\nFAIL" : "\nOK  Stage 9 pressure-derived vertical rate sane");
