@@ -404,13 +404,17 @@ export class QuarterCarChassis extends Chassis {
   }
   // Step-invariant constants, re-derived only when cfg/layout actually change
   // (same signature-guard pattern as the compliant chassis).
-  _ensureConstants(tyreRates) {
+  _ensureConstants(tyreRates, tyreClearance, tyreRimRate) {
     const c = this.cfg, N = this.layout.wheelCount, m = c.mass;
     if (!Array.isArray(tyreRates) || tyreRates.length !== N || tyreRates.some((k) => !Number.isFinite(k) || !(k > 0))) {
       throw new RangeError("one finite positive derived tyre rate is required per corner");
     }
+    // Rim-stop geometry/stiffness per corner (optional; absent -> no rim contact, e.g. simpler tests).
+    // A tyre bottoms onto its rim at `clearance`; past that `rimRate` carries the excess (see below).
+    this._tyreH = Array.isArray(tyreClearance) ? tyreClearance.slice() : new Array(N).fill(Infinity);
+    this._rimRate = Array.isArray(tyreRimRate) ? tyreRimRate.slice() : new Array(N).fill(0);
     const L = this.layout.wheelBase, W = (c.frontTrack + c.rearTrack) / 2;
-    const sig = `${m},${c.rideFreq},${c.rideZeta},${c.reboundRatio},${c.unsprungMass},${tyreRates.join(",")},${c.tyreZeta},${c.cgHeight},${W},${c.cgToRearAxle},${c.cgToFrontAxle},${L},${c.cgToFront + c.cgToRear}`;
+    const sig = `${m},${c.rideFreq},${c.rideZeta},${c.reboundRatio},${c.unsprungMass},${tyreRates.join(",")},${this._tyreH.join(",")},${this._rimRate.join(",")},${c.tyreZeta},${c.cgHeight},${W},${c.cgToRearAxle},${c.cgToFrontAxle},${L},${c.cgToFront + c.cgToRear}`;
     if (sig === this._sig) return;
     this._sig = sig;
     // Mass split. The unsprung mass (hub + brake + wheel + tyre) leaves the springs;
@@ -513,8 +517,8 @@ export class QuarterCarChassis extends Chassis {
   // equal-and-opposite of the spin-up torque the chassis applies to the wheels
   // (drive/brake through mounts and calipers), + nose-up -- the real mechanism
   // behind throttle-wheelies and in-air pitch authority.
-  computeLoads(ax, ay, h, roadZ, wheelPitchTorque = 0, tyreRates) {
-    this._ensureConstants(tyreRates);
+  computeLoads(ax, ay, h, roadZ, wheelPitchTorque = 0, tyreRates, tyreClearance, tyreRimRate) {
+    this._ensureConstants(tyreRates, tyreClearance, tyreRimRate);
     if (this._reseat) { this._seat(roadZ); this._reseat = false; }
     const N = this.layout.wheelCount;
     const mus = this._mus, ms = this._ms;
@@ -568,7 +572,20 @@ export class QuarterCarChassis extends Chassis {
       const fSpringS = this._preS[i] - ks * us + fStop; // non-damper suspension force
       // Tyre spring: in contact only while compressed past its preload deflection
       // (fSpring > 0); an airborne tyre makes no force and damps nothing.
-      const fSpringT = this._preT[i] - kt[i] * (this.zw[i] - zr);
+      let fSpringT = this._preT[i] - kt[i] * (this.zw[i] - zr);
+      // RIM STOP (Stage 12): the linear tyre spring above under-reads a hard bottoming badly (the real
+      // tyre stiffens ~10x onto its rim). When the tyre compression preT/kt - (zw - zr) exceeds the
+      // sidewall clearance H, the wheel flange is on the road and the near-rigid rim carries the
+      // excess in PARALLEL. Modelled exactly like the suspension bump-stop: an added force plus an
+      // implicit viscous-equivalent damper sized on its tangent, so the stiff (2.5+ MN/m) rim rate
+      // can't break the explicit-spring bound. Engages only on extreme overload; never in normal ride.
+      const tyreDef = this._preT[i] / kt[i] - (this.zw[i] - zr);
+      const rimPen = tyreDef - this._tyreH[i];
+      let cRim = 0;
+      if (rimPen > 0 && this._rimRate[i] > 0) {
+        fSpringT += this._rimRate[i] * rimPen;
+        cRim = 2 * STOP_ZETA * Math.sqrt(this._rimRate[i] * (ms / N + mus)); // decelerates the corner, like cStop
+      }
       const contact = fSpringT > 0;
       // Damper coefficients this substep. Rebound -- the suspension EXTENDING,
       // u_dot = vzb - vzw > 0, the wheel dropping away from the body -- can run
@@ -576,7 +593,7 @@ export class QuarterCarChassis extends Chassis {
       // 1.0 is symmetric. Selection is by current stroke direction; the MAGNITUDE
       // is integrated implicitly below, so any setting is stable.
       const csi = (vzb - this.vzw[i] > 0 ? this._cs * this.cfg.reboundRatio : this._cs) + cStop;
-      const cti = contact ? ct[i] : 0;
+      const cti = (contact ? ct[i] : 0) + cRim; // rim contact damps the wheel implicitly (see cRim above)
       // Unsprung inertial transfer force (state-independent; see _ensureConstants).
       const fu = this._coefLat[i] * ay + this._coefLong[i] * ax;
       // Wheel velocity update, dampers IMPLICIT in the wheel's own velocity:

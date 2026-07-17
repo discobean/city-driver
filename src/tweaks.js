@@ -308,12 +308,17 @@ export function createTweakPanel(vehicle, audio) {
 
     const input = document.createElement("input");
     input.type = "range";
-    input.min = item.min;
+    // A control may pin its min to another live value (item.minOf(obj)) so its ENTIRE range is
+    // physical -- e.g. belt bending must exceed the zero-pressure pair rate, so the slider floor
+    // tracks carcassRadialRate rather than letting the value slide into an unphysical clamp.
+    input.min = item.minOf ? Math.max(item.min, item.minOf(obj)) : item.min;
     input.max = item.max;
     input.step = item.step;
     input.value = getVal(item, obj);
     input.addEventListener("input", () => {
-      const v = parseFloat(input.value);
+      if (item.minOf) input.min = Math.max(item.min, item.minOf(obj)); // re-pin (a sibling edit may have moved it)
+      let v = parseFloat(input.value);
+      if (v < +input.min) { v = +input.min; input.value = v; } // stay on the physical side of the floor
       setVal(item, obj, v);
       // geom items change the GEOMETRY -> recompile the layout (relayout); others just
       // re-derive the live scalars (recompute). relayout is a superset but re-makes the

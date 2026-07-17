@@ -940,7 +940,11 @@ export class Vehicle {
       const staticCorner = Math.max(1, axleLoad / 2); // per wheel position (dual split is internal to the tyre)
       return tyre.verticalRate(staticCorner, { secant: true });
     });
-    const loads = this.chassis.computeLoads(this._axT, this._ayT, h, roadZ, this._wheelPitchTq, tyreRates);
+    // Rim-stop geometry/rate per corner, so a hard landing bottoms onto the rim in the chassis dynamics
+    // (not just the quasi-static tyre law). Never engages in normal ride.
+    const tyreClearance = this.tyres.map((t) => t.sidewallClearance);
+    const tyreRimRate = this.tyres.map((t) => t.cornerRimRate);
+    const loads = this.chassis.computeLoads(this._axT, this._ayT, h, roadZ, this._wheelPitchTq, tyreRates, tyreClearance, tyreRimRate);
 
     // ---- Per-wheel tire forces ----
     let Fx = 0; // body-frame total force

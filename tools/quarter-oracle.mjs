@@ -44,7 +44,9 @@ function quarterChassis(mutate) {
   // construction. Absent an override, the wrapper uses the tyre's own secant rate at the corner load.
   v.chassis.computeLoads = (ax, ay, h, roadZ, wheelPitchTorque = 0) =>
     compute(ax, ay, h, roadZ, wheelPitchTorque,
-      v._cornerRates ?? v.tyres.map((t) => t.verticalRate()));
+      v._cornerRates ?? v.tyres.map((t) => t.verticalRate()),
+      v.tyres.map((t) => t.sidewallClearance),
+      v.tyres.map((t) => t.cornerRimRate));
   return { ch: v.chassis, cfg: v.cfg };
 }
 function setCornerRate(v, rate) {

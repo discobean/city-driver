@@ -227,66 +227,51 @@ function sidewallFromBelt(zeroPressureRate, beltRate) {
   return (zeroPressureRate * beltRate) / (beltRate - zeroPressureRate);
 }
 
-// OFFLINE identification -- the provenance of every authored (beltBendingRate, treadCrownRatio) pair.
+// OFFLINE identification -- the provenance of every authored beltBendingRate.
 //
-// The series pair needs two structural constants; there are exactly two independent physical anchors
-// per construction, so the system is EXACTLY determined -- no free split to invent:
+// treadCrownRatio is an AUTHORED geometry property (like a measured tread crown radius), NOT solved
+// here. That leaves two structural unknowns (k_belt, k_sidewall) against two independent physical
+// anchors, so the split is exactly determined with nothing to fit:
 //   * `zeroPressureRate` (carcassRadialRate)  the p=0 series pair: k_b*k_s/(k_b+k_s).
-//   * `totalRate` at the reference operating point (placard, rated load): the emergent SECANT rate.
-// Two more anchors pin the GEOMETRY, and are physical references the force model already depends on:
-//   * `refLength`  the reference contact LENGTH (REF_PATCH_LENGTH) that the trail/relaxation/tread
-//                  provenance is anchored to. Preserving it keeps every length-derived force constant
-//                  valid with NO re-identification, and makes the live patch consistent with the
-//                  provenance reference (the legacy model's live patch was crown-limited away from it).
+//   * `totalRate` at the reference (placard, rated load): the emergent SECANT rate.
+// The reference contact LENGTH is NOT preserved -- it EMERGES from the authored crown + the belt
+// flattening. (Codex-endorsed, owner-chosen: crown is geometry, not a closure variable that absorbs
+// inconsistency among the legacy anchors.)
 //
-// The four anchors determine four quantities -- (delta_belt, k_sidewall, k_belt, crown radius) -- in
-// sequence, each from ONE equation, so there is no fit and no residual to minimise:
-//   1. refLength -> delta_belt              (the belt chord on the free radius)
-//   2. totalRate -> delta_total -> k_s      (delta_c = delta_total - delta_b; k_s = F/delta_c)
-//   3. zeroPressureRate -> k_belt           (the series pair, given k_s)
-//   4. belt equilibrium F = p*A + k_b*db    -> A -> width -> crown radius
-//
-// The reference patch AREA that emerges is (F - k_b*delta_b)/p, BELOW the legacy membrane F/p by
-// exactly the belt's structural load share -- which is the physical correction the old 100%-air
-// membrane (and its carcassFactor surrogate) got wrong. treadCrownRatio is therefore DERIVED, not the
-// authored crown profile it replaces: the authored values were themselves back-fitted to the WRONG
-// (total-drop) deflection, so they carried no more physical authority than the number replacing them.
-export function identifyStructure({ zeroPressureRate, totalRate, ratedLoad, radius, width, aspectRatio, refLength, pressurePa, tyreCount = 1 }) {
+// Sidewall follows from the belt via the zero-pressure pair; the reference secant then fixes delta_b
+// (delta_total - delta_c); the belt's own equilibrium F = p*A(delta_b, crown) + k_b*delta_b is the
+// residual driven to zero for k_belt. beltForce rises monotonically in k_belt at the secant-implied
+// delta_b, so the bracketed bisection root is unique.
+export function identifyStructure({ zeroPressureRate, totalRate, ratedLoad, radius, width, aspectRatio, treadCrownRatio, pressurePa, tyreCount = 1 }) {
   const K0 = zeroPressureRate, F = ratedLoad / tyreCount, S = totalRate / tyreCount;
-  const contactWidth = PATCH_WIDTH_FRAC * width, sidewallHeight = width * aspectRatio;
-  // 1. delta_belt from the preserved reference length (belt chord on the free radius).
-  const halfLen = refLength / 2;
-  if (!(halfLen < radius)) throw new RangeError(`reference length ${refLength} exceeds the belt diameter`);
-  const deltaBelt = radius - Math.sqrt(radius * radius - halfLen * halfLen);
-  // 2. total drop from the secant rate; the sidewall carries the whole force over the remainder.
-  const deltaTotal = F / S;
-  const deltaSidewall = deltaTotal - deltaBelt;
-  if (!(deltaSidewall > 0)) {
-    throw new RangeError(`reference secant ${S} N/m needs a shorter belt: delta_belt ${deltaBelt} already exceeds delta_total ${deltaTotal}`);
-  }
-  const sidewallRate = F / deltaSidewall;
-  // 3. belt rate from the zero-pressure series pair (needs k_s > K0 for a positive belt rate).
-  if (!(sidewallRate > K0)) {
-    throw new RangeError(`sidewall ${sidewallRate} must exceed the zero-pressure intercept ${K0}: series is softer than either leg`);
-  }
-  const beltRate = (K0 * sidewallRate) / (sidewallRate - K0);
-  // 4. crown radius from the belt equilibrium: the air carries F minus the belt's bending share over
-  //    the contact area, whose length is fixed, so the required WIDTH fixes the crown radius.
-  const airForce = F - beltRate * deltaBelt;
-  if (!(airForce > 0)) throw new RangeError(`belt bending alone exceeds the reference load: k_b*delta_b=${beltRate * deltaBelt} > F=${F}`);
-  const area = airForce / pressurePa;
-  const contactLength = flatChord(deltaBelt, radius); // == refLength by construction
-  const crownWidth = area / contactLength;
-  if (!(crownWidth > 0) || !(crownWidth < contactWidth)) {
-    throw new RangeError(`reference width ${crownWidth} must be within (0, contactWidth ${contactWidth}): crown cannot be resolved`);
-  }
-  // crownWidth = flatChord(delta_belt, R_c) -> invert for the crown radius, then the dimensionless ratio.
-  const R_c = ((crownWidth / 2) ** 2 + deltaBelt * deltaBelt) / (2 * deltaBelt);
+  if (!(K0 < S)) throw new RangeError(`zero-pressure rate ${K0} must be below the reference total ${S}: inflating cannot soften`);
+  const geom = {
+    radius,
+    sidewallHeight: width * aspectRatio,
+    contactWidth: PATCH_WIDTH_FRAC * width,
+    treadCrownRadius: treadCrownRatio * PATCH_WIDTH_FRAC * width,
+    pressurePatch: pressurePa,
+    beltRate: 0,
+  };
+  // Given k_belt: sidewall from the zero-pressure pair, then delta_b = delta_total - F/k_sidewall.
+  const deltaBeltFrom = (kb) => F * (1 / S - 1 / sidewallFromBelt(K0, kb));
+  const residual = (kb) => {
+    const db = deltaBeltFrom(kb);
+    if (!(db > 0)) return -Infinity; // this k_belt leaves no belt flattening at the reference secant
+    return beltForce(db, { ...geom, beltRate: kb }) - F;
+  };
+  const lo0 = K0 * (1 + 1e-9), hi0 = (S * K0) / (S - K0);
+  if (!(residual(lo0) > 0)) throw new RangeError(`cannot identify a belt rate for K0=${K0} at total ${S}: belt too soft at the reference`);
+  let lo = lo0, hi = hi0;
+  for (let i = 0; i < 200; i++) { const mid = (lo + hi) / 2; if (residual(mid) > 0) lo = mid; else hi = mid; }
+  const beltRate = (lo + hi) / 2;
+  const sidewallRate = sidewallFromBelt(K0, beltRate);
+  const deltaBelt = deltaBeltFrom(beltRate);
+  const patch = beltContactArea(deltaBelt, { ...geom, beltRate });
   return {
-    beltRate, sidewallRate,
-    treadCrownRatio: R_c / contactWidth,
-    deltaBelt, deltaSidewall, deltaTotal,
-    referenceWidth: crownWidth, referenceArea: area,
+    beltRate, sidewallRate, deltaBelt,
+    deltaSidewall: F / sidewallRate, deltaTotal: F / S,
+    referenceWidth: patch.width, referenceLength: patch.length, referenceArea: patch.area,
     structuralShare: (beltRate * deltaBelt) / F, // belt's fraction of the reference load
   };
 }
@@ -453,13 +438,19 @@ function beltBrushFootprint({ load, tyreCount, rollingGeometry }) {
   };
 }
 const REF_PNEUMATIC_TRAIL = REF_PATCH_LENGTH / 6; // a/3, where a is patch half-length
+// STAGE 12 provenance note: these construction constants (k_yaw, carcass shear rates) were identified
+// against the NOMINAL reference patch (REF_PATCH_WIDTH x REF_PATCH_LENGTH). The Stage-12 belt-model
+// LIVE reference patch differs (it carries part of the load structurally), so the live cornering
+// stiffness and relaxation lengths are EMERGENT and ACCEPTED -- they no longer reproduce the legacy
+// targets exactly (owner decision: trust k_t + the corrected geometry rather than re-fit the
+// construction to hold a legacy number; the slick has no positive re-fit anyway). The identified
+// values below are kept as reproducible construction anchors, not as a claim of preserved handling.
 const stage11InputsFromPhysicalTread = (grip, legacyCornering, treadShearStiffness, legacySigmaLat, legacySigmaLong) => {
   const peakTan = 2.2 / legacyCornering;
   const lateralTarget = grip * REF_RATED_LOAD * LEGACY_CURVE_SLOPE / peakTan;
   const treadTarget = 2 * treadShearStiffness * REF_PATCH_WIDTH * (REF_PATCH_LENGTH / 2) ** 2;
-  // k_t is now the physical material anchor (sport ~G/d). Identify the remaining belt-yaw
-  // construction uncertainty from the legacy lateral derivative at ONE reference point:
-  // 1/C_eff = 1/C_t + trail/k_yaw. A finite positive solution requires C_t>C_eff.
+  // k_t is the physical material anchor (sport ~G/d). k_yaw is identified from the NOMINAL lateral
+  // derivative: 1/C_eff = 1/C_t + trail/k_yaw. A finite positive solution requires C_t>C_eff.
   if (!(treadTarget > lateralTarget)) throw new RangeError("physical tread stiffness must exceed the reference lateral stiffness");
   const beltYawStiffness = (lateralTarget * treadTarget * REF_PNEUMATIC_TRAIL) / (treadTarget - lateralTarget);
   return {
@@ -493,11 +484,11 @@ const stage11InputsFromPhysicalTread = (grip, legacyCornering, treadShearStiffne
 // It must not be conflated with the width-tilt rate above: both are carcass modes,
 // but a radial pressure sweep and a camber footprint test measure different DOFs.
 export const TYRE_TYPES = [ // final two helper args are legacy sigma_lat/sigma_long provenance (m)
-  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, ...stage11InputsFromPhysicalTread(1.12, 17, 125e6, 0.55, 0.35), treadCrownRatio: 1.3718, damp: 0.4, loadSens: 0.15, carcassVerticalRate: 135e3, carcassRadialRate: 135e3, beltBendingRate: 208.30e3 }, // belt+crown derived by tools/identify-belt.mjs; summer performance
-  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.95, 14, 87.5e6, 0.65, 0.42), treadCrownRatio: 1.8410, damp: 0.4, loadSens: 0.12, carcassVerticalRate: 95e3, carcassRadialRate: 95e3, beltBendingRate: 126.27e3 }, // belt+crown derived by tools/identify-belt.mjs; all-season road
-  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, ...stage11InputsFromPhysicalTread(1.50, 22, 209.3e6, 0.42, 0.28), treadCrownRatio: 0.7682, damp: 0.4, loadSens: 0.22, carcassVerticalRate: 180e3, carcassRadialRate: 180e3, beltBendingRate: 339.11e3 }, // belt+crown derived by tools/identify-belt.mjs; race slick
-  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, ...stage11InputsFromPhysicalTread(0.95, 12, 84.3e6, 0.60, 0.40), treadCrownRatio: 1.3082, damp: 0.4, loadSens: 0.10, carcassVerticalRate: 140e3, carcassRadialRate: 140e3, beltBendingRate: 220.45e3 }, // belt+crown derived by tools/identify-belt.mjs; hard drift construction
-  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.75, 10, 51.9e6, 0.75, 0.50), treadCrownRatio: 1.9992, damp: 0.4, loadSens: 0.08, carcassVerticalRate: 80e3, carcassRadialRate: 80e3, beltBendingRate: 101.08e3 }, // belt+crown derived by tools/identify-belt.mjs; flexible A/T
+  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, ...stage11InputsFromPhysicalTread(1.12, 17, 125e6, 0.55, 0.35), treadCrownRatio: 0.22 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.15, carcassVerticalRate: 135e3, carcassRadialRate: 135e3, beltBendingRate: 205.50e3 }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; summer performance
+  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.95, 14, 87.5e6, 0.65, 0.42), treadCrownRatio: 0.20 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.12, carcassVerticalRate: 95e3, carcassRadialRate: 95e3, beltBendingRate: 121.06e3 }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; all-season road
+  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, ...stage11InputsFromPhysicalTread(1.50, 22, 209.3e6, 0.42, 0.28), treadCrownRatio: 0.30 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.22, carcassVerticalRate: 180e3, carcassRadialRate: 180e3, beltBendingRate: 382.95e3 }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; race slick
+  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, ...stage11InputsFromPhysicalTread(0.95, 12, 84.3e6, 0.60, 0.40), treadCrownRatio: 0.24 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.10, carcassVerticalRate: 140e3, carcassRadialRate: 140e3, beltBendingRate: 220.96e3 }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; hard drift construction
+  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.75, 10, 51.9e6, 0.75, 0.50), treadCrownRatio: 0.22 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.08, carcassVerticalRate: 80e3, carcassRadialRate: 80e3, beltBendingRate: 97.70e3 }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; flexible A/T
 ];
 
 // The sliders a tyre presents to the tuning panel (they target the tyre instance,
@@ -517,7 +508,7 @@ const TYRE_CONTROLS = [
   // on, not a divide-by-zero. Step stays 5 kPa, which keeps the bar readout round.
   { key: "pressureColdPa", label: "Tyre pressure", min: 0, max: 900000, step: 5000, geom: true, fmt: (v) => `${PSI(v).toFixed(1)} psi (${(v / 1e5).toFixed(2)} bar)` },
   { key: "carcassRadialRate", label: "Zero-pressure rate", min: 20e3, max: 800e3, step: 10e3, geom: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` },
-  { key: "beltBendingRate", label: "Belt bending rate", min: 30e3, max: 1500e3, step: 5e3, geom: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` },
+  { key: "beltBendingRate", label: "Belt bending rate", min: 30e3, max: 1500e3, step: 5e3, geom: true, minOf: (t) => t.carcassRadialRate * (1 + 1e-6), fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` }, // floor tracks the zero-pressure pair rate: belt <= pair is unphysical (series is softer than either leg)
   { key: "camberGain", label: "Camber gain", min: 0, max: 1.2, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "staticCamber", label: "Static camber", min: -0.06, max: 0.06, step: 0.005, fmt: (v) => `${(v * 57.3).toFixed(1)}°` },
   { key: "radius", label: "Diameter", min: 0.22, max: 0.50, step: 0.005, geom: true, fmt: (v) => `${Math.round(v * 200)} cm` }, // spans a Fiat 126 (~0.25) to a city bus (~0.48). geom -> relayout() so a live radius edit syncs into layout.wheels + the QuarterCar chassis snapshot (gearing already reads the live tyre, but the chassis is rebuilt only on relayout)
@@ -750,6 +741,12 @@ export class Tyre {
     return this.tyreCount * seriesSplit(delta, this._vertical).force;
   }
 
+  // Wheel-centre drop at which the rim reaches the road (loaded radius = rim radius). Past this the
+  // rim carries load; a dynamic chassis consumes this + cornerRimRate to model that unilateral stop.
+  get sidewallClearance() { return Math.max(0, this.radius - this.rimRadius); }
+  // Whole-corner rim/road contact stiffness (a dual presents tyreCount rims in parallel).
+  get cornerRimRate() { return this.tyreCount * RIM_CONTACT_RATE; }
+
   // Full vertical state at a wheel-centre drop: how the drop splits, and who carries the load. The
   // three shares (air over the belt patch, belt bending, rim contact) sum to the total by construction.
   verticalState(delta) {
@@ -898,8 +895,11 @@ export class Tyre {
     return { longitudinal: response.relaxationLongitudinal, lateral: response.relaxationLateral };
   }
 
+  // ONE meaning for the loaded radius: the rim-floored value radiusGeometry reports. Subtracting the
+  // raw deflection here would drive it below (even through) the rim under overload -- radiusGeometry
+  // floors at the rim, and both APIs must agree (Codex P2).
   staticLoadedRadius(load) {
-    return this.radius - this.verticalDeflection(load);
+    return this.radiusGeometry(load).staticLoadedRadius;
   }
 
   // Keep STATIC loaded radius and EFFECTIVE rolling radius separate. In this explicit IDEAL
@@ -1143,13 +1143,20 @@ export class Tyre {
   }
   restore(o) {
     if (!o) return;
-    if (o.type) this.applyType(o.type);
-    for (const k of ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "treadShearStiffness", "treadCrownRatio", "beltYawStiffness", "carcassShearStiffnessLat", "carcassShearStiffnessLong", "damp", "loadSens", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "carcassRadialRate", "beltBendingRate", "camberGain", "staticCamber"]) {
+    if (o.type) this.applyType(o.type); // seeds the compound's Stage-12 belt/crown defaults
+    // A save WITHOUT beltBendingRate predates the Stage-12 series law: its vertical construction was
+    // the ring law (inflationVerticalFactor + a differently-fitted treadCrownRatio). Those don't map
+    // onto the belt/sidewall pair, so DON'T restore the stale crown -- keep the compound default that
+    // applyType just set, so an old save migrates to a consistent construction instead of a mixed one.
+    const preStage12 = !("beltBendingRate" in o);
+    const keys = ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "treadShearStiffness", "beltYawStiffness", "carcassShearStiffnessLat", "carcassShearStiffnessLong", "damp", "loadSens", "pressureColdPa", "carcassFactor", "tyreCount", "carcassVerticalRate", "carcassRadialRate", "beltBendingRate", "camberGain", "staticCamber"];
+    if (!preStage12) keys.push("treadCrownRatio"); // only a Stage-12 save carries a compatible crown
+    for (const k of keys) {
       if (typeof o[k] === "number") this[k] = o[k];
     }
-    // One-way migration for pre-ratio saves: preserve the old effective crown
-    // at that saved fitted width, then let subsequent size changes scale it.
-    if (!("treadCrownRatio" in o) && typeof o.treadCrownRadius === "number") {
+    // One-way migration for pre-RATIO saves (older still): preserve the old effective crown at the
+    // saved fitted width. Only applies to a Stage-12-era save that stored an absolute radius.
+    if (!preStage12 && !("treadCrownRatio" in o) && typeof o.treadCrownRadius === "number") {
       this.treadCrownRatio = o.treadCrownRadius / (PATCH_WIDTH_FRAC * this.width);
     }
     // Authored overrides: null (derive from size) is a legitimate saved value, so copy
