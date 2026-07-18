@@ -4,12 +4,15 @@
 // flattening resisted by air + belt bending, in series with sidewall compression). Two structural
 // constants are needed; treadCrownRatio is an AUTHORED geometry property (a tread crown radius, not a
 // fitted closure variable), leaving k_belt and k_sidewall to be identified from two physical anchors:
-//   - carcassRadialRate : the zero-pressure series pair (authored, unchanged).
-//   - reference secant  : the legacy total corner rate at the construction's own placard/rated load.
-// identifyStructure returns beltBendingRate (authored downstream) and reports the reference patch that
-// EMERGES from the authored crown -- length is no longer preserved. Run `node tools/identify-belt.mjs`.
+//   - the zero-pressure series pair : an INPUT to this offline solve (the construction's intercept). In
+//        the sim it is the DERIVED read-only carcassRadialRate getter = pair(belt, sidewall); here it is
+//        the target the two legs must reproduce at p = 0.
+//   - reference secant : the legacy total corner rate at the construction's own placard/rated load.
+// identifyStructure returns BOTH legs (beltBendingRate, sidewallRate -- both authored downstream) and
+// reports the reference patch that EMERGES from the authored crown (length is not preserved). Run
+// `node tools/identify-belt.mjs`.
 //
-// Re-run whenever a construction's carcassRadialRate, treadCrownRatio, placard size or pressure change.
+// Re-run whenever a construction's intercept, treadCrownRatio, placard size or pressure change.
 
 import { identifyStructure, sizeLoadIndex, loadIndexToKg, parseTyreSize } from "../src/tyre.js";
 

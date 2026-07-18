@@ -337,6 +337,28 @@ function measureFreq(samples, dt, tStart, tEnd) {
   const dual = hardDrop("volvo_bus", { psi: 0 });
   check("rim-flat-dual", dual.finite && dual.decayed && dual.bottomed,
     `dual 0-psi flat (5 MN/m rim) hard drop bottoms, stays finite and decays (${(dual.maxLoad / 1e3).toFixed(0)} kN peak)`);
+
+  // PRODUCTION BRIDGE: the pins above build their OWN clearance/rim arrays and call computeLoads
+  // directly, so they prove the tyre law + chassis mechanism but NOT that Vehicle.update wires them.
+  // Spy on the real bridge (positions 6 = clearance, 7 = rimRate) during one production step and assert
+  // it feeds each tyre's OWN sidewallClearance and cornerRimRate -- so halving the clearance or zeroing
+  // the rim rate in vehicle.js is caught here, not silently left green.
+  {
+    const C = (o = {}) => ({ throttle: 0, brake: 0, steer: 0, steerDeg: 0, ebrake: false, clutch: false, shiftUp: false, shiftDown: false, ...o });
+    for (const preset of ["golf_gti", "volvo_bus"]) {
+      const v = new Vehicle(0, 0, 0); applyPreset(preset, v);
+      let seenClr = null, seenRim = null;
+      const real = v.chassis.computeLoads.bind(v.chassis);
+      v.chassis.computeLoads = (...a) => { seenClr = a[6]; seenRim = a[7]; return real(...a); };
+      v.update(PHYSICS_DT, C());
+      const expClr = v.tyres.map((t) => t.sidewallClearance);
+      const expRim = v.tyres.map((t) => t.cornerRimRate);
+      const clrOk = Array.isArray(seenClr) && seenClr.length === v.tyres.length && seenClr.every((c, i) => near(c, expClr[i]));
+      const rimOk = Array.isArray(seenRim) && seenRim.length === v.tyres.length && seenRim.every((r, i) => r > 0 && near(r, expRim[i]));
+      check(`rim-production-wiring-${preset}`, clrOk && rimOk,
+        `Vehicle.update feeds ${preset} each tyre's own clearance + cornerRimRate to the chassis (clr ${clrOk}, rim ${rimOk})`);
+    }
+  }
 }
 
 // ---- 8. Reduction: stiff tyre + light wheel ==> the compliant chassis ----------

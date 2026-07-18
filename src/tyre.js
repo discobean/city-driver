@@ -151,15 +151,17 @@ const RIM_CONTACT_RATE = 2.5e6; // N/m per tyre
 // That over-read the chord ~5x, collided with the pressure membrane's independently requested
 // area (F/p), and clamped to the chord -- and the clamp is exactly where width dependence died.
 //
-// IDENTIFICATION (two authored constants per construction, exactly as before -- nothing invented):
-//   `carcassRadialRate`  the zero-pressure radial intercept. At p = 0 the air term vanishes and the
-//                        two springs are simply in series, so this field IS
-//                            k_belt*k_sidewall/(k_belt + k_sidewall)
-//                        -- precisely its existing documented meaning. It keeps its authored value,
-//                        and it FIXES k_sidewall once k_belt is known. Live: sidewallFromBelt().
-//   `beltBendingRate`    the belt's own bending stiffness against flattening (N/m). This REPLACES
-//                        the dimensionless `inflationVerticalFactor` (c_p) one-for-one: same count,
-//                        but a physical stiffness instead of a fitted pressure slope.
+// PARAMETERIZATION -- the two authored constants per construction are the two INDEPENDENT series legs:
+//   `beltBendingRate`    the belt's own bending stiffness against flattening (N/m).
+//   `sidewallRate`       the sidewall's radial compression stiffness (N/m).
+//   `carcassRadialRate`  the zero-pressure radial intercept, a DERIVED read-only getter = their series
+//                        pair k_belt*k_sidewall/(k_belt + k_sidewall). At p = 0 the air term vanishes
+//                        and only the two legs carry the load, so their series pair IS the zero-pressure
+//                        rate. Deriving it (rather than authoring it beside a leg) means any two
+//                        positive legs are valid -- no leg/pair pole, no invalid state.
+// OFFLINE, both legs are identified from the SAME anchors the old c_p used (see identifyStructure /
+// tools/identify-belt.mjs): the compound's zero-pressure intercept, its reference secant, and its
+// authored crown. beltBendingRate REPLACES the dimensionless inflationVerticalFactor (c_p) one-for-one.
 //
 // The authored beltBendingRate values were identified ONCE, offline, against the same legacy
 // reference the old c_p used (each construction's own placard size/pressure/rated load and its
@@ -1205,6 +1207,22 @@ export class Tyre {
     if (!preStage12) keys.push("treadCrownRatio", "carcassVerticalRate", "beltBendingRate", "sidewallRate");
     for (const k of keys) {
       if (typeof o[k] === "number") this[k] = o[k];
+    }
+    // MID-Stage-12 migration: an earlier Stage-12 schema authored (beltBendingRate, carcassRadialRate)
+    // and DERIVED the sidewall in _structure. This schema authors both legs, so a save with a belt but
+    // no sidewallRate would restore that belt beside the compound-DEFAULT sidewall -- a mixed
+    // construction. Reconstruct the sidewall from the save's OWN (belt, K0) pair, exactly the
+    // construction it ran. If that old pair was invalid (belt <= K0, i.e. it leaned on the retired
+    // clamp), reset BOTH legs to the compound default rather than keep an incoherent one.
+    if (!preStage12 && !("sidewallRate" in o) && typeof o.carcassRadialRate === "number") {
+      const k0 = o.carcassRadialRate;
+      if (this.beltBendingRate > k0) {
+        this.sidewallRate = sidewallFromBelt(k0, this.beltBendingRate);
+      } else {
+        const comp = TYRE_TYPES.find((x) => x.name === this.type) || TYRE_TYPES[0];
+        this.beltBendingRate = comp.beltBendingRate ?? DEFAULT_BELT_RATE;
+        this.sidewallRate = comp.sidewallRate ?? DEFAULT_SIDEWALL_RATE;
+      }
     }
     // One-way migration for pre-RATIO saves (older still): preserve the old effective crown at the
     // saved fitted width. Only applies to a Stage-12-era save that stored an absolute radius.
