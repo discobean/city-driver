@@ -285,8 +285,14 @@ export class CombustionEngine extends Powerplant {
       // NEGATIVE net torque (e.g. a 39 Nm engine vs a 22 Nm/krpm default debit).
       this._torque = driveNm + idleGov - c.engineBraking * (1 - s.throttle) * (rpm / 1000);
     } else {
-      // Stalled: no combustion, just pumping losses.
-      this._torque = -c.engineBraking * (rpm / 1000) * 0.4;
+      // Stalled: no combustion, just pumping + friction losses. These RESIST the crank's real
+      // rotation, so they must read its ACTUAL speed -- not the idle-clamped `rpm` above, which is
+      // only valid for a running engine (one that never turns below idle). A dead crank can sit at
+      // ANY speed, including zero: read the true speed and the loss is a viscous drag that opposes
+      // rotation and vanishes at rest. With the idle clamp it was instead a constant, sign-blind,
+      // idle-magnitude torque that MOTORED the stopped engine -- and, through an engaged clutch, the
+      // wheels -- backwards (a stalled, stopped car crept in reverse at ~109 rpm). Real speed fixes it.
+      this._torque = -c.engineBraking * ((this.engineOmega * RPM) / 1000) * 0.4;
     }
   }
 

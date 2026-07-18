@@ -806,6 +806,14 @@ export class Vehicle {
     this.clutchEngagement = engagement; // 1 = fully locked .. 0 = open (for the HUD's auto-clutch readout)
 
     const running = this.powerplant.running && !this.powerplant.cranking;
+    // A dead (stalled) engine with the clutch fully home is NOT slipping -- it is rigid driveline
+    // inertia the wheels turn. Lock it to the wheels (the stable rigid path, carrying the flywheel's
+    // reflected inertia) rather than the slipping-clutch integrator: fully engaged, that integrator
+    // saturates at the clutch cap and flip-flops sign every substep, motoring the stopped wheels
+    // BACKWARDS (a stalled, stopped car crept in reverse at ~110 rpm). A pressed clutch legitimately
+    // decouples the dead engine, so only lock when it is essentially home; a rolling lock still
+    // bump-starts it via lockTo's run-state check once the wheels spin it past the firing speed.
+    const stalledEngaged = !running && inGear && engagement >= 0.95;
     const flywheelInertia = this.powerplant.flywheelInertia;
     let nDriven = 0;
     for (const w of this.wheels) if (w.driven) nDriven++;
@@ -857,7 +865,7 @@ export class Vehicle {
       axleDriveTorque = (tA * x.fromRatio + tB * x.toRatio) * c.driveEfficiency;
       this.clutchEngagement = x.toEng; // HUD: the on-coming clutch taking up
       this.clutchSlipping = true;
-    } else if (clutchless ? (inGear && running) : (Math.abs(CLUTCH_STIFF * slip) <= cap && omegaTI >= idleOmega && running)) {
+    } else if (clutchless ? (inGear && running) : ((Math.abs(CLUTCH_STIFF * slip) <= cap && omegaTI >= idleOmega && running) || stalledEngaged)) {
       // Clutch holds (or is a rigid clutchless coupling): engine and wheels turn
       // together. The flywheel's reflected
       // inertia resists axle acceleration -> a heavier flywheel picks up lazily
