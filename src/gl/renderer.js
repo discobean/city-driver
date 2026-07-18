@@ -102,12 +102,17 @@ function wheelColor(spin) {
 
 // ---- Deformable tyre: a CLOSED surface of revolution (axle = local +y) whose vertices are RESHAPED
 // each frame to the live tyre state, so the wheel actually SQUATS and flattens instead of a rigid
-// cylinder clipping the road. The cross-section runs bead -> sidewall -> tread -> sidewall -> bead: the
-// two bead columns sit at the RIM radius (rigid, always circular) and CAP the tread band into a solid,
-// so a side-on view sees the grey sidewall face -- not straight through an open tube. Cosmetic only;
-// the numbers come from the physics (loadedRadius, crownRadius, section width, rim radius).
-const TYRE_AROUND = 48, TYRE_ACROSS = 14;   // circumferential x tread-lateral resolution
-const TYRE_COLS = TYRE_ACROSS + 1 + 2;      // tread strip + one bead/sidewall column each side
+// cylinder clipping the road. The lateral cross-section is a real tyre profile -- bead -> sidewall ->
+// ROUNDED SHOULDER -> crowned tread -> shoulder -> sidewall -> bead -- so the tread's outer edge rolls
+// smoothly into the sidewall instead of meeting it at a square corner. Cosmetic only; every dimension
+// comes from the physics (loadedRadius, crownRadius, section width, rim radius).
+const TYRE_AROUND = 48;                      // circumferential resolution
+const TREAD_SEG = 12, SHOULDER_SEG = 4;      // lateral segments across the flat tread / each rounded shoulder
+// Tread (the flat contact rubber) as a fraction of the section width; the remaining width per side is the
+// shoulder that rounds tread into sidewall. Mirrors the physics tread/section split (PATCH_WIDTH_FRAC).
+const TREAD_FRAC = 0.8;
+// Columns: left bead + left shoulder arc + tread strip + right shoulder arc + right bead.
+const TYRE_COLS = 1 + SHOULDER_SEG + (TREAD_SEG + 1) + SHOULDER_SEG + 1;
 function makeTyreGeometry() {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(new Float32Array((TYRE_AROUND + 1) * TYRE_COLS * 3), 3));
@@ -119,38 +124,57 @@ function makeTyreGeometry() {
   g.setIndex(idx);
   return g;
 }
-// Reshape the closed section from the live tyre geometry:
-//   crown -> the tread is a subtle BARREL (centre at the free radius, shoulders set back by the crown
-//            sagitta), so a lightly-loaded tyre touches only its centre and a normal one fills the tread;
-//   squat -> the hub sits at loadedRadius, so any tread vertex that would go below the road (local z
+// Build the undeformed lateral profile: for each column its lateral offset u, base radius R (from the
+// axle) and whether it is a rigid rim/bead point. Tread = a subtle crown BARREL (centre at the free
+// radius, shoulders set back by the crown sagitta). Shoulder = a quarter-circle arc of radius rs =
+// (section - tread) half-width, tangent to the flat tread at one end and vertical (into the sidewall) at
+// the other, so the corner is genuinely ROUNDED, not chamfered. Bead = the rim radius (rigid).
+function tyreProfile(freeRadius, crownRadius, sectionWidth, rimRadius) {
+  const sectionHalf = sectionWidth / 2, treadHalf = sectionHalf * TREAD_FRAC;
+  const rs = sectionHalf - treadHalf; // shoulder radius (rounds the tread edge down into the sidewall)
+  const crownSag = (u) => (crownRadius > Math.abs(u) ? crownRadius - Math.sqrt(crownRadius * crownRadius - u * u) : crownRadius);
+  const rEdge = freeRadius - crownSag(treadHalf); // tread radius where the shoulder begins
+  const U = [], R = [], RIM = [];
+  const push = (u, r, rim) => { U.push(u); R.push(r); RIM.push(rim); };
+  push(-sectionHalf, rimRadius, true);                                   // left bead
+  for (let k = SHOULDER_SEG; k >= 1; k--) {                              // left shoulder arc (down->up, a: pi/2 -> ~0)
+    const a = (Math.PI / 2) * (k / SHOULDER_SEG);
+    push(-(treadHalf + rs * Math.sin(a)), rEdge - rs * (1 - Math.cos(a)), false);
+  }
+  for (let j = 0; j <= TREAD_SEG; j++) {                                 // crowned tread
+    const u = -treadHalf + (j / TREAD_SEG) * (2 * treadHalf);
+    push(u, freeRadius - crownSag(u), false);
+  }
+  for (let k = 1; k <= SHOULDER_SEG; k++) {                              // right shoulder arc (up->down, a: ~0 -> pi/2)
+    const a = (Math.PI / 2) * (k / SHOULDER_SEG);
+    push(treadHalf + rs * Math.sin(a), rEdge - rs * (1 - Math.cos(a)), false);
+  }
+  push(sectionHalf, rimRadius, true);                                   // right bead
+  return { U, R, RIM };
+}
+// Sweep the profile around the axle and apply the live squat:
+//   squat -> the hub sits at loadedRadius, so any rubber vertex that would go below the road (local z
 //            below -loadedRadius) is FLATTENED onto it -> the contact patch. Its length grows with
 //            deflection and its width is crown-limited, matching the physics footprint;
-//   sidewall -> each end column drops from the tread shoulder down to the RIGID rim circle (radius
-//            rimRadius, never flattened), forming the grey sidewall annulus that closes the shape and
-//            visibly compresses at the bottom on a soft tyre. (Flat-ground approximation: the road is
-//            local z = -loadedRadius; exact under heading, ~exact under small roll.)
+//   sidewall -> the bead columns hold the RIGID rim circle (never flattened), so the shape stays closed
+//            and the sidewall visibly compresses at the bottom on a soft tyre. (Flat-ground
+//            approximation: the road is local z = -loadedRadius; exact under heading, ~exact under roll.)
 function deformTyre(geom, freeRadius, loadedRadius, crownRadius, sectionWidth, rimRadius) {
+  // Skip a transient frame with a not-yet-populated dimension (e.g. mid dev-HMR reload) rather than
+  // writing NaN vertices -- the geometry keeps its last good (or seeded round) shape until inputs are sane.
+  if (!(freeRadius > 0 && loadedRadius > 0 && crownRadius > 0 && sectionWidth > 0 && rimRadius > 0)) return;
   const pos = geom.attributes.position.array;
-  const halfW = sectionWidth / 2, roadZ = -loadedRadius;
+  const { U, R, RIM } = tyreProfile(freeRadius, crownRadius, sectionWidth, rimRadius);
+  const roadZ = -loadedRadius, floor = loadedRadius * 0.4;
   let k = 0;
   for (let i = 0; i <= TYRE_AROUND; i++) {
     const th = (i / TYRE_AROUND) * Math.PI * 2, s = Math.sin(th), c = Math.cos(th); // th=0 at the bottom
     for (let col = 0; col < TYRE_COLS; col++) {
-      const bead = col === 0 || col === TYRE_COLS - 1;
-      if (bead) {                          // rim circle: rigid, at the tread's outer edge (u = +/-halfW)
-        const u = col === 0 ? -halfW : halfW;
-        pos[k++] = rimRadius * s;          // x
-        pos[k++] = u;                      // y
-        pos[k++] = -rimRadius * c;         // z (NOT flattened: the rim is steel)
-      } else {
-        const j = col - 1, u = -halfW + (j / TYRE_ACROSS) * sectionWidth;
-        const sag = crownRadius > Math.abs(u) ? crownRadius - Math.sqrt(crownRadius * crownRadius - u * u) : crownRadius;
-        const R = Math.max(loadedRadius * 0.4, freeRadius - sag); // crowned tread radius at this lateral pos
-        const z = -R * c;
-        pos[k++] = R * s;                  // x (rolling direction)
-        pos[k++] = u;                      // y (across the axle)
-        pos[k++] = z < roadZ ? roadZ : z;  // z, flattened onto the road where it would penetrate
-      }
+      const r = Math.max(floor, R[col]);
+      const z = -r * c;
+      pos[k++] = r * s;                                    // x (rolling direction)
+      pos[k++] = U[col];                                   // y (across the axle)
+      pos[k++] = (!RIM[col] && z < roadZ) ? roadZ : z;     // flatten rubber onto the road; rim stays rigid
     }
   }
   geom.attributes.position.needsUpdate = true;
