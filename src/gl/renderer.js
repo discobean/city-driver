@@ -598,12 +598,24 @@ export class GLRenderer {
       const tyreGeom = makeTyreGeometry(); // deformable closed section (axle = local +y), reshaped per frame
       deformTyre(tyreGeom, w.r, w.r, w.crownR || w.r * 4, w.width, w.rimR); // seed as round (unloaded)
       const tyre = new THREE.Mesh(tyreGeom, tyreMat);
-      steer.add(tyre);
+      steer.add(tyre); // tyre stays in `steer`: it must NOT spin, so its contact patch stays pinned down
+      // The rim + spokes live in `spin`, which rotates about the axle (local y) so the wheel visibly turns.
+      const spin = new THREE.Group();
+      steer.add(spin);
       const rim = new THREE.Mesh(new THREE.CylinderGeometry(w.rimR, w.rimR, w.width + 0.02, 20),
         new THREE.MeshLambertMaterial({ color: COL.rim }));
-      steer.add(rim);
+      spin.add(rim);
+      // Two crossed bars across the rim face = 4 radial spokes, so the (otherwise symmetric) rim reads as
+      // spinning. Dark, for contrast against the grey rim, and a touch proud of the face so they catch light.
+      const spokeMat = new THREE.MeshLambertMaterial({ color: COL.wheel });
+      const spokeLen = w.rimR * 1.7, spokeDepth = w.width + 0.06, spokeThick = w.rimR * 0.16;
+      for (let s = 0; s < 2; s++) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(spokeLen, spokeDepth, spokeThick), spokeMat);
+        bar.rotation.y = (s * Math.PI) / 2; // 0 deg + 90 deg -> a "+" cross
+        spin.add(bar);
+      }
       group.add(wg);
-      return { wg, steer, tyreMat, tyreGeom, r: w.r, width: w.width, rimR: w.rimR };
+      return { wg, steer, spin, tyreMat, tyreGeom, r: w.r, width: w.width, rimR: w.rimR };
     });
 
     // Ground shadow blob: separate flat quad (not a child -- it stays on the
@@ -719,6 +731,10 @@ export class GLRenderer {
       rw.wg.position.z = loaded - stroke - rig.hRot;
       deformTyre(rw.tyreGeom, rw.r, loaded, w.crownRadius || rw.r * 4, rw.width, rw.rimR);
       rw.steer.rotation.z = w.steer || 0;
+      // Spin the rim by integrating the wheel's angular velocity over wall-clock time (cosmetic; the
+      // physics is untouched). Wrapped to keep the accumulator small and precise over a long drive.
+      rw.spinAngle = ((rw.spinAngle || 0) + (w.omega || 0) * this._spinDt) % (Math.PI * 2);
+      rw.spin.rotation.y = rw.spinAngle;
       rw.tyreMat.color.setHex(wheelColor(w.spin || 0));
     }
     this._placeShadow(rig, v.x, v.y, v.heading, lift);
@@ -817,6 +833,10 @@ export class GLRenderer {
 
   // ---- frame entry point ---------------------------------------------------
   render({ camera, vehicle, skids, world, bodyColor, showBody = true }) {
+    // Wall-clock step for cosmetic wheel-spin integration; clamped so a tab-resume can't fling the rims.
+    const now = typeof performance !== "undefined" ? performance.now() : 0;
+    this._spinDt = this._lastSpinT != null ? Math.min(0.05, Math.max(0, (now - this._lastSpinT) / 1000)) : 0;
+    this._lastSpinT = now;
     this._syncCamera(camera);
     this._syncTerrain(vehicle.terrain);
     const lists = [skids];
