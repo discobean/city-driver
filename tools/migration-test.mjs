@@ -1,9 +1,10 @@
 // Tyre.restore() save-schema migration matrix. Stage 12 reparameterized the vertical construction to
 // two authored legs (belt, sidewall) with the zero-pressure intercept DERIVED. Older saves carry other
-// schemas; each must migrate to a PHYSICAL construction (belt clears K0 by a real margin, so the derived
-// sidewall is finite and sane) -- never the retired near-singular pair the reparameterization removed.
+// schemas; each must migrate to a SUPPORTED construction (both legs inside the authored range, so the
+// derived pair is finite and sane) -- never the retired near-singular pair the reparameterization
+// removed. The range gate (verticalLegsSupported) is the single bound both restore() and this pin use.
 
-import { Tyre, TYRE_TYPES, verticalLegsSupported } from "../src/tyre.js";
+import { Tyre, TYRE_TYPES, verticalLegsSupported, BELT_RATE_RANGE, SIDEWALL_RATE_RANGE } from "../src/tyre.js";
 
 let failed = false;
 const ok = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`); if (!cond) failed = true; };
@@ -90,6 +91,18 @@ const isDefault = (t) => near(t.beltBendingRate, compound("sport").beltBendingRa
     { type: "sport" },                                                          // pre-Stage-12
   ];
   ok(cases.every((c) => physical(restored(c))), "every migrated save schema (margin sweep + reserialized poles) yields a physical construction");
+}
+
+// 8) RANGE ENDPOINTS pinned: every inclusive corner of the authored range is KEPT, and a value just
+//    outside ANY bound resets. Guards the gate's >= / <= against silently tightening to strict.
+{
+  const bMin = BELT_RATE_RANGE.min, bMax = BELT_RATE_RANGE.max, sMin = SIDEWALL_RATE_RANGE.min, sMax = SIDEWALL_RATE_RANGE.max;
+  const kept = (belt, sidewall) => { const t = restored({ type: "sport", beltBendingRate: belt, sidewallRate: sidewall }); return near(t.beltBendingRate, belt) && near(t.sidewallRate, sidewall); };
+  const corners = [[bMin, sMin], [bMin, sMax], [bMax, sMin], [bMax, sMax]];
+  ok(corners.every(([b, s]) => kept(b, s)), `all four inclusive range corners are KEPT (belt {${bMin / 1e3},${bMax / 1e3}} x sidewall {${sMin / 1e3},${sMax / 1e3}} kN/m)`);
+  const outside = [[bMin - 1, sMin], [bMax + 1, sMin], [bMin, sMin - 1], [bMin, sMax + 1]];
+  ok(outside.every(([b, s]) => !kept(b, s) && isDefault(restored({ type: "sport", beltBendingRate: b, sidewallRate: s }))),
+    `a value just outside ANY bound resets to compound default (belt +/-1, sidewall +/-1 of each endpoint)`);
 }
 
 console.log(failed ? "\nFAIL" : "\nOK  save-schema migration matrix sane");

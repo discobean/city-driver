@@ -111,8 +111,8 @@ const DEFAULT_SIDEWALL_RATE = (DEFAULT_CARCASS_RATE * DEFAULT_BELT_RATE) / (DEFA
 // physical-validity bound the save migration reuses. A leg outside this range is not a construction the
 // model supports: it is corruption, or a reserialized artifact of the RETIRED near-singular clamp (whose
 // sidewall reached ~3e11 N/m, ~1e5x this max). Single source of truth for the controls and restore().
-const BELT_RATE_RANGE = { min: 30e3, max: 1500e3 };
-const SIDEWALL_RATE_RANGE = { min: 50e3, max: 2000e3 };
+export const BELT_RATE_RANGE = { min: 30e3, max: 1500e3 };
+export const SIDEWALL_RATE_RANGE = { min: 50e3, max: 2000e3 };
 // A vertical construction the model SUPPORTS: two finite legs, each inside its authored range. Their
 // series pair is then automatically a valid zero-pressure intercept strictly below both -- no pole.
 export function verticalLegsSupported(beltRate, sidewallRate) {
