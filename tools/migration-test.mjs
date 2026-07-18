@@ -3,18 +3,18 @@
 // schemas; each must migrate to a PHYSICAL construction (belt clears K0 by a real margin, so the derived
 // sidewall is finite and sane) -- never the retired near-singular pair the reparameterization removed.
 
-import { Tyre, TYRE_TYPES } from "../src/tyre.js";
+import { Tyre, TYRE_TYPES, verticalLegsSupported } from "../src/tyre.js";
 
 let failed = false;
 const ok = (cond, msg) => { console.log(`${cond ? "PASS" : "FAIL"}  ${msg}`); if (!cond) failed = true; };
 const near = (a, b, rel = 1e-6) => Math.abs(a - b) <= rel * Math.max(1, Math.abs(a), Math.abs(b));
 const sidewallOf = (k0, belt) => (k0 * belt) / (belt - k0);
 const compound = (name) => TYRE_TYPES.find((x) => x.name === name);
-// A construction is "physical" if belt clears the zero-pressure pair by a real margin, so the sidewall
-// is not a near-singular pole. Any real tyre has belt ~1.5-2x its pair; a pole needs belt ~= pair.
-const physical = (t) => t.beltBendingRate > 0 && t.sidewallRate > 0 &&
-  t.carcassRadialRate < t.beltBendingRate && t.carcassRadialRate < t.sidewallRate &&
-  t.sidewallRate < 100 * t.carcassRadialRate; // no ~3e11 sidewall
+// "Physical" == the model's own support predicate (both legs in the authored construction range), the
+// SAME bound restore() gates on and the sliders declare. A near-singular pole (belt ~= K0 -> huge
+// sidewall) fails it because the sidewall lands far outside its range.
+const physical = (t) => verticalLegsSupported(t.beltBendingRate, t.sidewallRate) &&
+  t.carcassRadialRate < t.beltBendingRate && t.carcassRadialRate < t.sidewallRate;
 
 const restored = (save) => { const t = new Tyre("sport", 0.32); t.restore(save); return t; };
 const isDefault = (t) => near(t.beltBendingRate, compound("sport").beltBendingRate) && near(t.sidewallRate, compound("sport").sidewallRate);
@@ -32,6 +32,24 @@ const isDefault = (t) => near(t.beltBendingRate, compound("sport").beltBendingRa
   const k0 = 300e3, t = restored({ type: "sport", beltBendingRate: k0 * (1 + 1e-6), carcassRadialRate: k0 });
   ok(isDefault(t) && physical(t),
     `epsilon-normalized (belt=K0*(1+1e-6), K0 300) -> resets to compound default (sidewall ${(t.sidewallRate / 1e3).toFixed(1)} kN/m, NOT ~3e11)`);
+}
+
+// 2a) NEAR-POLE just above the retired 1e-4 margin (belt = K0*(1+1e-3)): reconstructs a sidewall far
+//     outside its range, so the physical gate must reset it (the old margin let this through).
+{
+  const k0 = 300e3, t = restored({ type: "sport", beltBendingRate: k0 * (1 + 1e-3), carcassRadialRate: k0 });
+  ok(isDefault(t) && physical(t),
+    `near-pole (belt=K0*(1+1e-3)) -> sidewall would be ${(sidewallOf(k0, k0 * (1 + 1e-3)) / 1e6).toFixed(0)} MN/m, out of range -> resets`);
+}
+
+// 2b) RESERIALIZED epsilon pair (BOTH legs baked in): a 499a951 epsilon save loaded under bb7364a
+//     reconstructed sidewall ~3e11 and reserialized both legs. That "current schema" save skips the
+//     no-sidewall branch, so the physical gate must catch the out-of-range sidewall and reset.
+{
+  const k0 = 300e3, belt = k0 * (1 + 1e-6);
+  const t = restored({ type: "sport", beltBendingRate: belt, sidewallRate: sidewallOf(k0, belt), carcassRadialRate: k0 });
+  ok(isDefault(t) && physical(t),
+    `reserialized epsilon (both legs, sidewall ${(sidewallOf(k0, belt) / 1e9).toFixed(0)}e9 N/m) -> gate resets to compound default`);
 }
 
 // 3) RAW invalid pair (belt <= K0): reset.
@@ -61,15 +79,17 @@ const isDefault = (t) => near(t.beltBendingRate, compound("sport").beltBendingRa
 
 // 7) EVERY migrated construction is physical -- no reachable near-singular sidewall from any schema.
 {
+  const swp = (k0, eps) => ({ beltBendingRate: k0 * (1 + eps), sidewallRate: sidewallOf(k0, k0 * (1 + eps)), carcassRadialRate: k0 });
   const cases = [
-    { type: "sport", beltBendingRate: 400e3, carcassRadialRate: 180e3 },
-    { type: "sport", beltBendingRate: 300e3 * (1 + 1e-6), carcassRadialRate: 300e3 },
-    { type: "sport", beltBendingRate: 200e3, carcassRadialRate: 200e3 },       // belt == K0
-    { type: "sport", beltBendingRate: 200e3 * (1 + 1e-5), carcassRadialRate: 200e3 }, // just inside margin
-    { type: "sport", beltBendingRate: 500e3 },
-    { type: "sport" },
+    { type: "sport", beltBendingRate: 400e3, carcassRadialRate: 180e3 },        // valid no-sidewall
+    { type: "sport", beltBendingRate: 300e3 * (1 + 1e-6), carcassRadialRate: 300e3 }, // epsilon no-sidewall
+    { type: "sport", beltBendingRate: 200e3, carcassRadialRate: 200e3 },        // belt == K0
+    ...[1e-6, 1e-5, 1e-4, 1e-3, 1e-2].map((e) => ({ type: "sport", beltBendingRate: 300e3 * (1 + e), carcassRadialRate: 300e3 })), // margin sweep, no-sidewall
+    ...[1e-6, 1e-4, 1e-2].map((e) => ({ type: "sport", ...swp(300e3, e) })),     // reserialized both-legs poles
+    { type: "sport", beltBendingRate: 500e3 },                                  // belt-only
+    { type: "sport" },                                                          // pre-Stage-12
   ];
-  ok(cases.every((c) => physical(restored(c))), "every migrated save schema yields a physical construction (no near-singular sidewall)");
+  ok(cases.every((c) => physical(restored(c))), "every migrated save schema (margin sweep + reserialized poles) yields a physical construction");
 }
 
 console.log(failed ? "\nFAIL" : "\nOK  save-schema migration matrix sane");

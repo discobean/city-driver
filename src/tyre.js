@@ -107,6 +107,19 @@ const DEFAULT_BELT_RATE = 166.6e3;
 // Sidewall default: the leg that, in series with DEFAULT_BELT_RATE, gives the DEFAULT_CARCASS_RATE
 // zero-pressure pair. Authored as a leg (not derived from a pair) so the pair is always valid.
 const DEFAULT_SIDEWALL_RATE = (DEFAULT_CARCASS_RATE * DEFAULT_BELT_RATE) / (DEFAULT_BELT_RATE - DEFAULT_CARCASS_RATE);
+// Authored construction ranges for the two vertical legs -- the panel's declared valid span, AND the
+// physical-validity bound the save migration reuses. A leg outside this range is not a construction the
+// model supports: it is corruption, or a reserialized artifact of the RETIRED near-singular clamp (whose
+// sidewall reached ~3e11 N/m, ~1e5x this max). Single source of truth for the controls and restore().
+const BELT_RATE_RANGE = { min: 30e3, max: 1500e3 };
+const SIDEWALL_RATE_RANGE = { min: 50e3, max: 2000e3 };
+// A vertical construction the model SUPPORTS: two finite legs, each inside its authored range. Their
+// series pair is then automatically a valid zero-pressure intercept strictly below both -- no pole.
+export function verticalLegsSupported(beltRate, sidewallRate) {
+  return Number.isFinite(beltRate) && Number.isFinite(sidewallRate) &&
+    beltRate >= BELT_RATE_RANGE.min && beltRate <= BELT_RATE_RANGE.max &&
+    sidewallRate >= SIDEWALL_RATE_RANGE.min && sidewallRate <= SIDEWALL_RATE_RANGE.max;
+}
 // Rim/road contact stiffness once the tyre bottoms (the wheel flange reaches the road). Steel-on-
 // asphalt is far stiffer than the pneumatic tyre, so this is near-rigid; it is held FINITE (not a
 // hard constraint) so the quarter-car keeps a finite kt and stays inside its explicit-spring bound.
@@ -548,8 +561,8 @@ const TYRE_CONTROLS = [
   // The two INDEPENDENT vertical legs. Any positive pair is valid (their series pair is strictly below
   // both), so both sliders span their full range with no cross-constraint. The zero-pressure rate is a
   // read-only derived readout of the two.
-  { key: "beltBendingRate", label: "Belt bending rate", min: 30e3, max: 1500e3, step: 5e3, geom: true, resyncsDerived: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` },
-  { key: "sidewallRate", label: "Sidewall rate", min: 50e3, max: 2000e3, step: 10e3, geom: true, resyncsDerived: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` },
+  { key: "beltBendingRate", label: "Belt bending rate", min: BELT_RATE_RANGE.min, max: BELT_RATE_RANGE.max, step: 5e3, geom: true, resyncsDerived: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` },
+  { key: "sidewallRate", label: "Sidewall rate", min: SIDEWALL_RATE_RANGE.min, max: SIDEWALL_RATE_RANGE.max, step: 10e3, geom: true, resyncsDerived: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` },
   { key: "carcassRadialRate", label: "Zero-pressure rate", readOnly: true, geom: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m (derived)` },
   { key: "camberGain", label: "Camber gain", min: 0, max: 1.2, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "staticCamber", label: "Static camber", min: -0.06, max: 0.06, step: 0.005, fmt: (v) => `${(v * 57.3).toFixed(1)}°` },
@@ -1209,25 +1222,30 @@ export class Tyre {
       if (typeof o[k] === "number") this[k] = o[k];
     }
     // MID-Stage-12 migration: an earlier Stage-12 schema authored (beltBendingRate, carcassRadialRate)
-    // and DERIVED the sidewall in _structure. This schema authors both legs, so a save with a belt but
-    // no sidewallRate must have its sidewall RECONSTRUCTED from the save's own (belt, K0) pair -- exactly
-    // the construction it ran -- not left beside the compound-DEFAULT sidewall (a mixed construction).
-    // Reset to the compound default UNLESS the old pair is independently physical: belt must clear K0 by
-    // a real margin. That rejects (a) belt <= K0 (raw invalid), and (b) the RETIRED epsilon-normalized
-    // signature belt = K0*(1+1e-6) -- a 499a951 save where the old clamp fired, which would otherwise
-    // reconstruct the ~3e11 N/m near-singular sidewall this stage removed. A genuine construction has
-    // belt ~1.5-2x K0, far outside this margin, so it always reconstructs. Belt-only saves (no K0 to
-    // reconstruct from) also reset. MARGIN_MIN is 100x the retired epsilon, well below any real ratio.
+    // and DERIVED the sidewall. This schema authors both legs, so a save with a belt but no sidewallRate
+    // must have its sidewall RECONSTRUCTED from the save's own (belt, K0) pair -- the construction it ran
+    // -- not left beside the compound default (a mixed construction). Reconstruct only when belt > K0
+    // (a valid pair); otherwise mark BOTH legs unsupported so the physical gate resets them, rather than
+    // keep the restored belt beside a default sidewall (a mixed K0). The gate below then judges the RESULT.
     if (!preStage12 && !("sidewallRate" in o)) {
-      const MARGIN_MIN = 1e-4; // belt must exceed K0 by at least this fraction to be a physical pair
       const k0 = o.carcassRadialRate;
-      if (typeof k0 === "number" && this.beltBendingRate > k0 * (1 + MARGIN_MIN)) {
+      if (typeof k0 === "number" && this.beltBendingRate > k0) {
         this.sidewallRate = sidewallFromBelt(k0, this.beltBendingRate);
       } else {
-        const comp = TYRE_TYPES.find((x) => x.name === this.type) || TYRE_TYPES[0];
-        this.beltBendingRate = comp.beltBendingRate ?? DEFAULT_BELT_RATE;
-        this.sidewallRate = comp.sidewallRate ?? DEFAULT_SIDEWALL_RATE;
+        this.sidewallRate = NaN; // no faithful pair -> fail the gate -> reset to compound default
       }
+    }
+    // PHYSICAL VALIDITY GATE -- applied to the FINAL legs of EVERY schema (reconstructed above, or a
+    // both-legs "current" save). A construction whose legs fall outside the authored range is not one
+    // the model supports: a raw invalid/mixed pair, a near-pole reconstruction (belt just above K0 gives
+    // a sidewall far past its max), OR a reserialized artifact of the retired clamp -- a both-legs save
+    // carrying the ~3e11 N/m near-singular sidewall, which the no-sidewall branch never sees. Any of
+    // these resets to the compound default. The bound is the panel's declared authoring range (the same
+    // one verticalLegsSupported and the sliders use), not a hand-picked tolerance.
+    if (!verticalLegsSupported(this.beltBendingRate, this.sidewallRate)) {
+      const comp = TYRE_TYPES.find((x) => x.name === this.type) || TYRE_TYPES[0];
+      this.beltBendingRate = comp.beltBendingRate ?? DEFAULT_BELT_RATE;
+      this.sidewallRate = comp.sidewallRate ?? DEFAULT_SIDEWALL_RATE;
     }
     // One-way migration for pre-RATIO saves (older still): preserve the old effective crown at the
     // saved fitted width. Only applies to a Stage-12-era save that stored an absolute radius.
