@@ -1210,13 +1210,18 @@ export class Tyre {
     }
     // MID-Stage-12 migration: an earlier Stage-12 schema authored (beltBendingRate, carcassRadialRate)
     // and DERIVED the sidewall in _structure. This schema authors both legs, so a save with a belt but
-    // no sidewallRate would restore that belt beside the compound-DEFAULT sidewall -- a mixed
-    // construction. Reconstruct the sidewall from the save's OWN (belt, K0) pair, exactly the
-    // construction it ran. If that old pair was invalid (belt <= K0, i.e. it leaned on the retired
-    // clamp), reset BOTH legs to the compound default rather than keep an incoherent one.
-    if (!preStage12 && !("sidewallRate" in o) && typeof o.carcassRadialRate === "number") {
+    // no sidewallRate must have its sidewall RECONSTRUCTED from the save's own (belt, K0) pair -- exactly
+    // the construction it ran -- not left beside the compound-DEFAULT sidewall (a mixed construction).
+    // Reset to the compound default UNLESS the old pair is independently physical: belt must clear K0 by
+    // a real margin. That rejects (a) belt <= K0 (raw invalid), and (b) the RETIRED epsilon-normalized
+    // signature belt = K0*(1+1e-6) -- a 499a951 save where the old clamp fired, which would otherwise
+    // reconstruct the ~3e11 N/m near-singular sidewall this stage removed. A genuine construction has
+    // belt ~1.5-2x K0, far outside this margin, so it always reconstructs. Belt-only saves (no K0 to
+    // reconstruct from) also reset. MARGIN_MIN is 100x the retired epsilon, well below any real ratio.
+    if (!preStage12 && !("sidewallRate" in o)) {
+      const MARGIN_MIN = 1e-4; // belt must exceed K0 by at least this fraction to be a physical pair
       const k0 = o.carcassRadialRate;
-      if (this.beltBendingRate > k0) {
+      if (typeof k0 === "number" && this.beltBendingRate > k0 * (1 + MARGIN_MIN)) {
         this.sidewallRate = sidewallFromBelt(k0, this.beltBendingRate);
       } else {
         const comp = TYRE_TYPES.find((x) => x.name === this.type) || TYRE_TYPES[0];

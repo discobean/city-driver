@@ -514,11 +514,11 @@ export class Vehicle {
   // Author the carcass structural vertical rate (N/m) on an axle -- where a preset's
   // construction differs from its compound default (a high-ply truck carcass on the bus).
   setTyreCarcassRate(axle, rate) { if (typeof rate === "number") this.axleTyre(axle).carcassVerticalRate = rate; }
-  // Author the zero-pressure radial intercept independently of width-tilt stiffness.
+  // Author the two independent vertical series legs. The zero-pressure radial intercept is their
+  // DERIVED series pair (carcassRadialRate getter), not set here.
   setTyreSidewallRate(axle, rate) { if (typeof rate === "number") this.axleTyre(axle).sidewallRate = rate; }
   setTyreBeltRate(axle, rate) { if (typeof rate === "number") this.axleTyre(axle).beltBendingRate = rate; }
   setTyreCrownRatio(axle, ratio) { if (typeof ratio === "number") this.axleTyre(axle).treadCrownRatio = ratio; }
-  // Author the pressure-sweep slope c_p=(dK/dp)/(count*diameter) for a construction.
   // Restore an axle (both sides) to the baseline tyre size. Preset load calls this
   // before applying any per-axle override, so a car with no `modes.wheels` fits
   // the default size instead of keeping the previous car's fitted one.
