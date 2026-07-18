@@ -24,8 +24,8 @@ const sig = (t, load) => t.relaxationLengths(load, t.radiusGeometry(load));
 {
   const t = new Tyre("sport", 0.32);
   const s = sig(t, t.ratedLoad);
-  ok(near(s.lateral, 0.444, 3e-3) && near(s.longitudinal, 0.248, 3e-3),
-    `reference sport sigma lat ${s.lateral.toFixed(3)} long ${s.longitudinal.toFixed(3)} (emergent; was 0.55/0.35 pre-Stage-12)`);
+  ok(near(s.lateral, 0.443, 3e-3) && near(s.longitudinal, 0.233, 3e-3),
+    `reference sport sigma lat ${s.lateral.toFixed(3)} long ${s.longitudinal.toFixed(3)} (emergent; was 0.55/0.35 pre-Stage-12, shifted again by the crown-fraction recalibration)`);
 }
 
 // 2) HIGHER PRESSURE -> smaller patch -> shorter sigma. Pressure now acts THROUGH the geometry (the

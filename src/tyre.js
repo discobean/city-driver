@@ -83,6 +83,17 @@ const DEFAULT_PRESSURE_PA = 230000; // Pa gauge (~2.3 bar): a sane car cold plac
 // REDUCED construction model held constant for now -- it is NOT tuned per vehicle, and
 // load/pressure-dependent widening + camber-driven narrowing arrive with the strip model.
 const PATCH_WIDTH_FRAC = 0.8;
+// Absolute tread crown radius from the authored dimensionless `treadCrownRatio`, scaling as the
+// contact WIDTH SQUARED (not linearly). At the base tread width it equals ratio*REF_PATCH_WIDTH
+// (unchanged, so the compound's base meaning is preserved), but a WIDER tyre gets a proportionally
+// FLATTER crown. That holds the contact patch at ~the same fraction of the tread across every size --
+// with linear (geometrically-similar) scaling the patch width grew only as sqrt(width) while the tread
+// grew as width, so a fat tyre laid a thin contact strip. width^2 makes the crown chord grow WITH the
+// tread. (REF_PATCH_WIDTH is defined below; inlined here as PATCH_WIDTH_FRAC*BASE_WIDTH to avoid a TDZ.)
+const crownRadiusFromRatio = (treadCrownRatio, width) => {
+  const contactWidth = PATCH_WIDTH_FRAC * width;
+  return (treadCrownRatio * contactWidth * contactWidth) / (PATCH_WIDTH_FRAC * BASE_WIDTH);
+};
 
 // --- Width strips: normal-load distribution across the patch under camber ---------
 // ACTIVE: drives the camber capacity ratio (camberCapacityRatio -> the common force
@@ -264,40 +275,35 @@ function sidewallFromBelt(zeroPressureRate, beltRate) {
   return (zeroPressureRate * beltRate) / (beltRate - zeroPressureRate);
 }
 
-// OFFLINE identification -- the provenance of every authored beltBendingRate.
+// OFFLINE identification -- the provenance of every authored beltBendingRate AND treadCrownRatio.
 //
-// treadCrownRatio is an AUTHORED geometry property (like a measured tread crown radius), NOT solved
-// here. That leaves two structural unknowns (k_belt, k_sidewall) against two independent physical
-// anchors, so the split is exactly determined with nothing to fit:
-//   * `zeroPressureRate` (carcassRadialRate)  the p=0 series pair: k_b*k_s/(k_b+k_s).
-//   * `totalRate` at the reference (placard, rated load): the emergent SECANT rate.
-// The reference contact LENGTH is NOT preserved -- it EMERGES from the authored crown + the belt
-// flattening. (Codex-endorsed, owner-chosen: crown is geometry, not a closure variable that absorbs
-// inconsistency among the legacy anchors.)
+// The authored construction target is a CONTACT FRACTION: the fraction of the tread that touches at the
+// reference (placard, rated load). Crown geometry is DERIVED to hit it -- an authored crown radius is
+// not independently measured here, and picking it directly gave patches that were too narrow and, with
+// the old linear width scaling, thinned further on wide tyres. Targeting the fraction (+ the width^2
+// crown scaling) instead holds the footprint at that fraction of the tread across every size.
 //
-// Sidewall follows from the belt via the zero-pressure pair; the reference secant then fixes delta_b
-// (delta_total - delta_c); the belt's own equilibrium F = p*A(delta_b, crown) + k_b*delta_b is the
-// residual driven to zero for k_belt. Raising k_belt SOFTENS the derived sidewall (k_s = K0*k_b/(k_b-K0)
-// falls as k_b rises), so delta_c grows and delta_b shrinks at the fixed delta_total; both the air-area
-// force and k_b*delta_b then fall -- the residual is strictly DECREASING in k_belt, so the bracketed
-// bisection root is unique.
-export function identifyStructure({ zeroPressureRate, totalRate, ratedLoad, radius, width, aspectRatio, treadCrownRatio, pressurePa, tyreCount = 1 }) {
+// Three physical anchors, exactly determined -- nothing free to fit:
+//   * `zeroPressureRate` (K0)   the p=0 series pair: k_b*k_s/(k_b+k_s).
+//   * `totalRate` (secant)      the emergent corner rate at the reference.
+//   * `contactFraction`         the reference patch WIDTH = fraction * tread width.
+// Sidewall follows from the belt via K0; the secant fixes delta_b (delta_total - delta_c); the belt's
+// own equilibrium F = p*A + k_b*delta_b -- with A the TARGET area (fraction*treadWidth * free-radius
+// chord) -- is the residual, strictly decreasing in k_belt, so the bracketed bisection root is unique.
+// The crown radius that makes the crown chord equal that target width at delta_b is then explicit, and
+// treadCrownRatio is it expressed in the width^2 scaling (crownRadiusFromRatio).
+export function identifyStructure({ zeroPressureRate, totalRate, ratedLoad, radius, width, aspectRatio, contactFraction, pressurePa, tyreCount = 1 }) {
   const K0 = zeroPressureRate, F = ratedLoad / tyreCount, S = totalRate / tyreCount;
   if (!(K0 < S)) throw new RangeError(`zero-pressure rate ${K0} must be below the reference total ${S}: inflating cannot soften`);
-  const geom = {
-    radius,
-    sidewallHeight: width * aspectRatio,
-    contactWidth: PATCH_WIDTH_FRAC * width,
-    treadCrownRadius: treadCrownRatio * PATCH_WIDTH_FRAC * width,
-    pressurePatch: pressurePa,
-    beltRate: 0,
-  };
+  if (!(contactFraction > 0) || !(contactFraction < 1)) throw new RangeError(`contact fraction must be in (0,1), got ${contactFraction}`);
+  const contactWidth = PATCH_WIDTH_FRAC * width, targetWidth = contactFraction * contactWidth;
   // Given k_belt: sidewall from the zero-pressure pair, then delta_b = delta_total - F/k_sidewall.
   const deltaBeltFrom = (kb) => F * (1 / S - 1 / sidewallFromBelt(K0, kb));
+  // Belt equilibrium at the TARGET area (target width x free-radius chord): p*A + k_b*delta_b == F.
   const residual = (kb) => {
     const db = deltaBeltFrom(kb);
     if (!(db > 0)) return -Infinity; // this k_belt leaves no belt flattening at the reference secant
-    return beltForce(db, { ...geom, beltRate: kb }) - F;
+    return pressurePa * targetWidth * flatChord(db, radius) + kb * db - F;
   };
   const lo0 = K0 * (1 + 1e-9), hi0 = (S * K0) / (S - K0);
   if (!(residual(lo0) > 0)) throw new RangeError(`cannot identify a belt rate for K0=${K0} at total ${S}: belt too soft at the reference`);
@@ -306,12 +312,16 @@ export function identifyStructure({ zeroPressureRate, totalRate, ratedLoad, radi
   const beltRate = (lo + hi) / 2;
   const sidewallRate = sidewallFromBelt(K0, beltRate);
   const deltaBelt = deltaBeltFrom(beltRate);
-  const patch = beltContactArea(deltaBelt, { ...geom, beltRate });
+  // Crown radius making the crown chord == targetWidth at delta_b, then the dimensionless ratio via the
+  // width^2 scaling (invert crownRadiusFromRatio at this width).
+  const crownRadius = ((targetWidth / 2) ** 2 + deltaBelt * deltaBelt) / (2 * deltaBelt);
+  const treadCrownRatio = (crownRadius * (PATCH_WIDTH_FRAC * BASE_WIDTH)) / (contactWidth * contactWidth);
+  const length = flatChord(deltaBelt, radius);
   return {
-    beltRate, sidewallRate, deltaBelt,
+    beltRate, sidewallRate, treadCrownRatio, deltaBelt,
     deltaSidewall: F / sidewallRate, deltaTotal: F / S,
-    referenceWidth: patch.width, referenceLength: patch.length, referenceArea: patch.area,
-    structuralShare: (beltRate * deltaBelt) / F, // belt's fraction of the reference load
+    referenceWidth: targetWidth, referenceLength: length, referenceArea: targetWidth * length,
+    structuralShare: (beltRate * deltaBelt) / F, contactFraction,
   };
 }
 
@@ -444,16 +454,18 @@ const REF_RATED_LOAD = loadIndexToKg(sizeLoadIndex({ width: BASE_WIDTH, aspectRa
 const REF_CORNER_VERTICAL_RATE = 250e3; // default car reference used only to identify k_t
 const REF_TOTAL_RATE = 250e3; // the legacy reference corner secant every base compound reproduces
 
-// Belt bending rate for a BASE-size construction whose reference secant is EXACTLY REF_TOTAL_RATE.
-// DERIVED at load from the compound's own zero-pressure intercept + authored crown (not a rounded
-// literal), so the reference anchor is exact to float precision and re-derives if K0/crown are edited.
-const structureForBaseCompound = (zeroPressureRate, treadCrownRatio) =>
+// A BASE-size construction identified from its zero-pressure intercept + authored CONTACT FRACTION,
+// whose reference secant is EXACTLY REF_TOTAL_RATE. All three (belt, sidewall, crown ratio) are DERIVED
+// at load (not rounded literals), so the anchors are exact to float precision and re-derive if the
+// intercept or fraction are edited. Each compound exposes the three via the accessors below.
+const structureForBaseCompound = (zeroPressureRate, contactFraction) =>
   identifyStructure({
     zeroPressureRate, totalRate: REF_TOTAL_RATE, ratedLoad: REF_RATED_LOAD,
-    radius: BASE_RADIUS, width: BASE_WIDTH, aspectRatio: BASE_ASPECT, treadCrownRatio, pressurePa: DEFAULT_PRESSURE_PA,
+    radius: BASE_RADIUS, width: BASE_WIDTH, aspectRatio: BASE_ASPECT, contactFraction, pressurePa: DEFAULT_PRESSURE_PA,
   });
-const beltRateForBaseCompound = (zeroPressureRate, treadCrownRatio) => structureForBaseCompound(zeroPressureRate, treadCrownRatio).beltRate;
-const sidewallRateForBaseCompound = (zeroPressureRate, treadCrownRatio) => structureForBaseCompound(zeroPressureRate, treadCrownRatio).sidewallRate;
+const beltRateForBaseCompound = (zeroPressureRate, contactFraction) => structureForBaseCompound(zeroPressureRate, contactFraction).beltRate;
+const sidewallRateForBaseCompound = (zeroPressureRate, contactFraction) => structureForBaseCompound(zeroPressureRate, contactFraction).sidewallRate;
+const crownRatioForBaseCompound = (zeroPressureRate, contactFraction) => structureForBaseCompound(zeroPressureRate, contactFraction).treadCrownRatio;
 
 // Allocate the pressure-requested area using a geometric transverse intersection width, then
 // apply the independent longitudinal chord as a validity ceiling.
@@ -535,11 +547,11 @@ const stage11InputsFromPhysicalTread = (grip, legacyCornering, treadShearStiffne
 // It must not be conflated with the width-tilt rate above: both are carcass modes,
 // but a radial pressure sweep and a camber footprint test measure different DOFs.
 export const TYRE_TYPES = [ // final two helper args are legacy sigma_lat/sigma_long provenance (m)
-  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, ...stage11InputsFromPhysicalTread(1.12, 17, 125e6, 0.55, 0.35), treadCrownRatio: 0.22 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.15, carcassVerticalRate: 135e3, beltBendingRate: beltRateForBaseCompound(135e3, 0.22 / REF_PATCH_WIDTH), sidewallRate: sidewallRateForBaseCompound(135e3, 0.22 / REF_PATCH_WIDTH) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; summer performance
-  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.95, 14, 87.5e6, 0.65, 0.42), treadCrownRatio: 0.20 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.12, carcassVerticalRate: 95e3, beltBendingRate: beltRateForBaseCompound(95e3, 0.20 / REF_PATCH_WIDTH), sidewallRate: sidewallRateForBaseCompound(95e3, 0.20 / REF_PATCH_WIDTH) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; all-season road
-  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, ...stage11InputsFromPhysicalTread(1.50, 22, 209.3e6, 0.42, 0.28), treadCrownRatio: 0.30 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.22, carcassVerticalRate: 180e3, beltBendingRate: beltRateForBaseCompound(180e3, 0.30 / REF_PATCH_WIDTH), sidewallRate: sidewallRateForBaseCompound(180e3, 0.30 / REF_PATCH_WIDTH) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; race slick
-  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, ...stage11InputsFromPhysicalTread(0.95, 12, 84.3e6, 0.60, 0.40), treadCrownRatio: 0.24 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.10, carcassVerticalRate: 140e3, beltBendingRate: beltRateForBaseCompound(140e3, 0.24 / REF_PATCH_WIDTH), sidewallRate: sidewallRateForBaseCompound(140e3, 0.24 / REF_PATCH_WIDTH) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; hard drift construction
-  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.75, 10, 51.9e6, 0.75, 0.50), treadCrownRatio: 0.22 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.08, carcassVerticalRate: 80e3, beltBendingRate: beltRateForBaseCompound(80e3, 0.22 / REF_PATCH_WIDTH), sidewallRate: sidewallRateForBaseCompound(80e3, 0.22 / REF_PATCH_WIDTH) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; flexible A/T
+  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, ...stage11InputsFromPhysicalTread(1.12, 17, 125e6, 0.55, 0.35), treadCrownRatio: crownRatioForBaseCompound(135e3, 0.88), damp: 0.4, loadSens: 0.15, carcassVerticalRate: 135e3, beltBendingRate: beltRateForBaseCompound(135e3, 0.88), sidewallRate: sidewallRateForBaseCompound(135e3, 0.88) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; summer performance
+  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.95, 14, 87.5e6, 0.65, 0.42), treadCrownRatio: crownRatioForBaseCompound(95e3, 0.88), damp: 0.4, loadSens: 0.12, carcassVerticalRate: 95e3, beltBendingRate: beltRateForBaseCompound(95e3, 0.88), sidewallRate: sidewallRateForBaseCompound(95e3, 0.88) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; all-season road
+  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, ...stage11InputsFromPhysicalTread(1.50, 22, 209.3e6, 0.42, 0.28), treadCrownRatio: crownRatioForBaseCompound(180e3, 0.98), damp: 0.4, loadSens: 0.22, carcassVerticalRate: 180e3, beltBendingRate: beltRateForBaseCompound(180e3, 0.98), sidewallRate: sidewallRateForBaseCompound(180e3, 0.98) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; race slick
+  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, ...stage11InputsFromPhysicalTread(0.95, 12, 84.3e6, 0.60, 0.40), treadCrownRatio: crownRatioForBaseCompound(140e3, 0.90), damp: 0.4, loadSens: 0.10, carcassVerticalRate: 140e3, beltBendingRate: beltRateForBaseCompound(140e3, 0.90), sidewallRate: sidewallRateForBaseCompound(140e3, 0.90) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; hard drift construction
+  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.75, 10, 51.9e6, 0.75, 0.50), treadCrownRatio: crownRatioForBaseCompound(80e3, 0.80), damp: 0.4, loadSens: 0.08, carcassVerticalRate: 80e3, beltBendingRate: beltRateForBaseCompound(80e3, 0.80), sidewallRate: sidewallRateForBaseCompound(80e3, 0.80) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; flexible A/T
 ];
 
 // The sliders a tyre presents to the tuning panel (they target the tyre instance,
@@ -781,7 +793,7 @@ export class Tyre {
       radius: this.radius,
       sidewallHeight: Math.max(0, this.radius - this.rimRadius),
       contactWidth: PATCH_WIDTH_FRAC * this.width,
-      treadCrownRadius: this.treadCrownRatio * PATCH_WIDTH_FRAC * this.width,
+      treadCrownRadius: crownRadiusFromRatio(this.treadCrownRatio, this.width),
       // Air acts at GAUGE pressure. carcassFactor is NOT applied here: it was the old membrane's
       // surrogate for the carcass load share (mean contact pressure > gauge), and that share is now
       // an EXPLICIT belt-bending term. Multiplying here too would double-count it (Codex P3).

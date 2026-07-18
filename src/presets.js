@@ -220,7 +220,7 @@ const INLINE_PRESETS = [
       rollGradient: 0.061, rollStiffFrac: 0.46, // soft, lots of body lean (~3.5 deg/g)
       brakeTorque: 2200, ebrakeTorque: 900, brakeBias: 0.58, maxSteer: 0.66, steerSpeed: 2.6, steeringRatio: 18, // tiny drums, slow unassisted rack
       // No driver aids: a 1973-2000 economy car had NO ABS / TC / ESC (all stay 0).
-    }, { powerplant: "engine", gearbox: "manual", drive: "RWD", tyre: "touring", wheels: { front: { size: "135/70R12 62", rimWidth: 4, offset: 30, carcassRate: 30e3, beltRate: 36693.30078597019, sidewallRate: 164462.8052405007, crownRatio: 1.8518518518518516 }, rear: { size: "135/70R12 62", rimWidth: 4, offset: 30, carcassRate: 30e3, beltRate: 36693.30078597019, sidewallRate: 164462.8052405007, crownRatio: 1.8518518518518516 } } }) }, // skinny economy tyres, not performance rubber
+    }, { powerplant: "engine", gearbox: "manual", drive: "RWD", tyre: "touring", wheels: { front: { size: "135/70R12 62", rimWidth: 4, offset: 30, carcassRate: 30e3, beltRate: 36420.76480146093, sidewallRate: 170170.2176966864, crownRatio: 2.5750967213956586 }, rear: { size: "135/70R12 62", rimWidth: 4, offset: 30, carcassRate: 30e3, beltRate: 36420.76480146093, sidewallRate: 170170.2176966864, crownRatio: 2.5750967213956586 } } }) }, // skinny economy tyres, not performance rubber
 
   // Body-on-frame off-roader: heavy, TALL CG (tip-prone), big V8, AWD.
   { name: "g63", label: "Mercedes-AMG G63", apply: (v) => set(v, {
@@ -281,8 +281,8 @@ const INLINE_PRESETS = [
         // Commercial tyres run ~8 bar cold vs a car's ~2.3 (small stiff patch under the axle load).
         // The rear is a DUAL (two tyres per corner sharing the drive-axle load) -> count 2. A high-ply
         // truck carcass is far stiffer than the touring-compound default -> carcassRate ~450 kN/m.
-        wheels: { front: { size: "275/70R22.5 148", rimWidth: 9, offset: 120, masses: { tyre: 55, rim: 45, hub: 40 }, pressure: 800000, carcassRate: 450e3, beltRate: 696939.8929959063, sidewallRate: 1270037.61135248, crownRatio: 1.3636363636363633 },
-                  rear:  { size: "275/70R22.5 148", rimWidth: 9, offset: 120, masses: { tyre: 55, rim: 45, hub: 40 }, pressure: 800000, count: 2, carcassRate: 450e3, beltRate: 696939.8929959063, sidewallRate: 1270037.61135248, crownRatio: 1.3636363636363633 } } }) }, // commercial bus tyres, low grip
+        wheels: { front: { size: "275/70R22.5 148", rimWidth: 9, offset: 120, masses: { tyre: 55, rim: 45, hub: 40 }, pressure: 800000, carcassRate: 450e3, beltRate: 748804.6716999649, sidewallRate: 1127700.2476163888, crownRatio: 2.640812350712704 },
+                  rear:  { size: "275/70R22.5 148", rimWidth: 9, offset: 120, masses: { tyre: 55, rim: 45, hub: 40 }, pressure: 800000, count: 2, carcassRate: 450e3, beltRate: 748804.6716999649, sidewallRate: 1127700.2476163888, crownRatio: 2.640812350712704 } } }) }, // commercial bus tyres, low grip
 
   // 1995 Mazda RX-7 FD: 13B-REW twin-rotor sequential twin-turbo -- modest torque, revs to 8000, a
   // LIGHT flywheel (snappy rotary pickup), near 50/50 front-mid layout (low polar moment + low CG), RWD.
