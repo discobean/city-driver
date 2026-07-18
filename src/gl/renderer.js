@@ -100,43 +100,57 @@ function wheelColor(spin) {
   return (Math.round(21 + s * 224) << 16) | (Math.round(23 + s * 90) << 8) | Math.round(27 - s * 10);
 }
 
-// ---- Deformable tyre: a tread band (axle = local +y) whose vertices are RESHAPED each frame to the
-// live tyre state, so the wheel actually SQUATS and flattens instead of a rigid cylinder clipping the
-// road. Cosmetic only; the numbers come from the physics (loadedRadius, crownRadius, section width).
-const TYRE_AROUND = 48, TYRE_ACROSS = 14; // circumferential x lateral resolution
+// ---- Deformable tyre: a CLOSED surface of revolution (axle = local +y) whose vertices are RESHAPED
+// each frame to the live tyre state, so the wheel actually SQUATS and flattens instead of a rigid
+// cylinder clipping the road. The cross-section runs bead -> sidewall -> tread -> sidewall -> bead: the
+// two bead columns sit at the RIM radius (rigid, always circular) and CAP the tread band into a solid,
+// so a side-on view sees the grey sidewall face -- not straight through an open tube. Cosmetic only;
+// the numbers come from the physics (loadedRadius, crownRadius, section width, rim radius).
+const TYRE_AROUND = 48, TYRE_ACROSS = 14;   // circumferential x tread-lateral resolution
+const TYRE_COLS = TYRE_ACROSS + 1 + 2;      // tread strip + one bead/sidewall column each side
 function makeTyreGeometry() {
   const g = new THREE.BufferGeometry();
-  const cols = TYRE_ACROSS + 1;
-  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array((TYRE_AROUND + 1) * cols * 3), 3));
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array((TYRE_AROUND + 1) * TYRE_COLS * 3), 3));
   const idx = [];
-  for (let i = 0; i < TYRE_AROUND; i++) for (let j = 0; j < TYRE_ACROSS; j++) {
-    const a = i * cols + j, b = (i + 1) * cols + j;
+  for (let i = 0; i < TYRE_AROUND; i++) for (let j = 0; j < TYRE_COLS - 1; j++) {
+    const a = i * TYRE_COLS + j, b = (i + 1) * TYRE_COLS + j;
     idx.push(a, b, a + 1, b, b + 1, a + 1);
   }
   g.setIndex(idx);
   return g;
 }
-// Reshape the band from the live tyre geometry:
+// Reshape the closed section from the live tyre geometry:
 //   crown -> the tread is a subtle BARREL (centre at the free radius, shoulders set back by the crown
 //            sagitta), so a lightly-loaded tyre touches only its centre and a normal one fills the tread;
-//   squat -> the hub sits at loadedRadius, so any vertex that would go below the road (local z below
-//            -loadedRadius) is FLATTENED onto it -> the contact patch. Its length grows with deflection
-//            and its width is crown-limited, matching the physics footprint. (Flat-ground approximation:
-//            the road is taken as local z = -loadedRadius; exact under heading, ~exact under small roll.)
-function deformTyre(geom, freeRadius, loadedRadius, crownRadius, sectionWidth) {
-  const pos = geom.attributes.position.array, cols = TYRE_ACROSS + 1;
+//   squat -> the hub sits at loadedRadius, so any tread vertex that would go below the road (local z
+//            below -loadedRadius) is FLATTENED onto it -> the contact patch. Its length grows with
+//            deflection and its width is crown-limited, matching the physics footprint;
+//   sidewall -> each end column drops from the tread shoulder down to the RIGID rim circle (radius
+//            rimRadius, never flattened), forming the grey sidewall annulus that closes the shape and
+//            visibly compresses at the bottom on a soft tyre. (Flat-ground approximation: the road is
+//            local z = -loadedRadius; exact under heading, ~exact under small roll.)
+function deformTyre(geom, freeRadius, loadedRadius, crownRadius, sectionWidth, rimRadius) {
+  const pos = geom.attributes.position.array;
   const halfW = sectionWidth / 2, roadZ = -loadedRadius;
   let k = 0;
   for (let i = 0; i <= TYRE_AROUND; i++) {
     const th = (i / TYRE_AROUND) * Math.PI * 2, s = Math.sin(th), c = Math.cos(th); // th=0 at the bottom
-    for (let j = 0; j <= TYRE_ACROSS; j++) {
-      const u = -halfW + (j / TYRE_ACROSS) * sectionWidth;
-      const sag = crownRadius > Math.abs(u) ? crownRadius - Math.sqrt(crownRadius * crownRadius - u * u) : crownRadius;
-      const R = Math.max(loadedRadius * 0.4, freeRadius - sag); // crowned tread radius at this lateral pos
-      const z = -R * c;
-      pos[k++] = R * s;                 // x (rolling direction)
-      pos[k++] = u;                     // y (across the axle)
-      pos[k++] = z < roadZ ? roadZ : z; // z, flattened onto the road where it would penetrate
+    for (let col = 0; col < TYRE_COLS; col++) {
+      const bead = col === 0 || col === TYRE_COLS - 1;
+      if (bead) {                          // rim circle: rigid, at the tread's outer edge (u = +/-halfW)
+        const u = col === 0 ? -halfW : halfW;
+        pos[k++] = rimRadius * s;          // x
+        pos[k++] = u;                      // y
+        pos[k++] = -rimRadius * c;         // z (NOT flattened: the rim is steel)
+      } else {
+        const j = col - 1, u = -halfW + (j / TYRE_ACROSS) * sectionWidth;
+        const sag = crownRadius > Math.abs(u) ? crownRadius - Math.sqrt(crownRadius * crownRadius - u * u) : crownRadius;
+        const R = Math.max(loadedRadius * 0.4, freeRadius - sag); // crowned tread radius at this lateral pos
+        const z = -R * c;
+        pos[k++] = R * s;                  // x (rolling direction)
+        pos[k++] = u;                      // y (across the axle)
+        pos[k++] = z < roadZ ? roadZ : z;  // z, flattened onto the road where it would penetrate
+      }
     }
   }
   geom.attributes.position.needsUpdate = true;
@@ -556,16 +570,16 @@ export class GLRenderer {
       wg.position.set(w.x, w.y, w.r - hRot);
       const steer = new THREE.Group();
       wg.add(steer);
-      const tyreMat = new THREE.MeshLambertMaterial({ color: COL.wheel });
-      const tyreGeom = makeTyreGeometry(); // deformable band (axle = local +y), reshaped per frame
-      deformTyre(tyreGeom, w.r, w.r, w.crownR || w.r * 4, w.width); // seed as round (unloaded)
+      const tyreMat = new THREE.MeshLambertMaterial({ color: COL.wheel, side: THREE.DoubleSide });
+      const tyreGeom = makeTyreGeometry(); // deformable closed section (axle = local +y), reshaped per frame
+      deformTyre(tyreGeom, w.r, w.r, w.crownR || w.r * 4, w.width, w.rimR); // seed as round (unloaded)
       const tyre = new THREE.Mesh(tyreGeom, tyreMat);
       steer.add(tyre);
       const rim = new THREE.Mesh(new THREE.CylinderGeometry(w.rimR, w.rimR, w.width + 0.02, 20),
         new THREE.MeshLambertMaterial({ color: COL.rim }));
       steer.add(rim);
       group.add(wg);
-      return { wg, steer, tyreMat, tyreGeom, r: w.r, width: w.width };
+      return { wg, steer, tyreMat, tyreGeom, r: w.r, width: w.width, rimR: w.rimR };
     });
 
     // Ground shadow blob: separate flat quad (not a child -- it stays on the
@@ -679,7 +693,7 @@ export class GLRenderer {
       // tread band is RESHAPED to match: crowned, and flattened onto the road over the contact patch.
       const loaded = w.loadedRadius || rw.r;
       rw.wg.position.z = loaded - stroke - rig.hRot;
-      deformTyre(rw.tyreGeom, rw.r, loaded, w.crownRadius || rw.r * 4, rw.width);
+      deformTyre(rw.tyreGeom, rw.r, loaded, w.crownRadius || rw.r * 4, rw.width, rw.rimR);
       rw.steer.rotation.z = w.steer || 0;
       rw.tyreMat.color.setHex(wheelColor(w.spin || 0));
     }
