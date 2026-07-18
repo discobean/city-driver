@@ -182,6 +182,46 @@ function deformTyre(geom, freeRadius, loadedRadius, crownRadius, sectionWidth, r
   geom.computeBoundingSphere();
 }
 
+// ---- Spoked wheel: a SOLID 3D rim (outer ring + 6 tapered spokes + centre hub, one connected piece)
+// with 6 wedge WINDOWS and a centre bore cut clean THROUGH the metal -- an extruded shape, not a flat
+// plate, so it has real depth and the windows are genuine openings (grey-walled recesses), not dark
+// decals overlaid on the face. A dark drum behind them is the void/brake the windows look into. The
+// whole rim is recessed inside the tyre bead (the sidewall stands proud, as on a real wheel). Built
+// once per wheel; lives in the spin group so it turns.
+const WHEEL_SPOKES = 6;
+function makeSpokeShape(rimR) {
+  // Outer radius = the tyre BEAD radius so the rim fills the tyre's bore exactly (the tyre seats on it,
+  // no gap). Slightly over-filled so there's never a hairline gap the background peeks through.
+  const R = rimR * 1.01;
+  const rRim = R * 0.82;            // inner edge of the outer rim ring = windows' outer radius
+  const rHub = R * 0.30;            // hub radius = windows' inner radius (spokes meet the hub here)
+  const win = (Math.PI / WHEEL_SPOKES) * 0.66; // angular half-width of each window; the gaps are the spokes
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, R, 0, Math.PI * 2, false);
+  const bore = new THREE.Path(); bore.absarc(0, 0, rHub * 0.42, 0, Math.PI * 2, true); // centre bore
+  shape.holes.push(bore);
+  for (let i = 0; i < WHEEL_SPOKES; i++) {
+    const c = (i / WHEEL_SPOKES) * Math.PI * 2 + Math.PI / WHEEL_SPOKES; // window centre (between two spokes)
+    const h = new THREE.Path();
+    h.absarc(0, 0, rRim, c - win, c + win, false); // wedge: outer arc ...
+    h.absarc(0, 0, rHub, c + win, c - win, true);  // ... back along the inner arc
+    shape.holes.push(h);
+  }
+  return shape;
+}
+function buildWheelFace(spin, rimR, width) {
+  // Extrude the spoke ring the FULL tyre width so its outer rim (radius = bead) seals against the tyre
+  // bead all the way across -- no gap for the background to show through, and the tyre visibly sits ON
+  // the wheel. The 6 wedge windows are cut clean THROUGH, with nothing behind them: genuine see-through
+  // cut-outs (you see the road/scene through the spokes), not dark decals that read as "tyre showing".
+  const depth = width;
+  const geom = new THREE.ExtrudeGeometry(makeSpokeShape(rimR), { depth, bevelEnabled: false, curveSegments: 24, steps: 1 });
+  geom.rotateX(-Math.PI / 2);       // shape's XY plane -> the wheel's X-Z face plane; extrude axis Z -> Y (axle)
+  geom.translate(0, -depth / 2, 0); // recentre the extrusion on the wheel centreline
+  const rim = new THREE.Mesh(geom, new THREE.MeshLambertMaterial({ color: COL.rim, side: THREE.DoubleSide }));
+  spin.add(rim);
+}
+
 export class GLRenderer {
   constructor(container, overlayCanvas) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -599,21 +639,11 @@ export class GLRenderer {
       deformTyre(tyreGeom, w.r, w.r, w.crownR || w.r * 4, w.width, w.rimR); // seed as round (unloaded)
       const tyre = new THREE.Mesh(tyreGeom, tyreMat);
       steer.add(tyre); // tyre stays in `steer`: it must NOT spin, so its contact patch stays pinned down
-      // The rim + spokes live in `spin`, which rotates about the axle (local y) so the wheel visibly turns.
+      // The spoked rim lives in `spin`, which rotates about the axle (local y) so the wheel visibly turns:
+      // 6 light spokes + hub with dark wedge windows cut between them (recessed, so they read as spinning).
       const spin = new THREE.Group();
       steer.add(spin);
-      const rim = new THREE.Mesh(new THREE.CylinderGeometry(w.rimR, w.rimR, w.width + 0.02, 20),
-        new THREE.MeshLambertMaterial({ color: COL.rim }));
-      spin.add(rim);
-      // Two crossed bars across the rim face = 4 radial spokes, so the (otherwise symmetric) rim reads as
-      // spinning. Dark, for contrast against the grey rim, and a touch proud of the face so they catch light.
-      const spokeMat = new THREE.MeshLambertMaterial({ color: COL.wheel });
-      const spokeLen = w.rimR * 1.7, spokeDepth = w.width + 0.06, spokeThick = w.rimR * 0.16;
-      for (let s = 0; s < 2; s++) {
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(spokeLen, spokeDepth, spokeThick), spokeMat);
-        bar.rotation.y = (s * Math.PI) / 2; // 0 deg + 90 deg -> a "+" cross
-        spin.add(bar);
-      }
+      buildWheelFace(spin, w.rimR, w.width);
       group.add(wg);
       return { wg, steer, spin, tyreMat, tyreGeom, r: w.r, width: w.width, rimR: w.rimR };
     });
