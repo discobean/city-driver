@@ -306,19 +306,18 @@ export function createTweakPanel(vehicle, audio) {
     value.textContent = item.fmt(getVal(item, obj));
     head.append(label, value);
 
+    // A read-only control (a DERIVED readout, e.g. the zero-pressure rate = series pair of the two
+    // authored legs) shows its value with no slider -- there is nothing to edit.
+    if (item.readOnly) { row.append(head); return row; }
+
     const input = document.createElement("input");
     input.type = "range";
-    // A control may pin its min to another live value (item.minOf(obj)) so its ENTIRE range is
-    // physical -- e.g. belt bending must exceed the zero-pressure pair rate, so the slider floor
-    // tracks carcassRadialRate rather than letting the value slide into an unphysical clamp.
-    input.min = item.minOf ? Math.max(item.min, item.minOf(obj)) : item.min;
+    input.min = item.min;
     input.max = item.max;
     input.step = item.step;
     input.value = getVal(item, obj);
     input.addEventListener("input", () => {
-      if (item.minOf) input.min = Math.max(item.min, item.minOf(obj)); // re-pin (a sibling edit may have moved it)
-      let v = parseFloat(input.value);
-      if (v < +input.min) { v = +input.min; input.value = v; } // stay on the physical side of the floor
+      const v = parseFloat(input.value);
       setVal(item, obj, v);
       // geom items change the GEOMETRY -> recompile the layout (relayout); others just
       // re-derive the live scalars (recompute). relayout is a superset but re-makes the
@@ -329,10 +328,10 @@ export function createTweakPanel(vehicle, audio) {
       markCustom(); // a manual edit means you've left the named preset
       save();
     });
-    // A control that can change a SIBLING's authored value (e.g. the zero-pressure rate bumping belt
-    // bending to keep belt > pair) re-renders the pane on release, so the sibling slider isn't stale.
-    // On 'change' (not 'input') to avoid rebuilding the DOM mid-drag.
-    if (item.pairMember) input.addEventListener("change", () => renderDetail());
+    // A control that feeds a DERIVED readout in the same pane (e.g. a vertical leg feeding the
+    // zero-pressure rate) re-renders the pane on release so the readout refreshes. On 'change' (not
+    // 'input') to stay off the mid-drag path, and added once (not inside the input handler).
+    if (item.resyncsDerived) input.addEventListener("change", () => renderDetail());
     row.append(head, input);
     return row;
   }

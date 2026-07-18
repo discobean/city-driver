@@ -104,12 +104,28 @@ const DEFAULT_CARCASS_RATE = 120e3;
 // Belt bending default, identified from DEFAULT_CARCASS_RATE at the same legacy reference as the
 // compounds (tools/identify-belt.mjs). Only reached by a construction that authors neither.
 const DEFAULT_BELT_RATE = 166.6e3;
+// Sidewall default: the leg that, in series with DEFAULT_BELT_RATE, gives the DEFAULT_CARCASS_RATE
+// zero-pressure pair. Authored as a leg (not derived from a pair) so the pair is always valid.
+const DEFAULT_SIDEWALL_RATE = (DEFAULT_CARCASS_RATE * DEFAULT_BELT_RATE) / (DEFAULT_BELT_RATE - DEFAULT_CARCASS_RATE);
 // Rim/road contact stiffness once the tyre bottoms (the wheel flange reaches the road). Steel-on-
 // asphalt is far stiffer than the pneumatic tyre, so this is near-rigid; it is held FINITE (not a
 // hard constraint) so the quarter-car keeps a finite kt and stays inside its explicit-spring bound.
 // PLACEHOLDER pending a real Hertzian rim/road contact figure -- set ~10x a typical tyre rate. It
 // only engages on extreme overload (a hard landing on a flat), never in normal driving.
 const RIM_CONTACT_RATE = 2.5e6; // N/m per tyre
+
+// --- Stage 12 acknowledged ESTIMATES (not first-principles-derived; documented, non-blocking) ------
+// The vertical/patch/rim model is otherwise anchored to measurables (the reference secant, the
+// zero-pressure intercept, the material k_t) and derivations. These four are engineering estimates,
+// refinable with real data, and are flagged at their use sites too:
+//   1. RIM_CONTACT_RATE (above) -- steel-on-asphalt contact stiffness, pending a Hertzian figure.
+//   2. The rim-contact damper cRim (chassis.js) -- borrows STOP_ZETA + whole-corner mass as a
+//      lossy-contact stand-in; physical but unmeasured, and not load-bearing for stability.
+//   3. The authored per-compound crown radii (0.20-0.30 m in TYRE_TYPES) -- geometric estimates
+//      pending tread-profile measurement; a flatter crown widens the contact patch.
+//   4. k_belt/k_sidewall are identified at the BASE size and applied at every width (no structural
+//      width-scaling law yet), so the width-length spread magnitude (~15% at 33 psi, the direction is
+//      correct at every pressure) is not yet quantitatively calibrated -- pending a pressure/width sweep.
 
 // --- Vertical constitutive law: belt flattening and sidewall compression IN SERIES ----------
 // The wheel-centre drop is NOT the belt's flattening, and conflating them was this model's central
@@ -214,9 +230,15 @@ function seriesSplit(delta, g) {
   };
 }
 
-// LIVE derivation: the authored zero-pressure intercept IS the series pair, so it fixes the sidewall
-// once the belt is authored. k_belt must exceed K0 -- two springs in series are always softer than
-// either leg, so a belt at or below the pair's rate cannot produce it at any sidewall stiffness.
+// The zero-pressure radial intercept IS the belt/sidewall series pair. This is a DERIVED readout of
+// the two independent leg stiffnesses (belt bending, sidewall) -- not an authored third constant. Any
+// two positive legs give a valid pair strictly below both, so there is no singularity and no invalid
+// state to guard (unlike parameterising by the pair + one leg, where pair -> leg is a pole).
+function pairRate(beltRate, sidewallRate) { return (beltRate * sidewallRate) / (beltRate + sidewallRate); }
+
+// Sidewall that, in series with a given belt, produces a target zero-pressure pair rate. Used ONLY by
+// the offline identification (belt is derived there from the anchors; the sidewall follows). k_belt
+// must exceed K0 -- two springs in series are always softer than either leg.
 function sidewallFromBelt(zeroPressureRate, beltRate) {
   if (!Number.isFinite(zeroPressureRate) || !(zeroPressureRate > 0)) {
     throw new RangeError(`zero-pressure radial rate must be finite and > 0, got ${zeroPressureRate}`);
@@ -240,9 +262,10 @@ function sidewallFromBelt(zeroPressureRate, beltRate) {
 //
 // Sidewall follows from the belt via the zero-pressure pair; the reference secant then fixes delta_b
 // (delta_total - delta_c); the belt's own equilibrium F = p*A(delta_b, crown) + k_b*delta_b is the
-// residual driven to zero for k_belt. Raising k_belt at the secant-implied point stiffens the sidewall
-// and so SHRINKS delta_b, and both the air-area force and k_b*delta_b then fall -- the residual is
-// strictly DECREASING in k_belt, so the bracketed bisection root is unique.
+// residual driven to zero for k_belt. Raising k_belt SOFTENS the derived sidewall (k_s = K0*k_b/(k_b-K0)
+// falls as k_b rises), so delta_c grows and delta_b shrinks at the fixed delta_total; both the air-area
+// force and k_b*delta_b then fall -- the residual is strictly DECREASING in k_belt, so the bracketed
+// bisection root is unique.
 export function identifyStructure({ zeroPressureRate, totalRate, ratedLoad, radius, width, aspectRatio, treadCrownRatio, pressurePa, tyreCount = 1 }) {
   const K0 = zeroPressureRate, F = ratedLoad / tyreCount, S = totalRate / tyreCount;
   if (!(K0 < S)) throw new RangeError(`zero-pressure rate ${K0} must be below the reference total ${S}: inflating cannot soften`);
@@ -409,11 +432,13 @@ const REF_TOTAL_RATE = 250e3; // the legacy reference corner secant every base c
 // Belt bending rate for a BASE-size construction whose reference secant is EXACTLY REF_TOTAL_RATE.
 // DERIVED at load from the compound's own zero-pressure intercept + authored crown (not a rounded
 // literal), so the reference anchor is exact to float precision and re-derives if K0/crown are edited.
-const beltRateForBaseCompound = (zeroPressureRate, treadCrownRatio) =>
+const structureForBaseCompound = (zeroPressureRate, treadCrownRatio) =>
   identifyStructure({
     zeroPressureRate, totalRate: REF_TOTAL_RATE, ratedLoad: REF_RATED_LOAD,
     radius: BASE_RADIUS, width: BASE_WIDTH, aspectRatio: BASE_ASPECT, treadCrownRatio, pressurePa: DEFAULT_PRESSURE_PA,
-  }).beltRate;
+  });
+const beltRateForBaseCompound = (zeroPressureRate, treadCrownRatio) => structureForBaseCompound(zeroPressureRate, treadCrownRatio).beltRate;
+const sidewallRateForBaseCompound = (zeroPressureRate, treadCrownRatio) => structureForBaseCompound(zeroPressureRate, treadCrownRatio).sidewallRate;
 
 // Allocate the pressure-requested area using a geometric transverse intersection width, then
 // apply the independent longitudinal chord as a validity ceiling.
@@ -495,11 +520,11 @@ const stage11InputsFromPhysicalTread = (grip, legacyCornering, treadShearStiffne
 // It must not be conflated with the width-tilt rate above: both are carcass modes,
 // but a radial pressure sweep and a camber footprint test measure different DOFs.
 export const TYRE_TYPES = [ // final two helper args are legacy sigma_lat/sigma_long provenance (m)
-  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, ...stage11InputsFromPhysicalTread(1.12, 17, 125e6, 0.55, 0.35), treadCrownRatio: 0.22 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.15, carcassVerticalRate: 135e3, carcassRadialRate: 135e3, beltBendingRate: beltRateForBaseCompound(135e3, 0.22 / REF_PATCH_WIDTH) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; summer performance
-  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.95, 14, 87.5e6, 0.65, 0.42), treadCrownRatio: 0.20 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.12, carcassVerticalRate: 95e3, carcassRadialRate: 95e3, beltBendingRate: beltRateForBaseCompound(95e3, 0.20 / REF_PATCH_WIDTH) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; all-season road
-  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, ...stage11InputsFromPhysicalTread(1.50, 22, 209.3e6, 0.42, 0.28), treadCrownRatio: 0.30 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.22, carcassVerticalRate: 180e3, carcassRadialRate: 180e3, beltBendingRate: beltRateForBaseCompound(180e3, 0.30 / REF_PATCH_WIDTH) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; race slick
-  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, ...stage11InputsFromPhysicalTread(0.95, 12, 84.3e6, 0.60, 0.40), treadCrownRatio: 0.24 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.10, carcassVerticalRate: 140e3, carcassRadialRate: 140e3, beltBendingRate: beltRateForBaseCompound(140e3, 0.24 / REF_PATCH_WIDTH) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; hard drift construction
-  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.75, 10, 51.9e6, 0.75, 0.50), treadCrownRatio: 0.22 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.08, carcassVerticalRate: 80e3, carcassRadialRate: 80e3, beltBendingRate: beltRateForBaseCompound(80e3, 0.22 / REF_PATCH_WIDTH) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; flexible A/T
+  { name: "sport",   label: "Sport",    grip: 1.12, lockGrip: 0.70, ...stage11InputsFromPhysicalTread(1.12, 17, 125e6, 0.55, 0.35), treadCrownRatio: 0.22 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.15, carcassVerticalRate: 135e3, beltBendingRate: beltRateForBaseCompound(135e3, 0.22 / REF_PATCH_WIDTH), sidewallRate: sidewallRateForBaseCompound(135e3, 0.22 / REF_PATCH_WIDTH) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; summer performance
+  { name: "touring", label: "Touring",  grip: 0.95, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.95, 14, 87.5e6, 0.65, 0.42), treadCrownRatio: 0.20 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.12, carcassVerticalRate: 95e3, beltBendingRate: beltRateForBaseCompound(95e3, 0.20 / REF_PATCH_WIDTH), sidewallRate: sidewallRateForBaseCompound(95e3, 0.20 / REF_PATCH_WIDTH) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; all-season road
+  { name: "slick",   label: "Slick",    grip: 1.50, lockGrip: 0.60, ...stage11InputsFromPhysicalTread(1.50, 22, 209.3e6, 0.42, 0.28), treadCrownRatio: 0.30 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.22, carcassVerticalRate: 180e3, beltBendingRate: beltRateForBaseCompound(180e3, 0.30 / REF_PATCH_WIDTH), sidewallRate: sidewallRateForBaseCompound(180e3, 0.30 / REF_PATCH_WIDTH) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; race slick
+  { name: "drift",   label: "Drift",    grip: 0.95, lockGrip: 0.80, ...stage11InputsFromPhysicalTread(0.95, 12, 84.3e6, 0.60, 0.40), treadCrownRatio: 0.24 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.10, carcassVerticalRate: 140e3, beltBendingRate: beltRateForBaseCompound(140e3, 0.24 / REF_PATCH_WIDTH), sidewallRate: sidewallRateForBaseCompound(140e3, 0.24 / REF_PATCH_WIDTH) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; hard drift construction
+  { name: "offroad", label: "Off-road", grip: 0.75, lockGrip: 0.75, ...stage11InputsFromPhysicalTread(0.75, 10, 51.9e6, 0.75, 0.50), treadCrownRatio: 0.22 / REF_PATCH_WIDTH, damp: 0.4, loadSens: 0.08, carcassVerticalRate: 80e3, beltBendingRate: beltRateForBaseCompound(80e3, 0.22 / REF_PATCH_WIDTH), sidewallRate: sidewallRateForBaseCompound(80e3, 0.22 / REF_PATCH_WIDTH) }, // crown authored (R_c/refW); belt derived by tools/identify-belt.mjs; flexible A/T
 ];
 
 // The sliders a tyre presents to the tuning panel (they target the tyre instance,
@@ -518,8 +543,12 @@ const TYRE_CONTROLS = [
   // geometry-limited (see verticalRate/boundedBrushFootprint), so a deflated tyre is a state you can drive
   // on, not a divide-by-zero. Step stays 5 kPa, which keeps the bar readout round.
   { key: "pressureColdPa", label: "Tyre pressure", min: 0, max: 900000, step: 5000, geom: true, fmt: (v) => `${PSI(v).toFixed(1)} psi (${(v / 1e5).toFixed(2)} bar)` },
-  { key: "carcassRadialRate", label: "Zero-pressure rate", min: 20e3, max: 800e3, step: 10e3, geom: true, pairMember: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` }, // raising this can bump beltBendingRate (belt > pair); pairMember re-syncs the belt slider on release
-  { key: "beltBendingRate", label: "Belt bending rate", min: 30e3, max: 1500e3, step: 5e3, geom: true, minOf: (t) => t.carcassRadialRate * (1 + 1e-6), fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` }, // floor tracks the zero-pressure pair rate: belt <= pair is unphysical (series is softer than either leg)
+  // The two INDEPENDENT vertical legs. Any positive pair is valid (their series pair is strictly below
+  // both), so both sliders span their full range with no cross-constraint. The zero-pressure rate is a
+  // read-only derived readout of the two.
+  { key: "beltBendingRate", label: "Belt bending rate", min: 30e3, max: 1500e3, step: 5e3, geom: true, resyncsDerived: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` },
+  { key: "sidewallRate", label: "Sidewall rate", min: 50e3, max: 2000e3, step: 10e3, geom: true, resyncsDerived: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m` },
+  { key: "carcassRadialRate", label: "Zero-pressure rate", readOnly: true, geom: true, fmt: (v) => `${(v / 1000).toFixed(0)} kN/m (derived)` },
   { key: "camberGain", label: "Camber gain", min: 0, max: 1.2, step: 0.05, fmt: (v) => v.toFixed(2) },
   { key: "staticCamber", label: "Static camber", min: -0.06, max: 0.06, step: 0.005, fmt: (v) => `${(v * 57.3).toFixed(1)}°` },
   { key: "radius", label: "Diameter", min: 0.22, max: 0.50, step: 0.005, geom: true, fmt: (v) => `${Math.round(v * 200)} cm` }, // spans a Fiat 126 (~0.25) to a city bus (~0.48). geom -> relayout() so a live radius edit syncs into layout.wheels + the QuarterCar chassis snapshot (gearing already reads the live tyre, but the chassis is rebuilt only on relayout)
@@ -603,10 +632,12 @@ export class Tyre {
     // differs from the compound (the bus). applyType is the sole owner -> every compound swap
     // resets it, so it cannot leak across a preset load (no separate resetSize entry needed).
     this.carcassVerticalRate = t.carcassVerticalRate ?? DEFAULT_CARCASS_RATE;
-    this.carcassRadialRate = t.carcassRadialRate ?? DEFAULT_CARCASS_RATE;
-    // Belt bending stiffness against flattening -- authored per construction, identified offline
-    // from this construction's legacy reference (tools/identify-belt.mjs is the provenance).
+    // The vertical construction is the two INDEPENDENT series legs: belt bending (resists flattening)
+    // and sidewall (radial compression). Both authored per construction, identified offline
+    // (tools/identify-belt.mjs). The zero-pressure radial intercept is their series pair -- a DERIVED
+    // getter (carcassRadialRate), never an authored third constant, so no leg/pair singularity exists.
     this.beltBendingRate = t.beltBendingRate ?? DEFAULT_BELT_RATE;
+    this.sidewallRate = t.sidewallRate ?? DEFAULT_SIDEWALL_RATE;
   }
 
   // Restore the baseline size (the shared default-size operation). Called on a
@@ -706,31 +737,26 @@ export class Tyre {
   // Absolute inflation pressure (Pa): the cold gauge pressure plus one atmosphere.
   get pressureAbs() { return this.pressureColdPa + P_ATM; }
 
-  // Keep the vertical pair physical in AUTHORED state: two springs in series are always softer than
-  // either leg, so belt <= zero-pressure pair is unphysical. Independent tuning sliders can reach it
-  // (e.g. raising carcassRadialRate past a fixed belt), so this is enforced on every recompute -- the
-  // authored beltBendingRate is bumped to the floor, visible to the panel, NOT silently swapped inside
-  // _structure (Codex P2). Returns true if it changed anything (so the caller can resync the display).
-  normalizeVerticalPair() {
-    const floor = this.carcassRadialRate * (1 + 1e-6);
-    if (this.beltBendingRate < floor) { this.beltBendingRate = floor; return true; }
-    return false;
-  }
+  // Zero-pressure radial rate: the DERIVED series pair of the two authored legs (belt, sidewall). Any
+  // two positive legs give a pair strictly below both, so this is always valid -- no invalid state to
+  // normalize, no epsilon. Kept as the historical name the setter/serialize/UI read.
+  get carcassRadialRate() { return pairRate(this.beltBendingRate, this.sidewallRate); }
 
-  // This tyre's structure: belt bending is authored per construction, the sidewall follows from the
-  // authored zero-pressure intercept. normalizeVerticalPair keeps belt > pair in authored state, so no
-  // clamp is needed here; the max() is a pure safety net that should never bind on normalized state.
+  // This tyre's structure: the two authored series legs, straight through. No clamp, no derivation --
+  // the parameterisation itself guarantees validity.
   get _structure() {
-    const beltRate = Math.max(this.beltBendingRate, this.carcassRadialRate * (1 + 1e-6));
-    return { beltRate, sidewallRate: sidewallFromBelt(this.carcassRadialRate, beltRate) };
+    return { beltRate: this.beltBendingRate, sidewallRate: this.sidewallRate };
   }
 
   // The geometry + constitutive constants ONE tyre presents to the vertical law.
   // ZERO gauge is a legitimate state -- a flat tyre, whose belt bending and sidewall still carry it.
   // Only a NEGATIVE gauge is unphysical (the carcass would be sucked in; not this model's domain).
   get _vertical() {
-    if (!Number.isFinite(this.carcassRadialRate) || !(this.carcassRadialRate > 0)) {
-      throw new RangeError(`structural radial rate must be finite and > 0, got ${this.carcassRadialRate}`);
+    if (!Number.isFinite(this.beltBendingRate) || !(this.beltBendingRate > 0)) {
+      throw new RangeError(`belt bending rate must be finite and > 0, got ${this.beltBendingRate}`);
+    }
+    if (!Number.isFinite(this.sidewallRate) || !(this.sidewallRate > 0)) {
+      throw new RangeError(`sidewall rate must be finite and > 0, got ${this.sidewallRate}`);
     }
     if (!Number.isFinite(this.pressureColdPa) || !(this.pressureColdPa >= 0)) {
       throw new RangeError(`cold gauge pressure must be finite and >= 0, got ${this.pressureColdPa}`);
@@ -1157,7 +1183,8 @@ export class Tyre {
       carcassShearStiffnessLat: this.carcassShearStiffnessLat, carcassShearStiffnessLong: this.carcassShearStiffnessLong, damp: this.damp,
       loadSens: this.loadSens,
       loadIndex: this._loadIndex, tyreMass: this._tyreMass, rimMass: this._rimMass, hubMass: this._hubMass,
-      pressureColdPa: this.pressureColdPa, carcassFactor: this.carcassFactor, tyreCount: this.tyreCount, carcassVerticalRate: this.carcassVerticalRate, carcassRadialRate: this.carcassRadialRate, beltBendingRate: this.beltBendingRate,
+      pressureColdPa: this.pressureColdPa, carcassFactor: this.carcassFactor, tyreCount: this.tyreCount, carcassVerticalRate: this.carcassVerticalRate,
+      beltBendingRate: this.beltBendingRate, sidewallRate: this.sidewallRate, carcassRadialRate: this.carcassRadialRate, // radial is a DERIVED readout (not restored)
       camberGain: this.camberGain, staticCamber: this.staticCamber,
     };
   }
@@ -1170,12 +1197,12 @@ export class Tyre {
     // applyType just set, so an old save migrates to a consistent construction instead of a mixed one.
     const preStage12 = !("beltBendingRate" in o);
     const keys = ["radius", "width", "aspectRatio", "rimWidth", "grip", "lockGrip", "treadShearStiffness", "beltYawStiffness", "carcassShearStiffnessLat", "carcassShearStiffnessLong", "damp", "loadSens", "pressureColdPa", "carcassFactor", "tyreCount", "camberGain", "staticCamber"];
-    // The Stage-12 vertical construction is the WHOLE (crown, zero-pressure intercept, belt) triple.
-    // A pre-Stage-12 save has none of the belt pair and a differently-fitted crown, so restoring its
-    // carcassRadialRate/carcassVerticalRate alongside the new default belt would MIX two unrelated
-    // constructions (and could land the pair in the near-singular guard). Take the whole vertical
-    // triple from the compound default that applyType set; only a Stage-12 save restores them.
-    if (!preStage12) keys.push("treadCrownRatio", "carcassVerticalRate", "carcassRadialRate", "beltBendingRate");
+    // The Stage-12 vertical construction is (crown, belt leg, sidewall leg). A pre-Stage-12 save has
+    // neither leg and a differently-fitted crown, so restoring its old rates alongside the new default
+    // legs would MIX two unrelated constructions. Take the whole vertical set from the compound default
+    // that applyType set; only a Stage-12 save restores them. carcassRadialRate is DERIVED (a getter),
+    // so it is never restored -- it follows from the two legs, which cannot be an invalid pair.
+    if (!preStage12) keys.push("treadCrownRatio", "carcassVerticalRate", "beltBendingRate", "sidewallRate");
     for (const k of keys) {
       if (typeof o[k] === "number") this[k] = o[k];
     }

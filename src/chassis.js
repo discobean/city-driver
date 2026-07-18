@@ -584,7 +584,13 @@ export class QuarterCarChassis extends Chassis {
       let cRim = 0;
       if (rimPen > 0 && this._rimRate[i] > 0) {
         fSpringT += this._rimRate[i] * rimPen;
-        cRim = 2 * STOP_ZETA * Math.sqrt(this._rimRate[i] * (ms / N + mus)); // decelerates the corner, like cStop
+        // Viscous-equivalent damper on the engaged rim tangent, sized on the corner mass it decelerates
+        // (like cStop). ESTIMATE, not measured: it borrows the bump-stop STOP_ZETA and the whole-corner
+        // effective mass as a stand-in for real rim/road (steel-on-asphalt) contact loss, pending data.
+        // It is NOT load-bearing for STABILITY (the ride + bump-stop damping already bound the stiff rim
+        // in every reachable config), but it is a physical lossy-contact term -- it reduces the bottoming
+        // rebound (pinned by rim-damps in quarter-oracle). _rimDampScale is that test's zeroing hook.
+        cRim = (this._rimDampScale ?? 1) * 2 * STOP_ZETA * Math.sqrt(this._rimRate[i] * (ms / N + mus));
       }
       const contact = fSpringT > 0;
       // Damper coefficients this substep. Rebound -- the suspension EXTENDING,

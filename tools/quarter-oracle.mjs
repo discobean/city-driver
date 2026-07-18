@@ -13,8 +13,11 @@
 // whole car. The reduction check runs two full Vehicles through a driving script.
 
 import { Vehicle } from "../src/vehicle.js";
+import { Tyre } from "../src/tyre.js";
 import { PHYSICS_DT } from "../src/config.js";
 import { applyPreset } from "../src/presets.js";
+
+const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(a), Math.abs(b));
 
 const H = PHYSICS_DT / 4; // the integrator substep the Vehicle actually uses
 const G = 9.81;
@@ -269,36 +272,65 @@ function measureFreq(samples, dt, tStart, tEnd) {
 }
 
 // ---- 7b. RIM CONTACT pinned (Stage 12) ----------------------------------------
-// The worst-corner drop stays finite + decaying even with the rim spring REMOVED (it asserts only
-// those), so it cannot catch a regression that un-wires the rim. Pin the rim explicitly: a hard drop
-// must load FAR higher WITH the rim than without (proving it engages), and the stiff-dual + 0-psi
-// flat cases the single drop never covers must stay finite and settle.
+// The worst-corner drop stays finite + decaying even with the rim spring REMOVED, so it can't catch an
+// un-wiring. Pin each rim element with an INDEPENDENT measure so removing/mis-wiring any one fails:
+//   - spring:    a hard drop loads far higher WITH the rim than without.
+//   - clearance: at the TYRE level the rim force turns on EXACTLY at sidewallClearance (independent of
+//                whatever clearance the chassis is fed -- so a halved wiring is detectable).
+//   - dual rate: cornerRimRate scales with tyreCount (a dual is exactly 2x a single) -- an exact getter.
+//   - cRim:      the rim damper DISSIPATES, so a bottoming rebounds LESS with it than without (it is not
+//                load-bearing for STABILITY -- the ride/bump damping already bound the stiff rim in every
+//                reachable config -- but it is a physical lossy-contact damper and this pins its effect).
+//   - stability: single + dual 0-psi flats stay finite and settle.
 {
-  const hardDrop = (preset, { rim = true, psi = 33 } = {}) => {
+  const hardDrop = (preset, { rim = true, psi = 33, rimDampScale = 1 } = {}) => {
     const v = new Vehicle(0, 0, 0); applyPreset(preset, v); v.setChassis("quarter");
+    v.chassis._rimDampScale = rimDampScale;
     for (const t of v.tyres) t.pressureColdPa = psi * 6894.757;
     const s = statics(v.cfg);
     const rates = v.tyres.map((t, i) => t.verticalRate(Math.max(1, s[i]), { secant: true }));
     const clr = v.tyres.map((t) => t.sidewallClearance);
+    const trueClr = v.tyres.map((t) => t.sidewallClearance); // INDEPENDENT of the array fed to the chassis
     const rimRate = v.tyres.map((t) => (rim ? t.cornerRimRate : 0));
     v.chassis.computeLoads(0, 0, H, null, 0, rates, clr, rimRate); // seat at rest
     v.chassis.vz = -8.0; v.chassis.vzw.fill(-8.0); // hard arrival (~3.3 m) -> bottoms deep onto the rim
-    let maxLoad = 0, finite = true, bottomed = false; const envs = []; let peak = 0;
+    let maxLoad = 0, finite = true, bottomed = false, rebound = 0; const envs = []; let peak = 0;
     for (let i = 0; i < 480 * 12; i++) {
       const loads = v.chassis.computeLoads(0, 0, H, null, 0, rates, clr, rimRate);
       for (const l of loads) { if (!Number.isFinite(l) || l < 0) finite = false; maxLoad = Math.max(maxLoad, l); }
-      for (let w = 0; w < loads.length; w++) if (v.chassis.tyreDeflection(w) > clr[w]) bottomed = true;
+      for (let w = 0; w < loads.length; w++) if (v.chassis.tyreDeflection(w) > trueClr[w]) bottomed = true;
+      rebound = Math.max(rebound, ...v.chassis.vzw.map((x) => (x > 0 ? x : 0))); // upward wheel velocity
       peak = Math.max(peak, Math.max(Math.abs(v.chassis.vz), ...v.chassis.vzw.map(Math.abs)));
       if ((i + 1) % (480 * 2) === 0) { envs.push(peak); peak = 0; }
     }
     const decayed = envs.every((p, k) => k === 0 || p <= envs[k - 1] + 1e-9) && envs[envs.length - 1] < 1e-2;
-    return { maxLoad, finite, decayed, bottomed };
+    return { maxLoad, finite, decayed, bottomed, rebound };
   };
-  // A 0-psi flat bottoms DEEPLY (soft belt+sidewall), so without the rim the corner carries little and
-  // with it the near-rigid rim carries most -- the rim's contribution is unmissable.
+  // SPRING: a 0-psi flat bottoms deeply, so without the rim the corner carries little and with it the
+  // near-rigid rim dominates -- the contribution is unmissable.
   const on = hardDrop("golf_gti", { rim: true, psi: 0 }), off = hardDrop("golf_gti", { rim: false, psi: 0 });
   check("rim-engages", on.finite && on.bottomed && on.maxLoad > 1.5 * off.maxLoad,
-    `rim engages on a hard drop onto a flat: peak ${(on.maxLoad / 1e3).toFixed(0)} kN with rim vs ${(off.maxLoad / 1e3).toFixed(0)} kN without (rim must dominate a bottoming)`);
+    `rim spring engages: peak ${(on.maxLoad / 1e3).toFixed(0)} kN with rim vs ${(off.maxLoad / 1e3).toFixed(0)} kN without`);
+  // CLEARANCE: at the tyre level the rim force switches on EXACTLY at sidewallClearance. Independent of
+  // any clearance the chassis is fed, so a halved/mis-wired clearance elsewhere is caught here.
+  {
+    const t = new Vehicle(0, 0, 0); applyPreset("golf_gti", t); const ty = t.tyres[0], Hc = ty.sidewallClearance;
+    const below = ty.verticalState(Hc - 1e-4).rimForce, above = ty.verticalState(Hc + 1e-3).rimForce;
+    check("rim-clearance", below === 0 && above > 0,
+      `rim force turns on exactly at the sidewall clearance ${(Hc * 1000).toFixed(1)} mm (below ${below} N, above ${(above / 1e3).toFixed(1)} kN)`);
+  }
+  // DUAL RATE: the whole-corner rim rate scales with tyreCount (a dual presents 2 rims in parallel).
+  {
+    const single = new Tyre("touring"), dualT = new Tyre("touring"); dualT.tyreCount = 2;
+    check("rim-dual-rate", near(dualT.cornerRimRate, 2 * single.cornerRimRate, 1e-6),
+      `dual corner rim rate ${(dualT.cornerRimRate / 1e6).toFixed(1)} MN/m is exactly 2x a single ${(single.cornerRimRate / 1e6).toFixed(1)} MN/m`);
+  }
+  // cRim: the rim damper dissipates, so the wheel rebounds LESS with it than without it.
+  const damped = hardDrop("golf_gti", { psi: 0, rimDampScale: 1 });
+  const undamped = hardDrop("golf_gti", { psi: 0, rimDampScale: 0 });
+  check("rim-damps", damped.rebound < 0.9 * undamped.rebound,
+    `rim damper dissipates: rebound ${damped.rebound.toFixed(2)} m/s with cRim vs ${undamped.rebound.toFixed(2)} m/s without`);
+  // STABILITY: single + dual 0-psi flats stay finite and settle.
   const flat = hardDrop("golf_gti", { psi: 0 });
   check("rim-flat-single", flat.finite && flat.decayed && flat.bottomed,
     `single 0-psi flat hard drop bottoms, stays finite and decays (${(flat.maxLoad / 1e3).toFixed(0)} kN peak)`);

@@ -376,9 +376,6 @@ export class Vehicle {
 
   recompute() {
     const c = this.cfg;
-    // Keep every tyre's vertical construction physical after a panel edit (belt > zero-pressure pair);
-    // a sibling-slider edit can otherwise leave the authored pair invalid (Codex P2).
-    if (this.tyres) for (const t of this.tyres) t.normalizeVerticalPair();
     // Geometry comes from the compiled layout (wheel positions, wheelbase), updated
     // live by relayout() when a dimension changes. mass / dynamicIndex are read live.
     this.wheelBase = this.layout.wheelBase;
@@ -518,7 +515,7 @@ export class Vehicle {
   // construction differs from its compound default (a high-ply truck carcass on the bus).
   setTyreCarcassRate(axle, rate) { if (typeof rate === "number") this.axleTyre(axle).carcassVerticalRate = rate; }
   // Author the zero-pressure radial intercept independently of width-tilt stiffness.
-  setTyreRadialRate(axle, rate) { if (typeof rate === "number") this.axleTyre(axle).carcassRadialRate = rate; }
+  setTyreSidewallRate(axle, rate) { if (typeof rate === "number") this.axleTyre(axle).sidewallRate = rate; }
   setTyreBeltRate(axle, rate) { if (typeof rate === "number") this.axleTyre(axle).beltBendingRate = rate; }
   setTyreCrownRatio(axle, ratio) { if (typeof ratio === "number") this.axleTyre(axle).treadCrownRatio = ratio; }
   // Author the pressure-sweep slope c_p=(dK/dp)/(count*diameter) for a construction.

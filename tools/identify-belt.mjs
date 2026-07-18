@@ -49,8 +49,11 @@ for (const c of CONSTRUCTIONS) {
   console.log(`${c.name.padEnd(12)}  ${(c.radialRate / 1e3).toFixed(0).padStart(6)}  ${treadCrownRatio.toFixed(4).padStart(9)}  ${(c.legacy / 1e3).toFixed(0).padStart(5)}` +
     `   ->  ${(r.beltRate / 1e3).toFixed(2).padStart(9)} kN/m  ${(r.referenceWidth * 1000).toFixed(0)}x${(r.referenceLength * 1000).toFixed(0)}   ${(r.structuralShare * 100).toFixed(1)}%`);
 }
+console.log("(base compounds author belt+sidewall via beltRateForBaseCompound/sidewallRateForBaseCompound,");
+console.log(" which re-run this identification at load -- no literal to copy, exact by construction.)");
 
-console.log("\npreset overrides (own placard; legacy total from authored c_p)");
+console.log("\npreset overrides (own placard; legacy total from authored c_p). FULL-PRECISION literals for");
+console.log("presets.js (both legs; carcassRadialRate is derived from them, do NOT author it):");
 for (const o of OVERRIDES) {
   const spec = parseTyreSize(o.size);
   const li = spec.loadIndexToken ?? sizeLoadIndex(spec);
@@ -61,6 +64,6 @@ for (const o of OVERRIDES) {
     zeroPressureRate: o.radialRate, totalRate: legacy, ratedLoad, tyreCount: o.tyreCount,
     radius: spec.radius, width: spec.width, aspectRatio: spec.aspectRatio, treadCrownRatio, pressurePa: o.pressurePa,
   });
-  console.log(`${o.name.padEnd(28)} crownRatio ${treadCrownRatio.toFixed(4)} legacy ${(legacy / 1e3).toFixed(1)} kN/m  ->  ` +
-    `belt ${(r.beltRate / 1e3).toFixed(2)} kN/m, refPatch ${(r.referenceWidth * 1000).toFixed(0)}x${(r.referenceLength * 1000).toFixed(0)}mm, share ${(r.structuralShare * 100).toFixed(1)}%`);
+  console.log(`  ${o.name.padEnd(28)} (K0 ${(o.radialRate / 1e3).toFixed(0)} kN/m, share ${(r.structuralShare * 100).toFixed(1)}%, refPatch ${(r.referenceWidth * 1000).toFixed(0)}x${(r.referenceLength * 1000).toFixed(0)}mm)`);
+  console.log(`    beltRate: ${r.beltRate}, sidewallRate: ${r.sidewallRate}, crownRatio: ${treadCrownRatio}`);
 }

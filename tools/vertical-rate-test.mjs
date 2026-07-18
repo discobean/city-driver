@@ -74,12 +74,20 @@ const near = (a, b, rel = 1e-6) => Math.abs(a - b) <= rel * Math.max(1, Math.abs
     "shared authored tyreRate is retired from config and chassis controls");
 }
 
-// A ZERO structural intercept is not a tyre; it must fail loudly (belt bending, by contrast, is
-// clamped above the pair rate so a live tuning slider saturates rather than throwing -- Codex P2).
+// The vertical construction is the two authored LEGS (belt, sidewall). A zero (or negative) leg is not
+// a tyre and must fail loudly. The zero-pressure intercept is DERIVED (their series pair) and is always
+// valid for any positive legs -- there is no invalid pair to guard, no clamp, no epsilon (Codex P1).
 {
-  const t = new Tyre("sport"); t.carcassRadialRate = 0; let threw = false;
-  try { t.verticalRate(); } catch (e) { threw = e instanceof RangeError; }
-  ok(threw, "zero carcassRadialRate (zero-pressure intercept) fails loudly");
+  for (const leg of ["beltBendingRate", "sidewallRate"]) {
+    const t = new Tyre("sport"); t[leg] = 0; let threw = false;
+    try { t.verticalRate(); } catch (e) { threw = e instanceof RangeError; }
+    ok(threw, `zero ${leg} (a vertical leg) fails loudly`);
+  }
+  // Any two POSITIVE legs, however lopsided, give a valid derived pair strictly below both -- no
+  // near-singular sidewall, no reachable invalid state (the reparameterization that removed the clamp).
+  const t = new Tyre("sport"); t.beltBendingRate = 40e3; t.sidewallRate = 5e6;
+  ok(t.carcassRadialRate < t.beltBendingRate && Number.isFinite(t.verticalRate(4000, { secant: true })),
+    `lopsided legs (belt 40, sidewall 5000 kN/m) give a valid pair ${(t.carcassRadialRate / 1e3).toFixed(1)} kN/m and a finite rate`);
 
   for (const bad of [-1, -100000, NaN]) {
     const n = new Tyre("sport"); n.pressureColdPa = bad; let t2 = false;
