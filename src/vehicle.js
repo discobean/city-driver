@@ -1029,8 +1029,14 @@ export class Vehicle {
         : tyre.radiusGeometryFromDeflection(liveDeflection);
       const r = radiusGeom.effectiveRollingRadius;
       w.radius = tyre.radius; // FREE radius: undeformed mesh geometry
-      w.loadedRadius = radiusGeom.staticLoadedRadius; // wheel-centre height
+      w.loadedRadius = radiusGeom.staticLoadedRadius; // wheel-centre height (visible squat)
       w.effectiveRadius = r; // rolling kinematics + force/torque transformer
+      // Live tyre shape for the deformable 3D tyre mesh (renderer): the crowned tread radius, the
+      // contact-patch footprint it makes, and the sidewall clearance. Cosmetic only -- no force reads these.
+      w.crownRadius = radiusGeom.treadCrownRadius || tyre.radius;
+      w.contactLength = radiusGeom.patch ? radiusGeom.patch.length : 0;
+      w.contactWidth = radiusGeom.patch ? radiusGeom.patch.width : 0;
+      w.sidewallHeight = radiusGeom.sidewallHeight; // free radius - rim radius (bulge limit)
       // Stage 5 peak slips consume this EXACT Stage-4 per-wheel geometry -- never a second
       // N/k reconstruction or the reference helper. A quarter-car damping transient can have
       // N>epsilon while its spring compression (and therefore geometric patch) is zero; that
