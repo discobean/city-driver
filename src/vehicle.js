@@ -140,7 +140,8 @@ export const DEFAULTS = {
 
   // Clutch (sits between engine and gearbox)
   clutchMaxTorque: 650, // Nm the clutch holds when fully engaged
-  clutchBite: 0.5, // pedal-release fraction at which it fully grabs
+  clutchBite: 0.5, // bite point: pedal-release fraction where the plate first touches (torque begins)
+  clutchTakeup: 0.25, // cushion band: release travel past the bite over which clamp builds to full
   clutchSlip: 0.0, // grabbiness loss: 0 normal .. 1 fully slipping (never grips)
   clutchless: false, // direct drive: rigid powerplant<->box coupling, no clutch at all
 
@@ -790,7 +791,19 @@ export class Vehicle {
     } else if (coupling === "converter") {
       engagement = inGear ? this.transmission.lockup : 0; // HUD readout: lock-up fraction (0 = open converter)
     } else {
-      engagement = clamp(release / Math.max(c.clutchBite, 0.05), 0, 1) * (1 - c.clutchSlip);
+      // Pedal map from the real release geometry. Pressed past the bite point, the
+      // pressure plate is held CLEAR of the disc -- an air gap, so the top of the
+      // travel transmits NOTHING (and a slightly short pedal calibration still fully
+      // disengages). At the bite point (clutchBite, a release fraction -- matching
+      // the driver's term: where torque BEGINS) the plate touches the disc, and over
+      // the takeup band (clutchTakeup) the cushion segment between the friction
+      // facings compresses, building clamp force progressively (smoothstep, the
+      // cushion's rising rate) up to the diaphragm spring's full load. Past the
+      // band, further release changes nothing -- capacity is clutchMaxTorque.
+      const bite = Math.min(c.clutchBite, 0.9);
+      const takeup = Math.max(0.02, Math.min(c.clutchTakeup ?? 0.25, 1 - bite));
+      const tu = clamp((release - bite) / takeup, 0, 1);
+      engagement = tu * tu * (3 - 2 * tu) * (1 - c.clutchSlip);
       // The transmission OWNS its clutch policy: auto-clutch from a stop, the dip
       // during an auto-shift, the neutral disconnect, AND (for the AMT) the
       // off-throttle force-open that keeps it from lugging to a stall. We hand it a

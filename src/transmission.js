@@ -65,7 +65,8 @@ const CLUTCHLESS_TOGGLE = { key: "clutchless", label: "Clutchless (direct)", tog
 const hideIfClutchless = (cfg) => !!cfg.clutchless;
 const CLUTCH_CONTROLS = [
   { key: "clutchMaxTorque", label: "Clutch torque", min: 200, max: 2000, step: 25, fmt: (v) => `${v} Nm`, hide: hideIfClutchless },
-  { key: "clutchBite", label: "Bite point", min: 0.1, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%`, hide: hideIfClutchless },
+  { key: "clutchBite", label: "Bite point", min: 0.1, max: 0.9, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%`, hide: hideIfClutchless },
+  { key: "clutchTakeup", label: "Takeup band", min: 0.05, max: 0.5, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%`, hide: hideIfClutchless },
   { key: "clutchSlip", label: "Clutch slip", min: 0, max: 1, step: 0.05, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`), hide: hideIfClutchless },
 ];
 const AUTO_SHIFT_POINTS = [

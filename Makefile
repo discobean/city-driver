@@ -49,6 +49,7 @@ test: ## Replay goldens + quarter/tyre physics oracles + bump response + canonic
 	node tools/skid-oracle.mjs
 	node tools/skid-contact-test.mjs
 	node tools/migration-test.mjs
+	node tools/clutch-test.mjs
 
 .PHONY: check
 check: ## Physics invariants + preset lint on every scenario
