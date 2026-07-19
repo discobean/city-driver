@@ -1062,3 +1062,108 @@ body {
   min-width: 24px;
   text-align: right;
 }
+
+/* ---- cockpit view settings panel (shows only while the cockpit camera is active) ---- */
+#cockpit-panel {
+  display: none;
+  position: absolute;
+  right: 205px; /* same dock as the bottom bar, floating just above it */
+  bottom: 235px;
+  width: 248px;
+  background: var(--hud-bg);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 12px 14px;
+  color: var(--hud-fg);
+  font-size: 12px;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  user-select: none;
+}
+#cockpit-panel.show {
+  display: block;
+}
+#game.in-garage #cockpit-panel {
+  display: none !important; /* the garage has its own fixed view */
+}
+.ck-title {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.ck-sec {
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.32);
+  margin: 9px 0 3px;
+}
+.ck-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 3px 0;
+}
+.ck-row .ck-cap {
+  flex: none;
+  width: 72px;
+  opacity: 0.75;
+}
+.ck-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  accent-color: #46d6ff;
+  cursor: pointer;
+}
+.ck-val {
+  flex: none;
+  width: 44px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.ck-seats {
+  gap: 6px;
+}
+.ck-seats button {
+  font: inherit;
+  font-size: 11px;
+  color: var(--hud-fg);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  padding: 3px 10px;
+  cursor: pointer;
+  opacity: 0.6;
+  transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+.ck-seats button:hover {
+  opacity: 0.85;
+}
+.ck-seats button.on {
+  opacity: 1;
+  border-color: rgba(255, 211, 77, 0.5);
+}
+.ck-reset {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  font: inherit;
+  font-size: 11px;
+  color: var(--hud-fg);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  padding: 4px 0;
+  cursor: pointer;
+  opacity: 0.7;
+}
+.ck-reset:hover {
+  opacity: 1;
+}
+.ck-hint {
+  margin-top: 6px;
+  font-size: 10px;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.35);
+}

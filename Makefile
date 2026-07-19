@@ -31,6 +31,14 @@ share: build ## Deploy the static build to Cloudflare Pages (npx wrangler; first
 server: ## Run the multiplayer WebRTC server (Go, listens on :8080)
 	cd server && go run .
 
+wheel-helper/node_modules: wheel-helper/package.json
+	cd wheel-helper && npm install
+	@touch wheel-helper/node_modules
+
+.PHONY: wheel-helper
+wheel-helper: wheel-helper/node_modules ## Run the G29 wheel helper (node-hid bridge, ws://127.0.0.1:8129)
+	cd wheel-helper && npm start
+
 .PHONY: test
 test: ## Replay goldens + quarter/tyre physics oracles + bump response + canonical jump + skid geometry
 	node tools/replay.mjs
@@ -53,4 +61,4 @@ baseline: ## Re-write the golden traces (only after an intended physics change)
 .PHONY: help
 help: ## List the available targets
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) \
-		| awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
+		| awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'

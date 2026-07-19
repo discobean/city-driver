@@ -815,5 +815,7 @@ export function createTweakPanel(vehicle, audio) {
   renderDetail();
   updateSchematic();
   setCollapsed(true); // advanced tuning starts collapsed -- expand with the + header toggle
-  return { panel, refreshAll: () => { renderDetail(); updateSchematic(); }, setCollapsed, cycleGearbox, cycleDriveline };
+  // currentPreset() lets per-car UI outside this panel (the cockpit view settings) key its own
+  // persistence by the selected car ("custom" once any manual edit leaves the named preset).
+  return { panel, refreshAll: () => { renderDetail(); updateSchematic(); }, setCollapsed, cycleGearbox, cycleDriveline, currentPreset: () => currentPreset };
 }

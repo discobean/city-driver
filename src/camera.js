@@ -68,9 +68,17 @@ const GARAGE_TILT_MIN = 0.05; // stay above the ground plane (below this there's
 const GARAGE_FILL = 0.6; // the car spans this fraction of the viewport WIDTH -- frame by car size, not a
 //                          fixed zoom, so it fills the same regardless of window aspect (wheel-zoom scales it)
 
-// Camera modes: overhead, chase-behind-heading (car's facing), chase-behind-velocity (travel direction).
+// Cockpit ("driver's eye") view: the eye sits at the car cfg's cockpit point (driver's head) and is
+// WELDED to the body -- yaw, slides, spins, roll/pitch and jumps all read as the world moving past a
+// rock-steady car. The state below is the user's saved adjustments; the car's own cockpit point
+// (cockpitFwd/Up/Side/Seats) lives in the vehicle cfg and the GL renderer combines the two per frame.
+const COCKPIT_FOV = 70; // default vertical FOV (deg) -- wider than the chase cam's 55: a head inside
+//                         the car needs a wide lens to see any road, like a real windscreen does.
+
+// Camera modes: overhead, chase-behind-heading (car's facing), chase-behind-velocity (travel direction),
+// cockpit (inside the car at the driver's head).
 // "garage" is a separate showroom mode, entered/left explicitly (not part of the B-key cycle).
-const MODES = ["top", "follow", "velocity"];
+const MODES = ["top", "follow", "velocity", "cockpit"];
 
 export class Camera {
   constructor() {
@@ -104,6 +112,15 @@ export class Camera {
                            // keeps its exact on-screen spot instead of jumping to centre on the grab.
     this._grabbed = false; // true while top mode was entered by grabbing a chase cam (right-drag): it
                            // then holds the grabbed scale + framing instead of the usual overhead ones.
+
+    // Cockpit view: which seat you're in ("L"/"C"/"R") plus the user's saved strafe (dx forward,
+    // dy right, dz up -- metres in the CAR's frame), aim (yaw right / pitch up, rad) and lens (fov,
+    // deg). Pure intent: the cockpit panel (main.js) owns + persists it per car; the GL renderer adds
+    // it to the car cfg's cockpit point each frame. Mutated in place so the renderer always sees live.
+    this.cockpit = { seat: "R", dx: 0, dy: 0, dz: 0, yaw: 0, pitch: 0, fov: COCKPIT_FOV };
+    this.overview = false; // track-map overview ("O"): the frame loop fits x/y/scale to the whole
+    //                        circuit, and this flag tells the renderer to honour that fit even in
+    //                        cockpit mode (whose eye otherwise ignores x/y/scale entirely).
   }
 
   // The car's overall length (m), the yardstick both the garage framing and the push-in limit measure by.
@@ -214,12 +231,16 @@ export class Camera {
     } else {
       // follow = look where the car POINTS; velocity = look where it's MOVING (heading below a crawl,
       // where the velocity direction is just noise). The rot easing smooths the swing either way.
+      // cockpit rides this branch too: its projection ignores rot/tilt (the GL renderer builds the eye
+      // straight from the car pose), but easing them toward the heading keeps the state sane so cycling
+      // OUT of the cockpit lands on a view already facing the way you were driving, with no whip.
       this._chaseDir = (this.mode === "velocity" && vehicle.speed > VEL_MIN)
         ? Math.atan2(vehicle.vy, vehicle.vx)
         : vehicle.heading;
       targetRot = -Math.PI / 2 - this._chaseDir; // that direction -> up the screen
       targetTilt = this._chaseTilt; // fixed chase angle
-      targetOffsetY = CHASE_FRAME_OFFSET; // car low in frame, road ahead -- pivot still ON the car
+      // Car low in frame, road ahead -- pivot still ON the car. The cockpit is centred (no shift).
+      targetOffsetY = this.mode === "cockpit" ? 0 : CHASE_FRAME_OFFSET;
       tau = FOLLOW_TAU;
     }
     if (!this._initialized) {

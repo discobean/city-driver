@@ -81,6 +81,15 @@ export const DEFAULTS = {
   bodyModelDX: 0, // fore/aft shift of the mesh (m, + = forward)
   bodyModelDZ: 0, // vertical shift of the mesh (m, + = up)
   bodyModelScale: 1, // uniform scale trim on the fitted mesh
+  // Cockpit (driver's-eye camera) point: where the driver's head sits, in the CAR's own frame --
+  // a derivative of the car's centre, like every other dim here. Cosmetic only: the cockpit view
+  // reads these (src/gl/renderer.js _syncCockpitCamera); the physics never does. Per-car presets
+  // author real values; these defaults are a plausible generic sedan.
+  cockpitFwd: -0.3, // head fore/aft of the CG (m, + = toward the nose)
+  cockpitUp: 1.05, // eye height above the ground at rest (m)
+  cockpitSide: 0.37, // seat centreline distance from the car's centreline (m, applies to L and R)
+  cockpitSeats: "LR", // which seats EXIST, as letters: "L" left, "C" centre, "R" right. A car
+  // without a "C" never offers the centre seat in the UI (the McLaren F1 is "LRC").
   // Cosmetic deposition scale: renderer maps 50% here to 5% alpha per stamp,
   // allowing overlapping contact patches to build darkness progressively.
   skidOpacity: 0.5,

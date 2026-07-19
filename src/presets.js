@@ -249,6 +249,8 @@ const INLINE_PRESETS = [
       mass: 13500, dynamicIndex: 1.0,
       cgToFrontAxle: 3.934, cgToRearAxle: 2.026, cgToFront: 6.634, cgToRear: 5.366,
       halfWidth: 1.275, frontTrack: 2.10, rearTrack: 1.85, cgHeight: 1.10,
+      // Driver sits high, right at the nose -- ahead of the front axle, ~1.7 m back from the bumper.
+      cockpitFwd: 4.9, cockpitUp: 2.45, cockpitSide: 0.85, cockpitSeats: "LR",
       peakTorque: 1200, peakTorqueRpm: 1200, peakPowerKw: 235, peakPowerRpm: 2200, redlineRpm: 2500,
       idleRpm: 600, engineBraking: 60, flywheelMass: 28, finalDrive: 4.8,
       // Real ZF EcoLife 6-speed (city-bus auto); the axle ratio lives in the bus, not the box. 4.8 (low
@@ -464,6 +466,13 @@ export function presetBodyModel(name) {
     bodyModelUrl: stub.cfg.bodyModelUrl ?? null,
     bodyModelStrip: stub.cfg.bodyModelStrip ?? null,
     bodyBrakeLights: stub.cfg.bodyBrakeLights ?? null,
+    // The cockpit point rides the same restore path: it's per-car cosmetic cfg the cockpit camera
+    // reads, not a persisted slider, so a returning user would otherwise sit in the DEFAULTS seat
+    // of whatever car they saved. Unknown preset -> the generic DEFAULTS seat.
+    cockpitFwd: stub.cfg.cockpitFwd ?? DEFAULTS.cockpitFwd,
+    cockpitUp: stub.cfg.cockpitUp ?? DEFAULTS.cockpitUp,
+    cockpitSide: stub.cfg.cockpitSide ?? DEFAULTS.cockpitSide,
+    cockpitSeats: stub.cfg.cockpitSeats ?? DEFAULTS.cockpitSeats,
   };
 }
 

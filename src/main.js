@@ -15,6 +15,7 @@ import monzaScenery from "./tracks/monza-scenery.json";
 import { Multiplayer } from "./mp/index.js";
 import { GLRenderer } from "./gl/renderer.js";
 import { skidContacts } from "./skids.js";
+import { clamp } from "./utils.js";
 
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
@@ -234,7 +235,7 @@ function setupToggles() {
   const camBtn = document.createElement("button");
   camBtn.className = "ov-btn ov-cam";
   camBtn.innerHTML = `<span class="ov-dot"></span><span class="ov-cam-lbl"></span><kbd>B</kbd>`;
-  const CAM_LABELS = { top: "Top view", follow: "Follow cam", velocity: "Velocity cam" };
+  const CAM_LABELS = { top: "Top view", follow: "Follow cam", velocity: "Velocity cam", cockpit: "Cockpit" };
   syncCamBtn = () => {
     camBtn.classList.toggle("on", camera.mode !== "top");
     camBtn.querySelector(".ov-cam-lbl").textContent = CAM_LABELS[camera.mode];
@@ -620,8 +621,191 @@ function createInputDisplay() {
 // Live physics tuning panel (sliders that edit the car's config in real time).
 const tweaks = createTweakPanel(vehicle, engineAudio);
 
+// ---- cockpit view settings (per-car, persisted) ----------------------------
+// Shown only while the cockpit camera is active: a seat picker (offering only the seats THIS car
+// has -- cfg.cockpitSeats, e.g. the McLaren F1's centre), strafe position offsets, aim angles and
+// the lens FOV. Everything is applied ON TOP of the car's authored cockpit point and saved per car
+// (cd_cockpit, keyed by preset name), so each car keeps its own view forever after. The panel writes
+// camera.cockpit in place and the GL renderer reads it every frame, so every control is live.
+const cockpitControl = createCockpitControl();
+
+function createCockpitControl() {
+  const KEY = "cd_cockpit";
+  const DEF = { dx: 0, dy: 0, dz: 0, yaw: 0, pitch: 0, fov: camera.cockpit.fov };
+  const LOOK_SENS = 0.004; // rad of aim per pixel of right-drag (mouse-look: drag right = look right)
+  const YAW_MAX = (160 * Math.PI) / 180, PITCH_MAX = (75 * Math.PI) / 180;
+  const FOV_MIN = 35, FOV_MAX = 110;
+  let store = {}; // presetName -> saved { seat, dx, dy, dz, yaw, pitch, fov }
+  try { store = JSON.parse(localStorage.getItem(KEY)) || {}; } catch {}
+  let carName = null; // which car camera.cockpit currently reflects; a preset swap re-adopts
+  let shown = false;
+  let saveT = 0;
+
+  const cp = () => camera.cockpit;
+  // The car's seat API: which seats exist, from the preset's cockpitSeats letters. The UI offers
+  // exactly these -- a car with no "C" simply never shows a centre option.
+  const seatsOf = () => {
+    const s = typeof vehicle.cfg.cockpitSeats === "string" ? vehicle.cfg.cockpitSeats : "LR";
+    const list = [..."LCR"].filter((k) => s.includes(k));
+    return list.length ? list : ["R"];
+  };
+  // Default seat = right-hand (drive on the left of the road), else centre, else whatever exists.
+  const pickSeat = (pref) => {
+    const seats = seatsOf();
+    if (pref && seats.includes(pref)) return pref;
+    return seats.includes("R") ? "R" : seats.includes("C") ? "C" : seats[0];
+  };
+
+  const el = document.createElement("div");
+  el.id = "cockpit-panel";
+  el.innerHTML = `
+    <div class="ck-title">Cockpit view</div>
+    <div class="ck-row ck-seats"><span class="ck-cap">Seat</span>
+      <button data-seat="L">Left</button><button data-seat="C">Centre</button><button data-seat="R">Right</button>
+    </div>
+    <div class="ck-sec">Position</div>
+    <div class="ck-sec ck-sec-aim">Aim</div>
+    <div class="ck-sec ck-sec-lens">Perspective</div>
+    <button class="ck-reset">Reset to car default</button>
+    <div class="ck-hint">right-drag: look around · scroll: zoom</div>`;
+
+  // Slider rows. Angles are edited in degrees but stored in radians (what the renderer consumes).
+  const D = Math.PI / 180;
+  const defs = [
+    { sec: "", label: "Fwd / back", min: -2, max: 2, step: 0.02, unit: "m",
+      get: () => cp().dx, set: (v) => (cp().dx = v), fmt: (v) => v.toFixed(2) },
+    { sec: "", label: "Left / right", min: -1, max: 1, step: 0.02, unit: "m",
+      get: () => cp().dy, set: (v) => (cp().dy = v), fmt: (v) => v.toFixed(2) },
+    { sec: "", label: "Down / up", min: -1, max: 1, step: 0.02, unit: "m",
+      get: () => cp().dz, set: (v) => (cp().dz = v), fmt: (v) => v.toFixed(2) },
+    { sec: "-aim", label: "Left / right", min: -160, max: 160, step: 1, unit: "°",
+      get: () => cp().yaw / D, set: (v) => (cp().yaw = v * D), fmt: (v) => v.toFixed(0) },
+    { sec: "-aim", label: "Down / up", min: -75, max: 75, step: 1, unit: "°",
+      get: () => cp().pitch / D, set: (v) => (cp().pitch = v * D), fmt: (v) => v.toFixed(0) },
+    { sec: "-lens", label: "Field of view", min: FOV_MIN, max: FOV_MAX, step: 1, unit: "°",
+      get: () => cp().fov, set: (v) => (cp().fov = v), fmt: (v) => v.toFixed(0) },
+  ];
+  // Each row lands after its section header; the cursor keeps rows of a section in defs order.
+  const cursor = {
+    "": el.querySelector(".ck-sec:not(.ck-sec-aim):not(.ck-sec-lens)"),
+    "-aim": el.querySelector(".ck-sec-aim"),
+    "-lens": el.querySelector(".ck-sec-lens"),
+  };
+  for (const d of defs) {
+    const row = document.createElement("label");
+    row.className = "ck-row";
+    row.innerHTML = `<span class="ck-cap">${d.label}</span><input type="range" min="${d.min}" max="${d.max}" step="${d.step}"><span class="ck-val"></span>`;
+    d.input = row.querySelector("input");
+    d.val = row.querySelector(".ck-val");
+    d.input.addEventListener("input", () => {
+      d.set(parseFloat(d.input.value));
+      syncVals();
+      scheduleSave();
+    });
+    cursor[d.sec].after(row);
+    cursor[d.sec] = row;
+  }
+
+  const seatBtns = [...el.querySelectorAll(".ck-seats button")];
+  for (const b of seatBtns) {
+    b.addEventListener("click", () => {
+      cp().seat = b.dataset.seat;
+      syncSeats();
+      scheduleSave();
+    });
+  }
+  el.querySelector(".ck-reset").addEventListener("click", () => {
+    delete store[carName]; // back to the car's authored cockpit point
+    persist();
+    adopt(carName);
+  });
+  // Don't let arrow keys on the sliders leak through and steer the car.
+  el.addEventListener("keydown", (e) => e.stopPropagation());
+  document.getElementById("game").appendChild(el);
+
+  function syncSeats() {
+    const seats = seatsOf();
+    for (const b of seatBtns) {
+      b.style.display = seats.includes(b.dataset.seat) ? "" : "none";
+      b.classList.toggle("on", cp().seat === b.dataset.seat);
+    }
+  }
+  function syncVals() {
+    for (const d of defs) {
+      d.input.value = d.get();
+      d.val.textContent = d.fmt(d.get()) + d.unit;
+    }
+  }
+
+  // Persistence: debounced (drags fire per pixel), whole-store JSON keyed by preset name.
+  function persist() {
+    try { localStorage.setItem(KEY, JSON.stringify(store)); } catch {}
+  }
+  function scheduleSave() {
+    clearTimeout(saveT);
+    saveT = setTimeout(() => {
+      const c = cp();
+      store[carName] = { seat: c.seat, dx: c.dx, dy: c.dy, dz: c.dz, yaw: c.yaw, pitch: c.pitch, fov: c.fov };
+      persist();
+    }, 250);
+  }
+
+  // Load this car's saved cockpit view (or the car's defaults) into the live camera state.
+  function adopt(name) {
+    carName = name;
+    const s = store[name];
+    const c = cp();
+    c.seat = pickSeat(s?.seat);
+    c.dx = s?.dx ?? DEF.dx;
+    c.dy = s?.dy ?? DEF.dy;
+    c.dz = s?.dz ?? DEF.dz;
+    c.yaw = s?.yaw ?? DEF.yaw;
+    c.pitch = s?.pitch ?? DEF.pitch;
+    c.fov = s?.fov ?? DEF.fov;
+    syncSeats();
+    syncVals();
+  }
+
+  return {
+    // Per-frame: panel visibility follows the camera mode, and a preset swap re-adopts that car's
+    // saved view (the seat roster can change with the car -- e.g. into or out of the McLaren F1).
+    tick() {
+      const name = tweaks.currentPreset();
+      if (name !== carName) adopt(name);
+      const show = camera.mode === "cockpit" && !inGarage;
+      if (show !== shown) {
+        shown = show;
+        el.classList.toggle("show", show);
+        if (show) syncSeats(); // cfg can change without a preset swap (garage edits) -- refresh on entry
+      }
+    },
+    // Right-drag mouse-look: drag right = look right, drag down = look down. Clamped to the slider range.
+    nudgeLook(dxPx, dyPx) {
+      const c = cp();
+      c.yaw = clamp(c.yaw + dxPx * LOOK_SENS, -YAW_MAX, YAW_MAX);
+      c.pitch = clamp(c.pitch - dyPx * LOOK_SENS, -PITCH_MAX, PITCH_MAX);
+      syncVals();
+      scheduleSave();
+    },
+    // Mouse-wheel: zoom = lens FOV (scroll up = narrower = closer), the cockpit's take on zoomBy.
+    nudgeFov(deltaY) {
+      cp().fov = clamp(cp().fov + deltaY * 0.02, FOV_MIN, FOV_MAX);
+      syncVals();
+      scheduleSave();
+    },
+    // Double right-click: recentre the aim (position/seat/lens stay).
+    resetAim() {
+      cp().yaw = 0;
+      cp().pitch = 0;
+      syncVals();
+      scheduleSave();
+    },
+    _debug: () => ({ carName, store }),
+  };
+}
+
 // Exposed for debugging / tuning in the console.
-window.__game = { vehicle, camera, controllers, tweaks, inputDisplay, rpmGauge, engineAudio, ctx, renderer, mp, get skids() { return skids; } };
+window.__game = { vehicle, camera, controllers, tweaks, cockpitControl, inputDisplay, rpmGauge, engineAudio, ctx, renderer, mp, get skids() { return skids; } };
 
 // Skid marks: ring buffer of oriented contact-cell stamps. The tyre model decides when rubber is
 // laid: marks come from the frictional power a SLIDING contact patch dissipates
@@ -661,6 +845,8 @@ canvas.addEventListener(
       overviewToggle.set(false);
       overviewToggle.sync();
     }
+    // Cockpit: there's no eye distance to zoom, so the wheel drives the lens (FOV) instead.
+    if (camera.mode === "cockpit") return void cockpitControl.nudgeFov(e.deltaY);
     camera.zoomBy(Math.exp(-e.deltaY * 0.0015)); // scroll up = in, down = out (exp handles wheel + trackpad)
   },
   { passive: false }
@@ -695,8 +881,9 @@ canvas.addEventListener("mousedown", (e) => {
   if (e.button !== 2) return; // right button only
   e.preventDefault();
   const t = performance.now();
-  if (t - lastRightDown < 300) { // double right-click -> reset the view
-    camera.resetView();
+  if (t - lastRightDown < 300) { // double right-click -> reset the view (cockpit: recentre the aim)
+    if (camera.mode === "cockpit") cockpitControl.resetAim();
+    else camera.resetView();
     orbiting = false;
     lastRightDown = 0;
     return;
@@ -722,6 +909,9 @@ window.addEventListener("mousemove", (e) => {
   const dy = e.clientY - orbitY;
   orbitX = e.clientX;
   orbitY = e.clientY;
+  // Cockpit: a right-drag is mouse-LOOK (turn your head), not an orbit -- grabbing into top mode
+  // would yank you out of the car.
+  if (camera.mode === "cockpit") return void cockpitControl.nudgeLook(dx, dy);
   // Drag RIGHT and the scene swings LEFT on screen (drag left and it swings right) -- the negation is
   // the whole of that convention; dx>0 is rightward, and that sweep decreases the yaw.
   camera.orbitBy(-dx * ORBIT_SENS);
@@ -987,6 +1177,7 @@ function frame(now) {
   controllers.setSteeringReference(vehicle.cfg.maxSteer, vehicle.cfg.steeringRatio);
   const controls = controllers.sample(dt);
   vehicle.cfg.gyroAmount = gyroControl.amount(); // live steering-gyro effectiveness (0 = off)
+  cockpitControl.tick(); // cockpit panel visibility + per-car (preset) view adoption
   if (controls.reset) {
     vehicle.reset(start.x, start.y, start.heading);
     skids.length = 0;
@@ -1040,7 +1231,8 @@ function frame(now) {
   engineAudio.update(vehicle.rpm, vehicle._throttleAmt, vehicle.engineRunning, vehicle.cranking);
 
   camera.update(dt, vehicle);
-  if (overlays.overview && track) fitCameraToTrack(); // "O" -- pull back to see the whole circuit
+  camera.overview = !!(overlays.overview && track); // the overview fit overrides even the cockpit eye
+  if (camera.overview) fitCameraToTrack(); // "O" -- pull back to see the whole circuit
 
   // WebGL draws the whole scene (ground/track/skids/cars, z-buffer occlusion). The 2D canvas above it
   // carries only the transparent debug overlays, projected through the GL camera (see glProject).

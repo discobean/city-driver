@@ -269,6 +269,10 @@ export class GLRenderer {
     this.localCar = null; // { group, shadow, wheels[], fp }
     this.remote = new Map(); // playerId -> rig
     this._projA = new THREE.Vector3(); this._projB = new THREE.Vector3(); // scratch for project()
+    // Scratch for the cockpit camera (per-frame, allocation-free).
+    this._ckE = new THREE.Euler(); this._ckM = new THREE.Matrix4();
+    this._ckP = new THREE.Vector3(); this._ckF = new THREE.Vector3();
+    this._ckU = new THREE.Vector3(); this._ckR = new THREE.Vector3();
     this._vw = 1; this._vh = 1;
   }
 
@@ -805,9 +809,56 @@ export class GLRenderer {
     }
   }
 
+  // ---- cockpit camera: the eye is the DRIVER'S HEAD, welded to the body. Its position is the car
+  // cfg's cockpit point (chosen seat + the user's strafe offsets) taken through the SAME floor-pivot
+  // transform the body rig uses (_syncLocalCar) -- heading, roll, pitch and jump lift included -- so
+  // the car is rock-steady in frame and only the WORLD moves: a yaw, slide or spin reads as scenery
+  // swinging past, never as the car turning on screen. Aim = straight out the windscreen (car +x)
+  // plus the user's look offsets, applied in the head's own frame. viewRot/viewTilt/scale/frameOffsetY
+  // are ignored here; project() reads whatever matrices this leaves, so the 2D overlay stays registered.
+  _syncCockpitCamera(cam, v) {
+    const c = this.camera;
+    const cfg = v.cfg, cp = cam.cockpit;
+    const zClear = 0.35 * cfg.cgHeight; // the rig's floor pivot height (hRot in _makeRig)
+    const seatSide = cp.seat === "C" ? 0 : (cp.seat === "L" ? -1 : 1) * (cfg.cockpitSide ?? 0.37);
+    const lift = (v.chassis && v.chassis.heightAboveGround) || 0;
+    // The rig's rotation (order ZXY: Rz(heading) . Rx(roll) . Ry(-pitch)), reused for the head.
+    const R = this._ckM.makeRotationFromEuler(
+      this._ckE.set(v.rollAngle || 0, -(v.pitchAngle || 0), v.heading, "ZXY"));
+    // Head position in the rig's local frame (origin at the floor pivot under the CG; +x forward,
+    // +y right, +z up), then out through the rig transform. The scene is y-MIRRORED (scene.scale.y
+    // = -1), so like every camera here we work in world coords: world y = -(game y).
+    const p = this._ckP
+      .set((cfg.cockpitFwd ?? 0) + cp.dx, seatSide + cp.dy, (cfg.cockpitUp ?? 1.0) - zClear + cp.dz)
+      .applyMatrix4(R);
+    c.position.set(v.x + p.x, -(v.y + p.y), zClear + lift + p.z);
+    // Aim: the head's forward/up in world coords (the mirror flips the y components), then the user's
+    // look-around -- yaw about the head's up (+ = look right), pitch about the resulting right axis
+    // (+ = look up). Orthonormal throughout (pure rotations of an orthonormal pair).
+    const f = this._ckF.set(1, 0, 0).applyMatrix4(R); f.y = -f.y;
+    const u = this._ckU.set(0, 0, 1).applyMatrix4(R); u.y = -u.y;
+    if (cp.yaw) f.applyAxisAngle(u, -cp.yaw); // right-hand rule about up turns LEFT; negate for + = right
+    const r = this._ckR.crossVectors(f, u).normalize();
+    if (cp.pitch) { f.applyAxisAngle(r, cp.pitch); u.applyAxisAngle(r, cp.pitch); }
+    c.quaternion.setFromRotationMatrix(this._ckM.makeBasis(r, u, f.negate())); // camera looks down its -z
+    c.fov = cp.fov || 70;
+    c.aspect = cam.viewW / cam.viewH;
+    c.near = 0.1; // anything closer than a dashboard would be; keeps depth precision workable
+    c.far = 2200; // past the fog horizon (uFogFar ~1400) -- the horizon is the fog, not a clip
+    c.clearViewOffset();
+    c.updateProjectionMatrix();
+    this._vw = cam.viewW; this._vh = cam.viewH; // for project()
+    if (this.groundMat) {
+      this.groundMat.uniforms.uCam.value.set(c.position.x, -c.position.y, c.position.z);
+    }
+  }
+
   // ---- camera: pose a real PerspectiveCamera from the view intent (azimuth = viewRot, elevation =
   // viewTilt), so the world renders with true convergence/parallax and a real horizon.
-  _syncCamera(cam) {
+  _syncCamera(cam, vehicle) {
+    // The track-map overview (cam.overview) fits x/y/scale to the circuit and needs the orbit
+    // projection below to honour that fit -- so it outranks the cockpit eye while it's up.
+    if (cam.mode === "cockpit" && !cam.overview && vehicle) return this._syncCockpitCamera(cam, vehicle);
     const c = this.camera;
     const az = cam.viewRot, el = cam.viewTilt;
     const dx = Math.sin(az), dy = Math.cos(az);
@@ -867,7 +918,7 @@ export class GLRenderer {
     const now = typeof performance !== "undefined" ? performance.now() : 0;
     this._spinDt = this._lastSpinT != null ? Math.min(0.05, Math.max(0, (now - this._lastSpinT) / 1000)) : 0;
     this._lastSpinT = now;
-    this._syncCamera(camera);
+    this._syncCamera(camera, vehicle);
     this._syncTerrain(vehicle.terrain);
     const lists = [skids];
     if (world) for (const p of world.players.values()) lists.push(p.skids);
