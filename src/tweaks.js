@@ -253,13 +253,13 @@ export function createTweakPanel(vehicle, audio) {
     </div>
     <div class="tw-body">
       <div class="tw-preset"></div>
-      <div class="tw-layout"></div>
       <div class="tw-gearbox-top"></div>
       <div class="tw-advanced-head">
         <span class="tw-advanced-title">Advanced</span>
-        <button data-act="toggle" title="Show advanced tuning (T)">+</button>
+        <button data-act="toggle" title="Show advanced settings (T)">+</button>
       </div>
       <div class="tw-advanced">
+        <div class="tw-layout"></div>
         <div class="tw-schematic">${CAR_SVG}</div>
         <div class="tw-chips"></div>
         <div class="tw-detail"></div>
@@ -883,8 +883,8 @@ export function createTweakPanel(vehicle, audio) {
     setTimeout(() => (btn.textContent = "Copy"), 1200);
   });
 
-  // The +/- lives on the "Advanced" header now: it collapses only the advanced tuning
-  // (schematic + chips + detail), leaving vehicle / drivetrain / gearbox always visible.
+  // The +/- on the "Advanced" header collapses the advanced section: drivetrain (RWD/FWD/AWD) + schematic
+  // + chips + detail. The vehicle dropdown and the gearbox (Automatic/Manual) switcher stay above it, always shown.
   function setCollapsed(c) {
     panel.classList.toggle("adv-collapsed", c);
     panel.querySelector('[data-act="toggle"]').textContent = c ? "+" : "–";
