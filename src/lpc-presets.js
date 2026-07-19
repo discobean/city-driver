@@ -73,14 +73,26 @@ const CONFIGS = [
 // Flatten each JSON into a preset-ready record: cfg gets the resolved model fields folded in (so the
 // preset's set() call writes bodyModelUrl/Strip + the brake-light region alongside the physics). The
 // caller (src/presets.js) wraps these into { name, label, apply } using its shared set() helper.
-export const LPC_CARS = CONFIGS.map((j) => ({
-  name: j.name,
-  label: j.label,
-  modes: j.modes,
-  cfg: {
-    ...j.cfg,
-    bodyModelUrl: GLB_URL[j.model.file],
-    bodyModelStrip: j.model.strip || null,
-    bodyBrakeLights: j.model.brakeLights || null,
-  },
-}));
+export const LPC_CARS = CONFIGS.map((j) => {
+  // Cosmetic mesh-fit (nudge/scale the GLB to line its body up with the physics wheels), authored per car
+  // in the JSON's `model.fit` -> the bodyModel* cfg the renderer reads. Absent/partial -> identity, so a
+  // car with no `fit` block sits at the default (0/0/1/1). These are also live tuning sliders, so Reset
+  // (which re-applies the preset) restores THESE authored values, not the global default.
+  const fit = j.model.fit || {};
+  return {
+    name: j.name,
+    label: j.label,
+    modes: j.modes,
+    cfg: {
+      ...j.cfg,
+      bodyModelUrl: GLB_URL[j.model.file],
+      bodyModelStrip: j.model.strip || null,
+      bodyBrakeLights: j.model.brakeLights || null,
+      bodyModelDX: fit.dx ?? 0,
+      bodyModelDZ: fit.dz ?? 0,
+      bodyModelScale: fit.scale ?? 1,
+      bodyModelWidth: fit.width ?? 1,
+      bodyModelLength: fit.length ?? 1,
+    },
+  };
+});

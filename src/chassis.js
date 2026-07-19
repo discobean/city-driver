@@ -753,18 +753,22 @@ export class QuarterCarChassis extends Chassis {
   get controls() { return QUARTER_CONTROLS; }
 }
 
-// Available chassis for the UI. COMPLIANT FIRST = default: the full 6-DOF body on
-// four corner springs (emergent load transfer + wheel-lift). Quarter-car adds the
-// unsprung mass + vertical tyre spring per corner (real bumps, wheel hop, kerb
-// loads) -- burning in before it takes the default. Sprung is the lighter
-// roll/pitch-lag model (reduces to the rigid quasi-static loads at steady state);
-// Rigid is the instant quasi-static algebra. All stay available.
+// The full chassis registry. We standardised on the QUARTER-CAR (the 7-DOF latest: the full 6-DOF sprung
+// body PLUS per-corner unsprung mass + vertical tyre spring, so it alone models real bumps, wheel hop, kerb
+// loads, and going airborne/jumps/crash). It's now first (= makeChassis fallback) and the vehicle default.
+// The older load models stay in the code -- makeChassis still resolves them (goldens, any persisted pick),
+// and they carry `deprecated: true` so CHASSIS_MENU hides them from the garage dropdown: Compliant is the
+// previous 6-DOF default (no airborne); Sprung is the lighter roll/pitch-lag model (reduces to Rigid at
+// steady state); Rigid is the instant quasi-static algebra.
 export const CHASSIS = [
-  { name: "compliant", label: "Compliant (springs)", make: (cfg, layout) => new SuspendedChassis(cfg, layout) },
   { name: "quarter", label: "Quarter-car (ride)", make: (cfg, layout) => new QuarterCarChassis(cfg, layout) },
-  { name: "sprung", label: "Sprung (roll/pitch)", make: (cfg) => new SprungChassis(cfg) },
-  { name: "rigid", label: "Rigid (quasi-static)", make: (cfg) => new RigidChassis(cfg) },
+  { name: "compliant", label: "Compliant (springs)", deprecated: true, make: (cfg, layout) => new SuspendedChassis(cfg, layout) },
+  { name: "sprung", label: "Sprung (roll/pitch)", deprecated: true, make: (cfg) => new SprungChassis(cfg) },
+  { name: "rigid", label: "Rigid (quasi-static)", deprecated: true, make: (cfg) => new RigidChassis(cfg) },
 ];
+// What the garage dropdown offers: the active (non-deprecated) chassis only. The registry above stays full
+// so nothing that references a deprecated model by name (garage, goldens, restore) breaks.
+export const CHASSIS_MENU = CHASSIS.filter((ch) => !ch.deprecated);
 
 export function makeChassis(name, cfg, layout) {
   const entry = CHASSIS.find((ch) => ch.name === name) || CHASSIS[0];

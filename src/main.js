@@ -946,9 +946,10 @@ function enterGarage() {
     vehicle.chassis = makeChassis("quarter", vehicle.cfg, vehicle.layout);
   }
   vehicle.reset(0, 0, GARAGE_HEADING);
-  // Park it: cut the engine so an idling auto can't creep the car around the showroom (physics still
-  // run when not dragging -- the car just sits). exitGarage's reset() spawns the engine back on.
-  if (vehicle.ignitionOn) vehicle.toggleIgnition();
+  // Park it: shutOff() cuts the ignition AND stops the flywheel so the showroom car truly just sits (see
+  // vehicle.shutOff -- ignition-off alone leaves a torque-converter auto creeping on the coasting crank).
+  // Physics still run when not dragging; the car just sits. exitGarage's reset() re-spawns the engine on.
+  vehicle.shutOff();
   skids.length = 0;
   prevWheel.fill(null);
   crashAt = null;
@@ -965,6 +966,7 @@ function exitGarage() {
   if (garagePrevChassis) vehicle.chassis = garagePrevChassis; // restore the configured chassis instance
   garagePrevChassis = null;
   vehicle.reset(start.x, start.y, start.heading);
+  vehicle.shutOff(); // leave the track car OFF too (off everywhere) -- press I / Start to drive
   skids.length = 0;
   prevWheel.fill(null);
   camera.setMode(garagePrevMode);
@@ -1180,6 +1182,7 @@ function frame(now) {
   cockpitControl.tick(); // cockpit panel visibility + per-car (preset) view adoption
   if (controls.reset) {
     vehicle.reset(start.x, start.y, start.heading);
+    vehicle.shutOff(); // R spawns the car OFF -- press I / Start to drive (matches the garage + car-swap)
     skids.length = 0;
     prevWheel.fill(null);
     crashAt = null;
@@ -1196,6 +1199,7 @@ function frame(now) {
   }
   if (crashAt !== null && now - crashAt > 900) {
     vehicle.reset(start.x, start.y, start.heading);
+    vehicle.shutOff(); // recover from a crash OFF too (off everywhere) -- press I / Start to resume driving
     skids.length = 0;
     prevWheel.fill(null);
     crashAt = null;

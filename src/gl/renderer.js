@@ -695,13 +695,29 @@ export class GLRenderer {
     };
   }
 
-  // Apply the live cosmetic fit: uniform trim `mul` on the base per-axis scale, then position so the
-  // mesh centres at (cx, 0), rests on z=0, and is nudged by (dx forward, dz up). Cheap (a few number
-  // sets) -- run every frame from cfg, so the tuning sliders move the mesh with no rig rebuild/flicker.
-  _applyModelFit(mf, dx, dz, mul) {
-    const ex = mf.sx * mul, ey = mf.sy * mul, ez = mf.sz * mul;
+  // Apply the live cosmetic fit: uniform trim `mul` on the base per-axis scale (plus axis-only trims
+  // `widthMul` on the width axis and `lengthMul` on the fore/aft axis, for meshes whose mirrors overshoot
+  // the body or whose wheelbase doesn't match), then position so the mesh centres at (cx, 0), rests on
+  // z=0, and is nudged by (dx forward, dz up). Cheap (a few number sets) -- run every frame from cfg, so
+  // the tuning sliders move the mesh with no rig rebuild/flicker.
+  _applyModelFit(mf, dx, dz, mul, widthMul = 1, lengthMul = 1) {
+    const ex = mf.sx * mul * lengthMul, ey = mf.sy * mul * widthMul, ez = mf.sz * mul;
     mf.outer.scale.set(ex, ey, ez);
     mf.outer.position.set(mf.cx - mf.ctrX * ex + dx, -mf.ctrY * ey, -mf.minZ * ez + dz);
+  }
+
+  // Toggle the physics body box between opaque (the real body) and a translucent red "ghost" -- shown over
+  // the loaded mesh while a model-size slider is dragged so you can compare mesh vs body envelope. Only
+  // mutate the material on a STATE CHANGE: flipping `transparent` forces a shader recompile, so doing it
+  // every frame would recompile every frame. depthWrite off lets the mesh read through the translucent box.
+  _setGhostMaterial(rig, on) {
+    if (rig._ghostOn === on) return;
+    rig._ghostOn = on;
+    const m = rig.body.material;
+    m.transparent = on;
+    m.opacity = on ? 0.5 : 1;
+    m.depthWrite = !on;
+    m.needsUpdate = true;
   }
 
   _addRig(rig) { this.scene.add(rig.group); this.scene.add(rig.shadow); }
@@ -740,13 +756,19 @@ export class GLRenderer {
     const mf = rig.group.userData.modelFit;
     if (mf) {
       // GLB body loaded: it owns the shell, the box + nose stay hidden. The toggle hides the mesh.
-      this._applyModelFit(mf, cfg.bodyModelDX || 0, cfg.bodyModelDZ || 0, cfg.bodyModelScale || 1);
+      this._applyModelFit(mf, cfg.bodyModelDX || 0, cfg.bodyModelDZ || 0, cfg.bodyModelScale || 1, cfg.bodyModelWidth || 1, cfg.bodyModelLength || 1);
       mf.outer.visible = showBody;
       setBrake(mf.brake, v._brakeAmt || 0); // synthesised brake lights follow the brake pedal
-      rig.body.visible = false;
+      // Ghost body box: while a "model" size slider is being dragged (v._ghostBody), overlay the physics
+      // body envelope (the red box) at 50% opacity so you can see the mesh vs the physics size. Only when
+      // the mesh is shown; otherwise the box stays hidden as usual.
+      const ghost = showBody && !!v._ghostBody;
+      this._setGhostMaterial(rig, ghost);
+      rig.body.visible = ghost;
       rig.nose.visible = false;
     } else {
       // Procedural box body (or GLB not yet loaded): the toggle hides the box + its nose marker.
+      this._setGhostMaterial(rig, false); // here the box IS the real body -- keep it opaque
       rig.body.visible = showBody;
       rig.nose.visible = showBody;
     }

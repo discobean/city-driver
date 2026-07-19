@@ -81,6 +81,12 @@ export const DEFAULTS = {
   bodyModelDX: 0, // fore/aft shift of the mesh (m, + = forward)
   bodyModelDZ: 0, // vertical shift of the mesh (m, + = up)
   bodyModelScale: 1, // uniform scale trim on the fitted mesh
+  bodyModelWidth: 1, // lateral-only scale of the mesh (multiplies the width-axis fit ONLY): widen a mesh
+  //                    whose mirrors/bodywork push its bounding box past the physics body -- so the body
+  //                    lines up with the wheels while the mirrors spill over -- WITHOUT touching halfWidth (physics).
+  bodyModelLength: 1, // fore/aft-only scale of the mesh (multiplies the length-axis fit ONLY): stretch or
+  //                     squash the mesh along its length to line its wheel arches up with the physics
+  //                     wheelbase, WITHOUT touching the physics Length. Stays centred at cx (+ bodyModelDX).
   // Cockpit (driver's-eye camera) point: where the driver's head sits, in the CAR's own frame --
   // a derivative of the car's centre, like every other dim here. Cosmetic only: the cockpit view
   // reads these (src/gl/renderer.js _syncCockpitCamera); the physics never does. Per-car presets
@@ -280,7 +286,7 @@ export class Vehicle {
     // dimension or preset change rebuilds them the exact same way.
     this.layout = compileLayout(makeSpec("car", this.cfg));
     this._drivelineName = "RWD"; // current drive layout (re-made by relayout)
-    this._chassisName = "compliant"; // current vertical-load model (re-made by relayout)
+    this._chassisName = "quarter"; // current vertical-load model (re-made by relayout); quarter-car = the default
     this.terrain = makeTerrain("flat"); // flat ground by default (a no-op the sim short-circuits)
     this.tyres = this.layout.wheels.map((w) => makeTyre(w.tyre, w.radius)); // one tyre per corner (tyre.js)
     this.shiftEvent = null; // 'engaged' one-frame HUD/audio feedback (from the transmission)
@@ -441,6 +447,13 @@ export class Vehicle {
   setIgnition(on) { this.powerplant.setIgnition(on); }
   toggleIgnition() { this.powerplant.setIgnition(!this.powerplant.ignition); }
 
+  // Turn the car fully OFF: cut the ignition AND bring the crank to REST. Ignition-off alone only stops
+  // fuel+spark -- the flywheel keeps spinning (a real engine coasts down over time), and a torque-converter
+  // auto transmits that coasting spin to the driven wheels, so the car creeps away in D. A parked car has a
+  // stationary crank: zeroing engineOmega leaves nothing for the converter to pass on. Used to park the car
+  // (garage / after a setup-panel car swap) so a freshly-applied auto doesn't idle-creep off on its own.
+  shutOff() { this.powerplant.setIgnition(false); this.powerplant.engineOmega = 0; }
+
   // Swap the powerplant: "engine" (petrol ICE) / "motor" (EV). The new unit inherits
   // the current crank speed so a mid-drive swap doesn't jolt. The clutch/driveline
   // and the gearbox are untouched -- an EV just makes torque differently.
@@ -464,8 +477,9 @@ export class Vehicle {
   }
   get driveLayout() { return this.driveline.label; }
 
-  // Swap the chassis (vertical-load model): "rigid" (default) / "sprung". The
-  // sprung chassis carries dynamic roll/pitch state; a fresh one starts settled.
+  // Swap the chassis (vertical-load model). "quarter" (the default, 7-DOF ride) is the only one still
+  // offered in the UI; the deprecated models (compliant/sprung/rigid) stay resolvable here. A fresh one
+  // starts settled.
   setChassis(name) {
     this._chassisName = name;
     this.chassis = makeChassis(name, this.cfg, this.layout);
@@ -558,9 +572,12 @@ export class Vehicle {
     };
   }
 
-  // Crank the starter. Gated by ENGINE state now, not the box: start() is a no-op
-  // unless the engine is actually stopped, so it's safe to call in any gearbox.
+  // Fire the engine up. Models a key/push-to-START: it first ensures the ignition is ON (you can't crank a
+  // car whose key is OFF), THEN engages the starter -- so a single Start press works even from a fully OFF
+  // car (one just parked in the garage or freshly picked in the setup panel), no separate ignition step.
+  // start() is a no-op unless the engine is actually stopped, so it's safe to call in any gearbox / state.
   startEngine() {
+    this.powerplant.setIgnition(true);
     this.powerplant.start();
   }
 

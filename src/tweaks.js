@@ -12,7 +12,7 @@ import { AUDIO_DEFAULTS } from "./engineAudio.js";
 import { GEARBOXES } from "./transmission.js";
 import { POWERPLANTS } from "./powerplant.js";
 import { DRIVELINES } from "./driveline.js";
-import { CHASSIS } from "./chassis.js";
+import { CHASSIS, CHASSIS_MENU } from "./chassis.js";
 import { TERRAINS } from "./terrain.js";
 import { TYRE_TYPES } from "./tyre.js";
 import { PRESETS, presetBodyModel, DEFAULT_PRESET } from "./presets.js";
@@ -88,9 +88,13 @@ const SYSTEMS = [
     { key: "halfWidth", label: "Body width", min: 0.6, max: 1.35, step: 0.01, visual: true, fmt: (v) => `${(v * 2).toFixed(2)} m` },
     // Cosmetic 3D-body fit (only bite when a preset has a bodyModelUrl mesh; inert on the box).
     // They slide/scale the MESH to line its wheel arches up with the physics wheels -- no dynamics.
-    { key: "bodyModelDX", label: "Model fore/aft", min: -2, max: 2, step: 0.02, visual: true, fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} m` },
-    { key: "bodyModelDZ", label: "Model height", min: -1, max: 1, step: 0.02, visual: true, fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} m` },
-    { key: "bodyModelScale", label: "Model scale", min: 0.7, max: 1.3, step: 0.01, visual: true, fmt: (v) => `${v.toFixed(2)}×` },
+    // `ghostBody`: while the slider is held, overlay the physics body box at 50% opacity so you can line the
+    // mesh up against the real body envelope -- fore/aft POSITION as well as the width/length/height SIZE.
+    { key: "bodyModelDX", label: "Model fore/aft", min: -2, max: 2, step: 0.02, visual: true, ghostBody: true, fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} m` },
+    { key: "bodyModelDZ", label: "Model height", min: -1, max: 1, step: 0.02, visual: true, ghostBody: true, fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} m` },
+    { key: "bodyModelScale", label: "Model scale", min: 0.7, max: 1.3, step: 0.01, visual: true, ghostBody: true, fmt: (v) => `${v.toFixed(2)}×` },
+    { key: "bodyModelWidth", label: "Model width", min: 0.7, max: 1.5, step: 0.01, visual: true, ghostBody: true, fmt: (v) => `${v.toFixed(2)}×` }, // lateral-only mesh scale (mirrors etc.); separate from Body width (physics)
+    { key: "bodyModelLength", label: "Model length", min: 0.7, max: 1.5, step: 0.01, visual: true, ghostBody: true, fmt: (v) => `${v.toFixed(2)}×` }, // fore/aft-only mesh scale; separate from Length (physics)
     { key: "skidOpacity", label: "Skid darkness", min: 0, max: 1, step: 0.05, visual: true, fmt: (v) => (v === 0 ? "off" : `${Math.round(v * 100)}%`) },
   ] },
   { id: "resist", label: "Drag", items: [
@@ -154,6 +158,9 @@ export function createTweakPanel(vehicle, audio) {
   // Vehicle preset (the dropdown at the top). "custom" = no named preset; ANY manual
   // edit snaps back to it via markCustom(). presetSel is built once the shell exists.
   let currentPreset = "custom";
+  // The REAL car being tuned. currentPreset flips to "custom" on any manual edit, but you're still working
+  // on THIS car -- so Reset restores basePreset, not currentPreset (which would be the "custom" no-op).
+  let basePreset = DEFAULT_PRESET;
   let presetSel = null;
   const markCustom = () => { if (currentPreset !== "custom") { currentPreset = "custom"; if (presetSel) presetSel.value = "custom"; } };
 
@@ -175,6 +182,7 @@ export function createTweakPanel(vehicle, audio) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(subset));
       localStorage.setItem(MODES_KEY, JSON.stringify({
         preset: currentPreset,
+        basePreset, // the real car behind a "custom" -- so a returning user's Reset still finds their car
         powerplant: vehicle.powerplantName,
         gearbox: vehicle.gearboxName,
         drive: vehicle.driveLayout,
@@ -200,10 +208,16 @@ export function createTweakPanel(vehicle, audio) {
   }
   if (savedModes) {
     if (savedModes.preset) currentPreset = savedModes.preset;
+    // The car Reset restores: the persisted basePreset if present; else, if the saved preset is a real car
+    // (not "custom"), that IS the base; else fall back to the default car (old save that was left on Custom).
+    basePreset = savedModes.basePreset || (savedModes.preset && savedModes.preset !== "custom" ? savedModes.preset : DEFAULT_PRESET);
     if (savedModes.powerplant) vehicle.setPowerplant(savedModes.powerplant);
     if (savedModes.gearbox) vehicle.setGearbox(savedModes.gearbox);
     if (savedModes.drive) vehicle.setLayout(savedModes.drive);
-    if (savedModes.chassis) vehicle.setChassis(savedModes.chassis);
+    // Only restore a still-active chassis; a saved deprecated one (the old default was "compliant") is
+    // migrated to the quarter-car default the constructor already set -- so nobody is stranded on a chassis
+    // that's no longer in the dropdown.
+    if (savedModes.chassis && CHASSIS_MENU.some((c) => c.name === savedModes.chassis)) vehicle.setChassis(savedModes.chassis);
     if (savedModes.terrain) vehicle.setTerrain(savedModes.terrain);
     if (Array.isArray(savedModes.tyres)) {
       savedModes.tyres.forEach((s, i) => vehicle.tyres[i] && vehicle.tyres[i].restore(s));
@@ -222,6 +236,9 @@ export function createTweakPanel(vehicle, audio) {
   // else a saved car loads as the procedural box (and, with a null brake-light region, bare grey tail
   // lamps) until you switch cars. Pure cosmetic; leaves the restored physics untouched.
   Object.assign(vehicle.cfg, presetBodyModel(currentPreset));
+  // Boot the car OFF (engine not running) so it just sits -- an automatic would otherwise idle-creep off
+  // the start line while the intro is up. Press I / Start (which auto-enables the ignition) to fire it up.
+  vehicle.shutOff();
 
   // ---- panel shell ----
   const panel = document.createElement("div");
@@ -231,7 +248,7 @@ export function createTweakPanel(vehicle, audio) {
       <span class="tw-title">⚙ Garage</span>
       <span class="tw-actions">
         <button data-act="copy" title="Copy physics values to clipboard">Copy</button>
-        <button data-act="reset" title="Reset tuning to defaults">Reset</button>
+        <button data-act="reset" title="Reset this car to its factory settings">Reset</button>
       </span>
     </div>
     <div class="tw-body">
@@ -269,7 +286,12 @@ export function createTweakPanel(vehicle, audio) {
   presetSel.addEventListener("change", () => {
     const p = PRESETS.find((x) => x.name === presetSel.value);
     if (p) p.apply(vehicle); // loads its cfg + swaps powerplant/gearbox/drive + relayout()
+    // A real-car preset re-spawns the engine ON; park it so a just-applied torque-converter auto doesn't
+    // idle-creep off in D the moment you pick it. ("custom" is a no-op -- leave whatever's running alone.)
+    // Press I / Start to fire it up and drive.
+    if (p && p.name !== "custom") vehicle.shutOff();
     currentPreset = presetSel.value;
+    if (currentPreset !== "custom") basePreset = currentPreset; // picking a real car sets what Reset restores
     // A preset's drive layout may drop a diff that's currently selected (e.g. AWD->FWD
     // removes the centre/rear diff) -- don't strand the selection on a gone diff.
     if (selected.kind === "diff" && !diffAvailable(selected.which)) selected = { kind: "chassis" };
@@ -332,6 +354,17 @@ export function createTweakPanel(vehicle, audio) {
     // zero-pressure rate) re-renders the pane on release so the readout refreshes. On 'change' (not
     // 'input') to stay off the mid-drag path, and added once (not inside the input handler).
     if (item.resyncsDerived) input.addEventListener("change", () => renderDetail());
+    // ghostBody: while this model-size slider is HELD, show the physics body box as a translucent ghost
+    // (the renderer reads vehicle._ghostBody). Clear on release ANYWHERE via a one-shot window listener
+    // (the pointer often leaves the slider mid-drag), which removes itself -- no per-row listener leak.
+    if (item.ghostBody) {
+      input.addEventListener("pointerdown", () => {
+        vehicle._ghostBody = true;
+        const off = () => { vehicle._ghostBody = false; window.removeEventListener("pointerup", off); window.removeEventListener("pointercancel", off); };
+        window.addEventListener("pointerup", off);
+        window.addEventListener("pointercancel", off);
+      });
+    }
     row.append(head, input);
     return row;
   }
@@ -507,7 +540,7 @@ export function createTweakPanel(vehicle, audio) {
       return { title: titles[sel.which], items: all.filter((c) => pred(c.key)), target: cfg };
     }
     if (sel.kind === "chassis") {
-      return { title: "Chassis", module: { registry: CHASSIS, current: () => vehicle.chassisName, apply: (n) => vehicle.setChassis(n) }, items: vehicle.chassis.controls, target: cfg };
+      return { title: "Chassis", module: { registry: CHASSIS_MENU, current: () => vehicle.chassisName, apply: (n) => vehicle.setChassis(n) }, items: vehicle.chassis.controls, target: cfg };
     }
     if (sel.kind === "gearbox") {
       const opts = currentGearboxOptions();
@@ -758,21 +791,68 @@ export function createTweakPanel(vehicle, audio) {
 
   // ---- actions ----
   panel.querySelector('[data-act="reset"]').addEventListener("click", () => {
-    for (const it of allItems) for (const k of persistKeys(it)) objFor(it)[k] = defFor(it)[k];
-    // Reset the whole baseline tyre: compound AND the full size tuple. resetSize()
-    // restores radius/width/aspect/rim together (one shared default-size op), so a
-    // Reset after a sized preset can't leave an inconsistent carcass (radius 0.32
-    // but a preset's width/aspect/rim still set).
-    for (const tyre of vehicle.tyres) { tyre.applyType("sport"); tyre.resetSize(); }
-    vehicle.relayout(); // reset may restore default geometry -> recompile the layout
-    markCustom(); // the default car isn't a named preset
+    // Reset restores the BASE car (basePreset), NOT currentPreset: any manual edit flips currentPreset to
+    // "custom", and "custom" is itself a menu entry whose apply() is a no-op -- resetting to it did nothing
+    // (the reported bug). basePreset is the real car you're tuning, so Reset re-runs ITS preset and clears
+    // the Custom state.
+    const preset = PRESETS.find((x) => x.name === basePreset);
+    if (preset) {
+      // Reset = restore the base car to its FACTORY configuration by re-running its preset. NOT the generic
+      // reference-car DEFAULTS: the old code dumped every value to DEFAULTS. Preserve the active factory
+      // gearbox option (e.g. stay on Manual) by feeding its key back into apply(), so a Reset can't silently
+      // revert an on-preset box choice. apply() is a clean-slate set(): it restores cfg + modules + tyres
+      // (compound AND size) + the body mesh, then relayout()s -- no manual per-key reset needed.
+      const curOpt = (preset.gearboxes || []).find((o) => o.gearbox === vehicle.gearboxName);
+      preset.apply(vehicle, curOpt?.key);
+      currentPreset = basePreset; // back ON the car -- clears the "custom" state
+      if (presetSel) presetSel.value = basePreset;
+    } else {
+      // "Custom" (no named preset to reset to): fall back to the generic DEFAULTS baseline + sport tyres.
+      // resetSize() restores radius/width/aspect/rim together, so this can't leave an inconsistent carcass.
+      for (const it of allItems) for (const k of persistKeys(it)) objFor(it)[k] = defFor(it)[k];
+      for (const tyre of vehicle.tyres) { tyre.applyType("sport"); tyre.resetSize(); }
+      vehicle.relayout();
+    }
+    // Park it: re-applying the preset (or the DEFAULTS fallback) leaves the engine ON, and we don't want a
+    // torque-converter auto idle-creeping off the instant you hit Reset. Press I / Start to drive.
+    vehicle.shutOff();
+    // A restored layout may drop a diff the detail pane is showing (AWD->FWD) -- don't strand the selection.
+    if (selected.kind === "diff" && !diffAvailable(selected.which)) selected = { kind: "chassis" };
+    save(); // persist the clean restored state (replaces the old removeItem -- keeps you in the selected car)
+    renderTopGearbox();
     renderDetail();
     updateSchematic();
-    try {
-      localStorage.removeItem(STORAGE_KEY);
-      localStorage.removeItem(MODES_KEY);
-    } catch { /* */ }
   });
+
+  // Robust clipboard write. The async Clipboard API needs a SECURE context (https / localhost) AND the
+  // document focused, so it was silently failing on plain-http hosts (e.g. testing over a LAN IP, where
+  // navigator.clipboard is undefined) and on focus loss. Fall back to a hidden-textarea + execCommand copy,
+  // which works in those cases too. Returns whether the copy succeeded.
+  const copyToClipboard = async (text) => {
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        // Race a timeout: in some embedded/unfocused views the writeText promise never settles, which would
+        // wedge the button. If it doesn't resolve promptly, fall through to the legacy path instead.
+        await Promise.race([
+          navigator.clipboard.writeText(text),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("clipboard timeout")), 600)),
+        ]);
+        return true;
+      } catch { /* fall through to legacy */ }
+    }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", ""); // no on-screen keyboard on mobile
+      ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;";
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length); // iOS needs the explicit range
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return ok;
+    } catch { return false; }
+  };
 
   panel.querySelector('[data-act="copy"]').addEventListener("click", async (e) => {
     const lines = [];
@@ -783,16 +863,22 @@ export function createTweakPanel(vehicle, audio) {
         if (emitted.has(k)) continue;
         emitted.add(k);
         const v = cfg[k];
-        lines.push(`  ${k}: ${Number.isInteger(v) ? v : +v.toFixed(4)},`);
+        // Numbers: ints as-is, floats to 4dp. Non-numbers (a toggle's boolean, a string cfg key) pass
+        // through as a JS literal via JSON.stringify -- previously `+v.toFixed(4)` on a boolean threw
+        // `v.toFixed is not a function` INSIDE the async handler, so the whole button silently did nothing.
+        const val = typeof v === "number" ? (Number.isInteger(v) ? v : +v.toFixed(4)) : JSON.stringify(v);
+        lines.push(`  ${k}: ${val},`);
       }
     }
     const snippet = `// tuned physics values\n${lines.join("\n")}`;
     const btn = e.currentTarget;
-    try {
-      await navigator.clipboard.writeText(snippet);
+    if (await copyToClipboard(snippet)) {
       btn.textContent = "Copied!";
-    } catch {
+    } else {
+      // Last resort: some embedded/unfocused views block BOTH clipboard paths. Show the text in a prompt so
+      // it can always be selected + copied by hand -- no more screenshotting the values.
       btn.textContent = "Copy failed";
+      window.prompt("Copy failed — select all (Ctrl/Cmd+A) then copy:", snippet);
     }
     setTimeout(() => (btn.textContent = "Copy"), 1200);
   });

@@ -8,13 +8,13 @@
 import { DEFAULTS } from "./vehicle.js";
 import { GEARBOXES } from "./transmission.js"; // registry, for default option labels
 import { LPC_CARS } from "./lpc-presets.js"; // DRIVE Low Poly Cars roster, loaded from per-GLB JSON configs
-// GLB body mesh. The ACTIVE roster (DRIVE Low Poly Cars) carries its own small meshes via
-// lpc-presets.js. The 11 detailed real-car GLBs below (2.9-31.6 MiB each, ~124 MiB total) belonged to
-// the INLINE presets, which are all ARCHIVED now (see ARCHIVED_NAMES) -- filtered out of the menu, so
-// nobody can select them. Shipping their meshes was dead weight and two exceed Cloudflare Pages' 25 MiB
-// per-file limit, so we no longer bundle them: each archived preset sets `bodyModelUrl: null` (renderer
-// falls back to the procedural box) and the `.glb` files stay in src/assets/ for future use.
-// TO RESTORE a car's mesh: move its name out of ARCHIVED_NAMES AND set its bodyModelUrl back to
+// GLB body mesh. The whole roster is currently HIDDEN except the Ford Mustang GT (S550) -- see
+// ACTIVE_NAMES below. The 11 detailed real-car GLBs below (2.9-31.6 MiB each, ~124 MiB total) belonged to
+// the INLINE presets; the DRIVE Low Poly Cars roster (lpc-presets.js) carries its own small meshes.
+// Shipping the detailed meshes was dead weight and two exceed Cloudflare Pages' 25 MiB per-file limit, so
+// we no longer bundle them: each inline preset sets `bodyModelUrl: null` (renderer falls back to the
+// procedural box) and the `.glb` files stay in src/assets/ for future use.
+// TO RESTORE a car's mesh: add its name to ACTIVE_NAMES AND set its bodyModelUrl back to
 // `new URL("./assets/<file>.glb", import.meta.url).href` (plain `new URL(..., import.meta.url)`, not a
 // `?url` import, so this module stays loadable under plain Node for the preset lint; Vite emits +
 // fingerprints the asset in the browser build). The per-car .glb filename + strip regex are kept inline
@@ -96,8 +96,8 @@ function set(v, over, modes, gbKey) {
   v.relayout(); // recompile layout (now carrying the fitted radii) + driveline + chassis + inertia + static loads
 }
 
-// The archived detailed-GLB cars (+ the bus + the no-op "custom") stay inline here; the active DRIVE
-// Low Poly Cars roster is loaded from JSON (LPC_PRESETS below) and prepended into ALL_PRESETS.
+// The detailed-GLB real cars (+ the bus + the no-op "custom") stay inline here; the DRIVE Low Poly Cars
+// roster is loaded from JSON (LPC_PRESETS below) and prepended into ALL_PRESETS.
 // Wheel-spec shorthand for the inline presets (the LPC cars carry the same shape as
 // JSON `modes.wheels`). Args: front placard + rim width (in) + offset (ET, mm); the
 // rear defaults to the front, so a SQUARE setup passes just the three front args.
@@ -414,25 +414,24 @@ const LPC_PRESETS = LPC_CARS.map((c) => ({
   gearboxes: gearboxOptions(c.modes), // the car's factory gearbox choices (for the garage switcher)
 }));
 
-// Active roster first (LPC), then the inline archived/bus/custom entries. PRESETS (the menu + lint) is
-// filtered from this below; applyPreset resolves against the whole list so archived names still work.
+// Every preset that exists: the LPC low-poly roster, then the inline real cars + bus + no-op "custom".
+// applyPreset/presetBodyModel resolve against this WHOLE list, so a HIDDEN car still applies (persisted
+// selections + the replay goldens keep working); only the exported PRESETS below is filtered to the menu.
 const ALL_PRESETS = [...LPC_PRESETS, ...INLINE_PRESETS];
 
-// ARCHIVED: the detailed-GLB real cars that preceded the DRIVE Low Poly Cars roster. Kept (not removed)
-// so they're fully restorable -- move a name out of ARCHIVED_NAMES to bring it back into the garage menu.
-// They stay resolvable by applyPreset/presetBodyModel (so persisted selections + the replay goldens for
-// them still work), but are filtered OUT of the exported PRESETS the UI + preset-lint iterate over.
-const ARCHIVED_NAMES = new Set([
-  "model3", "r8", "veyron", "golf_gti", "fiat126", "g63",
-  "rx7_fd", "carrera_s_997", "mustang_gt_s550", "gtr_r35", "audi_s4_b7",
-]);
-export const PRESETS = ALL_PRESETS.filter((p) => !ARCHIVED_NAMES.has(p.name));
-export const ARCHIVED_PRESETS = ALL_PRESETS.filter((p) => ARCHIVED_NAMES.has(p.name));
+// ACTIVE roster: the names shown in the garage menu (+ "custom", the manual-tuning state -- kept so the
+// dropdown always has that option to snap to). We're deliberately down to a SINGLE car, the Ford Mustang
+// GT (S550), while the engine / breathing / bolt-on model is rebuilt; the rest of the roster is HIDDEN,
+// not deleted. TO BRING A CAR BACK: add its name here (after refreshing its settings for the new model).
+// Anything not listed stays fully resolvable via ALL_PRESETS -- it's only off the menu + the preset lint.
+const ACTIVE_NAMES = new Set(["mustang_gt", "custom"]);
+export const PRESETS = ALL_PRESETS.filter((p) => ACTIVE_NAMES.has(p.name));
+export const ARCHIVED_PRESETS = ALL_PRESETS.filter((p) => !ACTIVE_NAMES.has(p.name));
 
 // The car a fresh user (nothing saved) starts in. Declared HERE, in the preset file, so the source
 // of truth for "which preset is the default" lives with the presets -- not hardcoded in the UI layer
 // (tweaks.js imports this). Must name a preset present in PRESETS above.
-export const DEFAULT_PRESET = "aventador";
+export const DEFAULT_PRESET = "mustang_gt";
 
 export function applyPreset(name, vehicle, gbKey) {
   const p = ALL_PRESETS.find((x) => x.name === name); // search all (archived still resolvable)

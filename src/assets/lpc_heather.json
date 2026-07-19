@@ -4,7 +4,8 @@
   "model": {
     "file": "lpc_heather.glb",
     "strip": "^(FRW|FLW|RRW|RLW)$",
-    "brakeLights": "rear"
+    "brakeLights": "rear",
+    "fit": { "dx": 0.1, "dz": 0, "scale": 1, "width": 1.16, "length": 1 }
   },
   "modes": {
     "powerplant": "engine",
