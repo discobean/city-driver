@@ -12,7 +12,7 @@ export const PROFILES = [
     id: "keyboard",
     label: "Keyboard",
     icon: "⌨️",
-    description: "WASD / arrows to drive. Digital keys are shaped into analog steering. " +
+    description: "WASD / arrows to drive. Digital keys are shaped into analog steering and throttle. " +
       "Number row selects H-gate positions (1-6, 0 = N, reverse key); Q/E also step through manual gears for convenience.",
   },
   {
@@ -45,6 +45,16 @@ export const CONTROLLER_DEFAULTS = {
   keyboard: {
     steerRate: 3.2,     // how fast the steer COMMAND ramps toward full lock while a key is held (1/s)
     steerReturn: 4.5,   // how fast it recentres when you let go (1/s) -- a touch quicker than turn-in
+    // Foot model: a keyboard throttle key is on/off, so ramp the throttle COMMAND the way a driver rolls
+    // onto/off the pedal. A touch faster than the vehicle's clutch actuator (3/s), and quicker still to
+    // lift so you can breathe the throttle mid-corner. Analog devices (wheel/pad) pass their real pedal
+    // through untouched -- this shaping is the keyboard's alone.
+    throttleRate: 5.0,   // roll-on: how fast throttle ramps up while the key is held (1/s)
+    throttleReturn: 7.0, // lift-off: how fast it falls back to 0 when released (1/s) -- quicker than roll-on
+    // Brake foot model, same idea. A shade quicker than throttle: an emergency stab wants to land
+    // promptly, but still ramps so you can modulate (threshold braking) instead of snapping to a lock-up.
+    brakeRate: 6.0,      // press: how fast brake ramps up while the key is held (1/s)
+    brakeReturn: 8.0,    // release: how fast it falls back to 0 when released (1/s) -- quicker than press
     // Key bindings (KeyboardEvent.code). Steering/pedals are held; H-gate keys are momentary absolute
     // selections because a keyboard has no physical lever whose position can be reported continuously.
     keys: {
@@ -241,6 +251,8 @@ export function settingsSummary(id) {
     const k = d.keys;
     return [
       ["Steer ramp", `${d.steerRate}/s turn · ${d.steerReturn}/s centre`],
+      ["Throttle ramp", `${d.throttleRate}/s roll-on · ${d.throttleReturn}/s lift`],
+      ["Brake ramp", `${d.brakeRate}/s press · ${d.brakeReturn}/s release`],
       ["Throttle / Brake", `${k.throttle.join(" ")}  /  ${k.brake.join(" ")}`],
       ["Steer (L / R)", `${k.left.join(" ")}  /  ${k.right.join(" ")}`],
       ["Handbrake / Clutch", `${k.ebrake.join(" ")}  /  ${k.clutch.join(" ")}`],

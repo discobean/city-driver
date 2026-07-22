@@ -930,8 +930,13 @@ export class Vehicle {
       axleDriveTorque = tClutch * totalRatio * c.driveEfficiency;
     }
 
-    // ---- Driveline: split the drive torque to the wheels through its diffs ----
-    const driveTorque = this.driveline.distribute(axleDriveTorque, this.wheels, c);
+    // ---- Driveline ----
+    // The driven wheels are NOT split-and-integrated here: their drive torque
+    // splits through the diffs AND their angular integration are coupled (the
+    // reflected engine inertia is common-mode across each axle -- see
+    // driveline.js), so they are stepped as a set AFTER the force loop, once
+    // every driven wheel's contact-reaction torque is known. `axleDriveTorque`
+    // and the reflected inertia computed above feed that step.
 
     // ---- Brakes (per wheel) ----
     // The driver's SERVICE brake (per front/rear) and the HANDBRAKE (rears only),
@@ -1002,6 +1007,16 @@ export class Vehicle {
     let sumLoad = 0; // total contact load (scales rolling resistance; 0 = airborne)
     let wheelPitchTq = 0; // Newton's 3rd law on the wheel spin-up torque (+ nose-up)
     const rollAngle = this.rollAngle; // body roll this step -> drives camber thrust
+    // Per-wheel scratch for the deferred, coupled driven-axle integration below:
+    // each driven wheel's inertia, contact geometry and slide state, gathered in
+    // the force loop and consumed once the axle set is stepped as a whole.
+    const nWheels = this.layout.wheelCount;
+    const wheelInertias = new Array(nWheels);
+    const drivenIdx = [];
+    const vFwdArr = new Array(nWheels);
+    const vLatWArr = new Array(nWheels);
+    const radArr = new Array(nWheels);
+    const slippingArr = new Array(nWheels);
     for (let i = 0; i < this.layout.wheelCount; i++) {
       const w = this.wheels[i];
       const tyre = this._wheelTyre(i); // front tyre for 0,1; rear for 2,3
@@ -1273,32 +1288,37 @@ export class Vehicle {
       // When the clutch is locked, the driven wheels also carry the engine's
       // reflected flywheel inertia, so the same torque spins them up more slowly --
       // exactly as a real geartrain (the flywheel is rigidly along for the ride).
-      const wheelInertia = tyre.inertia + (w.driven ? lockedReflectedInertia : 0);
       w.contactTorque = fLong * r;
-      const driveNet = driveTorque[i] - w.contactTorque; // everything except the brake
-      const omFree = w.omega + (h * driveNet) / wheelInertia;
-      // The brake is Coulomb friction OPPOSING rotation: it can decelerate the
-      // wheel to a stop and hold it there, but never spin it backwards. Clamping
-      // at 0 (static stick) is what makes hard braking stable -- it replaces both
-      // the tanh brake and the old low-speed omega snap.
-      const dBrake = (brakeTorque[i] * h) / wheelInertia; // max |delta-omega| from the brake
-      const omegaPrev = w.omega;
-      w.omega = Math.abs(omFree) <= dBrake ? 0 : omFree - Math.sign(omFree) * dBrake;
-      // Wheel-spin reaction on the body (mounts + calipers): the actual momentum
-      // exchanged this substep, I*d(omega) -- captures the brake's Coulomb clamp
-      // exactly. Spin-up (+throttle) pitches the nose UP, brake pitches it down:
-      // real wheelie/rally-jump physics; on the ground it is the honest ~0.7%
-      // wheel-spin-inertia share of the transfer; airborne it is the player's
-      // only (and correct) pitch authority.
-      wheelPitchTq += (wheelInertia * (w.omega - omegaPrev)) / h;
-
-      // Contact-patch sliding speed drives skid darkness; rho drives wheel tint.
-      w.slipSpeed = Math.hypot(w.omega * r - vFwd, vLatW);
-      // Rubber deposition rate = frictional power dissipated by a SLIDING patch
-      // (|F|*Vs, watts). Zero in stick -- a rolling patch carries force
-      // elastically and abrades nothing -- and zero at zero load, because the
-      // force is: an airborne wheel can spin freely without painting the road.
-      w.slidePower = slipping ? Math.hypot(fLong, fLat) * w.slipSpeed : 0;
+      wheelInertias[i] = tyre.inertia;
+      if (w.driven) {
+        // Deferred: the driven wheels are integrated as a coupled axle set after
+        // the loop (their reflected engine inertia is shared, not per-wheel).
+        // Their contact torque is now known; stash what that step + the skid
+        // telemetry need, and leave w.omega untouched (still start-of-step).
+        drivenIdx.push(i);
+        vFwdArr[i] = vFwd; vLatWArr[i] = vLatW; radArr[i] = r; slippingArr[i] = slipping;
+      } else {
+        // Free-rolling wheel: its own inertia, no drive torque, its own brake.
+        // The brake is Coulomb friction OPPOSING rotation: it can decelerate the
+        // wheel to a stop and hold it there, but never spin it backwards. Clamping
+        // at 0 (static stick) is what makes hard braking stable -- it replaces both
+        // the tanh brake and the old low-speed omega snap.
+        const wheelInertia = tyre.inertia;
+        const omFree = w.omega - (h * w.contactTorque) / wheelInertia; // no drive on a free wheel
+        const dBrake = (brakeTorque[i] * h) / wheelInertia; // max |delta-omega| from the brake
+        const omegaPrev = w.omega;
+        w.omega = Math.abs(omFree) <= dBrake ? 0 : omFree - Math.sign(omFree) * dBrake;
+        // Wheel-spin reaction on the body (mounts + calipers): I*d(omega) exchanged
+        // this substep (captures the brake's Coulomb clamp exactly).
+        wheelPitchTq += (wheelInertia * (w.omega - omegaPrev)) / h;
+        // Contact-patch sliding speed drives skid darkness; rho drives wheel tint.
+        w.slipSpeed = Math.hypot(w.omega * r - vFwd, vLatW);
+        // Rubber deposition rate = frictional power dissipated by a SLIDING patch
+        // (|F|*Vs, watts). Zero in stick -- a rolling patch carries force
+        // elastically and abrades nothing -- and zero at zero load, because the
+        // force is: an airborne wheel can spin freely without painting the road.
+        w.slidePower = slipping ? Math.hypot(fLong, fLat) * w.slipSpeed : 0;
+      }
       w.spin = Math.min(1, rho);
       w.fLong = fLong;
       w.fLat = fLat;
@@ -1332,6 +1352,34 @@ export class Vehicle {
       FxT += fbx; // tyre-only sums (exclude slope-gravity/aero) -> chassis couples
       FyT += fby;
       sumLoad += load;
+    }
+
+    // ---- Coupled driven-axle angular integration ----
+    // Now that every driven wheel's contact-reaction torque is known, step each
+    // driven axle as a set through its diffs. The driveline carries the reflected
+    // flywheel (Je) in each axle's COMMON mode only and integrates the LSD lock
+    // implicitly, so an open diff lets one wheel spin while the other grips and a
+    // spool holds them together -- from the same equations (see driveline.js). The
+    // wheels' BRAKES are handed in and solved INSIDE the diff too: a one-wheel
+    // brake (ESC/ABS, split-mu) then hits the difference mode on the wheel inertia
+    // instead of the welded common-mode inertia. Je is the FULL reflected inertia
+    // (0 when the clutch is open).
+    const drivenOmega = this.driveline.stepAxles(
+      axleDriveTorque, this.wheels, wheelInertias, lockedReflectedInertia * nDriven, brakeTorque, h, c);
+    for (let k = 0; k < drivenIdx.length; k++) {
+      const i = drivenIdx[k];
+      const w = this.wheels[i];
+      const omegaPrev = w.omega;
+      w.omega = drivenOmega[i]; // drive + diff + brake already resolved together
+      // Wheel-spin reaction on the body: I*d(omega) exchanged this substep. Summed
+      // with the per-wheel inertia (wheel + its share of the reflected flywheel),
+      // so the axle's net (common-mode) pitch reaction is preserved -- an open diff
+      // redistributing speed L<->R moves no net angular momentum, hence no phantom
+      // pitch from the split.
+      wheelPitchTq += ((wheelInertias[i] + lockedReflectedInertia) * (w.omega - omegaPrev)) / h;
+      const r = radArr[i];
+      w.slipSpeed = Math.hypot(w.omega * r - vFwdArr[i], vLatWArr[i]);
+      w.slidePower = slippingArr[i] ? Math.hypot(w.fLong, w.fLat) * w.slipSpeed : 0;
     }
 
     // ---- Resistance (body frame) ----

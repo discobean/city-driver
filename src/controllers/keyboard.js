@@ -1,8 +1,9 @@
 // Keyboard controller module. Owns the raw key state (moved out of the old src/input.js) and turns it
 // into the normalized driver-intent state. A keyboard is a DIGITAL device, so its job is to model the
 // analog that the hardware lacks: a "hand model" ramps the steer command toward full lock (the tunable
-// the user thinks of as keyboard "steer speed"), and the pedals read 1 while held (the vehicle's
-// actuator-rate limits make them progressive). It also exposes absolute gear selections on the number
+// the user thinks of as keyboard "steer speed"), and a matching "foot model" rolls the throttle and
+// brake on and off. The clutch/handbrake get their progressive feel from the vehicle's actuator-rate
+// limits instead. It also exposes absolute gear selections on the number
 // row; Q/E remain relative shift requests that every multi-speed gearbox may interpret.
 
 import { CONTROLLER_DEFAULTS } from "./defaults.js";
@@ -16,6 +17,8 @@ export class KeyboardController {
     this.cfg = cfg;
     this.keys = new Set();
     this._steer = 0;    // ramped steer command (-1..1)
+    this._throttle = 0; // ramped throttle command (0..1) -- the "foot model" (see cfg.throttleRate)
+    this._brake = 0;    // ramped brake command (0..1) -- same foot model (see cfg.brakeRate)
     this._gear = null;  // one-shot absolute gear request: -1/0/1..N, consumed by sample()
     this.onInput = null; // fired on the first keydown (manager wires the UI wake to it)
 
@@ -62,11 +65,21 @@ export class KeyboardController {
     // a touch quicker. Then express it as degrees of THIS car's lock for the physics.
     const rate = (dir === 0 ? this.cfg.steerReturn : this.cfg.steerRate) * Math.max(0, dt);
     this._steer = approach(this._steer, dir, rate);
+    // Foot model: ramp the throttle COMMAND toward held (1) / released (0). Lifting is quicker than
+    // rolling on (throttleReturn > throttleRate) so a keyboard can still breathe the pedal off a corner.
+    const tTarget = this._has(k.throttle) ? 1 : 0;
+    const tRate = (tTarget === 0 ? this.cfg.throttleReturn : this.cfg.throttleRate) * Math.max(0, dt);
+    this._throttle = approach(this._throttle, tTarget, tRate);
+    // ...and the brake the same way -- a shade quicker so an emergency stab lands promptly while still
+    // leaving room to modulate (threshold braking) rather than snapping straight to a lock-up.
+    const bTarget = this._has(k.brake) ? 1 : 0;
+    const bRate = (bTarget === 0 ? this.cfg.brakeReturn : this.cfg.brakeRate) * Math.max(0, dt);
+    this._brake = approach(this._brake, bTarget, bRate);
     const gear = this._gear;
     this._gear = null;
     return {
-      throttle: this._has(k.throttle) ? 1 : 0,
-      brake: this._has(k.brake) ? 1 : 0,
+      throttle: this._throttle,
+      brake: this._brake,
       steerDeg: this._steer * carHalfDeg,
       clutch: this._has(k.clutch) ? 1 : 0,
       ebrake: this._has(k.ebrake) ? 1 : 0,
@@ -78,5 +91,5 @@ export class KeyboardController {
   }
 
   // Drop transient shaping when we hand off / stop being the active device.
-  deactivate() { this._steer = 0; }
+  deactivate() { this._steer = 0; this._throttle = 0; this._brake = 0; }
 }
