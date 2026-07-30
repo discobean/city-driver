@@ -5,3 +5,7 @@ dist/
 
 # Go multiplayer server build artifact
 server/city-driver-server
+
+# Linked git worktrees (never track as submodules)
+head-tree-wt/
+headtree-link/
