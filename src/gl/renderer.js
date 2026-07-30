@@ -512,9 +512,18 @@ export class GLRenderer {
     this.terrainGroup = new THREE.Group();
     for (const b of terrain?.visualBumps || []) {
       const L = b.halfLen, W = b.halfWidth;
-      const crest = Math.min(0.82, 0.22 + b.H * 4.8);
+      // Crest brightness tracks height, in two segments: linear through speed-bump scale
+      // (3 cm -> subtle, 12 cm -> bold), then a gentler tail that KEEPS separating up to lip
+      // scale. A hard clamp at 0.82 rendered every strip past ~12 cm identical, so a ramp's
+      // whole climb read as one flat block.
+      const crest = b.H < 0.125 ? 0.22 + b.H * 4.8 : Math.min(0.97, 0.82 + (b.H - 0.125) * 0.26);
       const down = b.face === "down";
-      const rgb = down ? [70, 76, 86] : b.face === "up" ? [220, 224, 232] : [206, 210, 218];
+      // Climb strips also whiten toward the lip, so the launch face steps visibly; the DROP
+      // side stays dark (a face in shadow) and plain bumps (no `face`) keep the neutral tone.
+      const w = b.hRef > 0 ? Math.min(1, b.H / b.hRef) : 0; // fraction of the lip height
+      const rgb = down ? [70, 76, 86]
+        : b.face ? [Math.round(206 + 49 * w), Math.round(210 + 45 * w), Math.round(218 + 37 * w)]
+        : [206, 210, 218];
       const aMid = down ? Math.min(0.7, 0.3 + b.H * 3) : crest;
       // Two quads sharing the centre column; alpha fades to 0 at the flanks.
       const geo = new THREE.BufferGeometry();

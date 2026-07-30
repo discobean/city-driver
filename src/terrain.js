@@ -192,7 +192,10 @@ export class RampTerrain extends Terrain {
   // Rendered as sampled strips (reuses the bump renderer contract). Height alone
   // saturates the crest brightness near the top, so the LAUNCH face and the DROP
   // read the same -- each strip carries `face` ('up' | 'lip' | 'down') so the
-  // renderer can brighten the climb, mark the lip, and darken the drop.
+  // renderer can brighten the climb, mark the lip, and darken the drop. `hRef` is the
+  // GEOMETRIC lip height the climb shades against: the strips are midpoint SAMPLES, so
+  // the tallest one undershoots the lip, and a renderer inferring the top from them
+  // would rescale itself with the sampling step instead of with the ramp.
   get visualBumps() {
     const strips = [];
     const step = 1.2;
@@ -204,6 +207,7 @@ export class RampTerrain extends Terrain {
       strips.push({
         cx: this.ox + mid * this.dx, cy: this.oy + mid * this.dy,
         H: h, dx: this.dx, dy: this.dy, halfLen: step / 2 + 0.05, halfWidth: this.halfWidth, face,
+        hRef: this.H,
       });
     }
     return strips;
