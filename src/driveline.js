@@ -43,15 +43,18 @@ const PGS_ITERS = 96;       // projected Gauss-Seidel sweeps for the brake LCP (
 
 // One 2-output diff stepped for drive + LSD lock (NO brakes -- those couple all the
 // wheels and are resolved afterward). Bodies A,B (inertias JA,JB); flywheel Je on
-// the carrier = (omA+omB)/2, resisting only the common mode; drive Te split
+// the carrier = f*omA+(1-f)*omB, resisting only the common mode; drive Te split
 // f/(1-f); contact reactions RA/RB. The lock: an implicit viscous stiffness `k`
 // (in the 2x2 matrix, so a spool on the small wheel inertia is unconditionally
 // stable), saturating with the Coulomb `preload` at `lockCap`. Returns [omA',omB'].
 function diffSolve(omA, omB, JA, JB, Je, Te, f, RA, RB, k, lockCap, preload, h) {
-  const he = Je / 2, D0 = omA - omB;
+  const D0 = omA - omB;
+  // Carrier speed = bᵀω. Its kinetic energy contributes Je b bᵀ to
+  // the mass matrix. Use the same projection for torque and inertia.
+  const g = 1 - f, off = Je * f * g;
   const solveWith = (kk, lockConst, preloadEff) => {
-    const M11 = JA + f * he + kk * h, M12 = f * he - kk * h;
-    const M21 = (1 - f) * he - kk * h, M22 = JB + (1 - f) * he + kk * h;
+    const M11 = JA + Je * f * f + kk * h, M12 = off - kk * h;
+    const M21 = M12, M22 = JB + Je * g * g + kk * h;
     const det = M11 * M22 - M12 * M21;
     const rP0 = h * (M22 + M12) / det, rP1 = -h * (M21 + M11) / det; // om' response to preload (+A/-B)
     const gP = rP0 - rP1;
@@ -70,12 +73,10 @@ function diffSolve(omA, omB, JA, JB, Je, Te, f, RA, RB, k, lockCap, preload, h) 
 }
 
 // Pure-inertia step of one 2-output diff (open, no lock, no brake): the mobility
-// the brake LCP runs on. SYMMETRIC inertia -- the flywheel couples the outputs
-// equally regardless of the drive bias (an asymmetric inertia matrix is not SPD
-// and could let the coupled brake solve inject energy); only the drive is biased.
+// the brake LCP runs on. Same carrier projection as the drive solve.
 function linPair(omA, omB, JA, JB, Je, Te, f, RA, RB, h) {
-  const he = Je / 2;
-  const M11 = JA + he / 2, off = he / 2, M22 = JB + he / 2;
+  const g = 1 - f;
+  const M11 = JA + Je * f * f, off = Je * f * g, M22 = JB + Je * g * g;
   const det = M11 * M22 - off * off;
   const b1 = f * Te - RA, b2 = (1 - f) * Te - RB;
   return [omA + h * (b1 * M22 - off * b2) / det, omB + h * (M11 * b2 - b1 * off) / det];
@@ -140,7 +141,8 @@ const CENTER_DIFF_CONTROLS = [
 ];
 
 class Driveline {
-  axleOmega() { return 0; }
+  axleOmega(wheels) { return this.carrierSpeed(wheels.map(w => w.omega)); }
+  carrierSpeed() { return 0; }
   stepAxles(_Te, wheels) { return wheels.map((w) => w.omega); }
   get driven() { return [false, false, false, false]; }
   get label() { return "?"; }
@@ -170,7 +172,7 @@ function stepOneAxle(wheels, Jw, [l, r], Te, Je, brakes, lock, preload, h) {
 // wheels; the others free-wheel.
 export class RwdDriveline extends Driveline {
   constructor(layout) { super(); this.n = layout.wheelCount; this.rear = layout.rear.wheelIndices; }
-  axleOmega(w) { const [l, r] = this.rear; return (w[l].omega + w[r].omega) / 2; }
+  carrierSpeed(omega) { const [l, r] = this.rear; return (omega[l] + omega[r]) / 2; }
   stepAxles(Te, wheels, Jw, Je, brakes, h, cfg) {
     return stepOneAxle(wheels, Jw, this.rear, Te, Je, brakes, cfg.rearDiffLock, cfg.rearDiffPreload, h);
   }
@@ -182,7 +184,7 @@ export class RwdDriveline extends Driveline {
 // Front-wheel drive: the mirror of RWD, bound to the FRONT axle.
 export class FwdDriveline extends Driveline {
   constructor(layout) { super(); this.n = layout.wheelCount; this.front = layout.front.wheelIndices; }
-  axleOmega(w) { const [l, r] = this.front; return (w[l].omega + w[r].omega) / 2; }
+  carrierSpeed(omega) { const [l, r] = this.front; return (omega[l] + omega[r]) / 2; }
   stepAxles(Te, wheels, Jw, Je, brakes, h, cfg) {
     return stepOneAxle(wheels, Jw, this.front, Te, Je, brakes, cfg.frontDiffLock, cfg.frontDiffPreload, h);
   }
@@ -198,15 +200,17 @@ export class FwdDriveline extends Driveline {
 // TOGETHER at the wheel level, so a one-wheel brake never splits into inconsistent
 // per-diff stick states.
 export class AwdDriveline extends Driveline {
-  constructor(layout) {
+  constructor(layout, cfg) {
     super();
+    this.cfg = cfg;
     this.n = layout.wheelCount;
     this.front = layout.front.wheelIndices;
     this.rear = layout.rear.wheelIndices;
   }
-  axleOmega(w) {
+  carrierSpeed(omega, cfg = this.cfg) {
     const [fl, fr] = this.front, [rl, rr] = this.rear;
-    return (w[fl].omega + w[fr].omega + w[rl].omega + w[rr].omega) / 4;
+    const f = clamp(cfg?.centerBias ?? 0.5, 0, 1);
+    return (f * (omega[fl] + omega[fr]) + (1 - f) * (omega[rl] + omega[rr])) / 2;
   }
 
   stepAxles(Te, wheels, Jw, Je, brakes, h, cfg) {
@@ -247,10 +251,10 @@ export class AwdDriveline extends Driveline {
 export const DRIVELINES = [
   { name: "RWD", label: "RWD (rear)", make: (layout) => new RwdDriveline(layout) },
   { name: "FWD", label: "FWD (front)", make: (layout) => new FwdDriveline(layout) },
-  { name: "AWD", label: "AWD", make: (layout) => new AwdDriveline(layout) },
+  { name: "AWD", label: "AWD", make: (layout, cfg) => new AwdDriveline(layout, cfg) },
 ];
 
-export function makeDriveline(name, layout) {
+export function makeDriveline(name, layout, cfg) {
   const entry = DRIVELINES.find((d) => d.name === name) || DRIVELINES[0];
-  return entry.make(layout);
+  return entry.make(layout, cfg);
 }

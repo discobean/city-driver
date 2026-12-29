@@ -108,6 +108,7 @@ mp.start({
     const off = (self.slot || 0) * 4; // metres, lateral to the start heading
     const sx = start.x + Math.cos(start.heading + Math.PI / 2) * off;
     const sy = start.y + Math.sin(start.heading + Math.PI / 2) * off;
+    controllers.discardShifts();
     vehicle.reset(sx, sy, start.heading);
     skids.length = 0;
     prevWheel.fill(null);
@@ -873,6 +874,7 @@ canvas.addEventListener("mousedown", (e) => {
     // Physics freezes for the duration (garageDrag) so the rotation isn't fought, then resumes on release.
     if (e.button !== 0 && e.button !== 2) return;
     e.preventDefault();
+    controllers.discardShifts();
     garageDrag = true;
     orbitX = e.clientX;
     orbitY = e.clientY;
@@ -921,7 +923,10 @@ window.addEventListener("mousemove", (e) => {
   syncCamBtn(); // the drag may have grabbed a chase cam into top mode -- keep the VIEW button label in step
 });
 const endOrbit = (e) => {
-  if (garageDrag && (!e || e.button === 0 || e.button === 2)) garageDrag = false; // release -> physics resumes
+  if (garageDrag && (!e || e.button === 0 || e.button === 2)) {
+    controllers.discardShifts();
+    garageDrag = false;
+  }
   if (!e || e.button === 2) orbiting = false;
 };
 window.addEventListener("mouseup", endOrbit);
@@ -945,6 +950,7 @@ function enterGarage() {
     garagePrevChassis = vehicle.chassis;
     vehicle.chassis = makeChassis("quarter", vehicle.cfg, vehicle.layout);
   }
+  controllers.discardShifts();
   vehicle.reset(0, 0, GARAGE_HEADING);
   // Park it: shutOff() cuts the ignition AND stops the flywheel so the showroom car truly just sits (see
   // vehicle.shutOff -- ignition-off alone leaves a torque-converter auto creeping on the coasting crank).
@@ -965,6 +971,7 @@ function exitGarage() {
   garageDrag = false;
   if (garagePrevChassis) vehicle.chassis = garagePrevChassis; // restore the configured chassis instance
   garagePrevChassis = null;
+  controllers.discardShifts();
   vehicle.reset(start.x, start.y, start.heading);
   vehicle.shutOff(); // leave the track car OFF too (off everywhere) -- press I / Start to drive
   skids.length = 0;
@@ -1177,10 +1184,11 @@ function frame(now) {
   // scale full deflection to full lock (a real wheel ignores it -- it sends absolute degrees, car clamps).
   // maxSteer/ratio can change with a preset swap or garage tweak, so refresh it every frame (two multiplies).
   controllers.setSteeringReference(vehicle.cfg.maxSteer, vehicle.cfg.steeringRatio);
-  const controls = controllers.sample(dt);
+  const controls = controllers.sample(dt, crashAt !== null || garageDrag);
   vehicle.cfg.gyroAmount = gyroControl.amount(); // live steering-gyro effectiveness (0 = off)
   cockpitControl.tick(); // cockpit panel visibility + per-car (preset) view adoption
   if (controls.reset) {
+    controllers.discardShifts();
     vehicle.reset(start.x, start.y, start.heading);
     vehicle.shutOff(); // R spawns the car OFF -- press I / Start to drive (matches the garage + car-swap)
     skids.length = 0;
@@ -1198,6 +1206,7 @@ function frame(now) {
     crashEl.style.display = "block";
   }
   if (crashAt !== null && now - crashAt > 900) {
+    controllers.discardShifts();
     vehicle.reset(start.x, start.y, start.heading);
     vehicle.shutOff(); // recover from a crash OFF too (off everywhere) -- press I / Start to resume driving
     skids.length = 0;
@@ -1215,7 +1224,7 @@ function frame(now) {
   // writes heading directly, so integrating would fight it; releasing the mouse resumes the physics.
   let steps = 0;
   while (acc >= PHYSICS_DT && steps < 8) {
-    if (crashAt === null && !garageDrag) vehicle.update(PHYSICS_DT, controls);
+    if (crashAt === null && !garageDrag) vehicle.update(PHYSICS_DT, controllers.forStep(controls));
     acc -= PHYSICS_DT;
     steps++;
   }

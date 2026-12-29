@@ -19,7 +19,7 @@ export class KeyboardController {
     this._steer = 0;    // ramped steer command (-1..1)
     this._throttle = 0; // ramped throttle command (0..1) -- the "foot model" (see cfg.throttleRate)
     this._brake = 0;    // ramped brake command (0..1) -- same foot model (see cfg.brakeRate)
-    this._gear = null;  // one-shot absolute gear request: -1/0/1..N, consumed by sample()
+    this.onShift = null;
     this.onInput = null; // fired on the first keydown (manager wires the UI wake to it)
 
     window.addEventListener("keydown", (e) => this._onKey(e, true));
@@ -37,7 +37,7 @@ export class KeyboardController {
     if (down) {
       const fresh = !this.keys.has(e.code);
       this.keys.add(e.code);
-      if (fresh) this._selectGear(e.code);
+      if (fresh && !e.repeat) this._selectGear(e.code);
       if (this.onInput) this.onInput();
     } else {
       this.keys.delete(e.code);
@@ -51,9 +51,11 @@ export class KeyboardController {
   _selectGear(code) {
     const c = this.cfg;
     const fwd = c.gateForward.indexOf(code);
-    if (fwd >= 0) { this._gear = fwd + 1; return; }
-    if (c.gateNeutral.includes(code)) this._gear = 0;
-    else if (c.gateReverse.includes(code)) this._gear = -1;
+    if (fwd >= 0) this.onShift?.({ gear: fwd + 1 });
+    else if (c.gateNeutral.includes(code)) this.onShift?.({ gear: 0 });
+    else if (c.gateReverse.includes(code)) this.onShift?.({ gear: -1 });
+    else if (c.keys.shiftUp.includes(code)) this.onShift?.({ shiftUp: true });
+    else if (c.keys.shiftDown.includes(code)) this.onShift?.({ shiftDown: true });
   }
 
   // carHalfDeg = the car's steering-wheel degrees at full lock (fed by the manager). A keyboard is a
@@ -75,8 +77,6 @@ export class KeyboardController {
     const bTarget = this._has(k.brake) ? 1 : 0;
     const bRate = (bTarget === 0 ? this.cfg.brakeReturn : this.cfg.brakeRate) * Math.max(0, dt);
     this._brake = approach(this._brake, bTarget, bRate);
-    const gear = this._gear;
-    this._gear = null;
     return {
       throttle: this._throttle,
       brake: this._brake,
@@ -85,7 +85,7 @@ export class KeyboardController {
       ebrake: this._has(k.ebrake) ? 1 : 0,
       shiftUp: this._has(k.shiftUp),
       shiftDown: this._has(k.shiftDown),
-      gear,
+      gear: null,
       reset: this._has(k.reset),
     };
   }

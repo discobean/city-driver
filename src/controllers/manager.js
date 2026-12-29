@@ -33,6 +33,17 @@ export class ControllerManager {
     this._firstFired = false;
     this.keyboard.onInput = () => this._fireFirst();
 
+    this._shifts = [];
+    this._lastShift = null;
+    this._source = null;
+    this._paddles = new Map(); // remember held buttons across device switches
+    for (const device of [this.keyboard, this.custom]) {
+      device.onShift = request => {
+        if (device === this._activeSource()) this._shifts.push(request);
+      };
+    }
+    window.addEventListener("blur", () => this.discardShifts());
+
     window.addEventListener("gamepadconnected", () => { this._fireFirst(); this._notify(); });
     window.addEventListener("gamepaddisconnected", () => this._notify());
   }
@@ -71,20 +82,58 @@ export class ControllerManager {
   }
 
   select(id) {
+    this.discardShifts();
     this.selectedId = id;
     try { localStorage.setItem(KEY, id); } catch {}
     for (const c of Object.values(this.byId)) c.deactivate?.(); // drop transient shaping on hand-off
     this._notify();
   }
 
+  // Selection can also change implicitly on hot-plug or fallback.
+  _activeSource() {
+    const device = this.active;
+    if (device !== this._source) {
+      this.discardShifts();
+      this._source = device;
+    }
+    return device;
+  }
+
+  discardShifts() {
+    this._shifts.length = 0;
+  }
+
   // One normalized driver-intent state for the frame (see ./defaults.js neutralState for the shape).
-  sample(dt) {
+  sample(dt, frozen = false) {
     // Wake the UI on the first pad/wheel touch too (keyboard wakes via its own keydown hook).
     if (!this._firstFired) {
       const gp = firstWheel() || firstPad();
       if (anyGamepadInput(gp)) this._fireFirst();
     }
-    return this.active.sample(dt, this._carHalfDeg) || neutralState();
+    const device = this._activeSource();
+    const frame = device.sample(dt, this._carHalfDeg) || neutralState();
+    if (device === this.wheel || device === this.gamepad) {
+      const previous = this._paddles.get(device);
+      for (const key of ["shiftUp", "shiftDown"]) {
+        if (frame[key] && !previous?.[key]) this._shifts.push({ [key]: true });
+      }
+      this._paddles.set(device, frame);
+    }
+    if (frozen || frame.reset) this.discardShifts();
+    return frame;
+  }
+
+  // Sample pedals and steering once per display frame. Only a physics tick
+  // consumes an event. The wheel's physical H-gate stays a continuous state.
+  forStep(frame) {
+    const next = this._shifts[0];
+    const last = this._lastShift;
+    // Transmissions detect rising edges. Separate identical consecutive
+    // presses with a released tick so the second one is observable.
+    const repeat = next && last && ((next.shiftUp && last.shiftUp) ||
+      (next.shiftDown && last.shiftDown) || (next.gear != null && next.gear === last.gear));
+    this._lastShift = repeat ? null : this._shifts.shift();
+    return { ...frame, shiftUp: false, shiftDown: false, ...this._lastShift };
   }
 
   // Snapshot for the in-game panel + /controller page.

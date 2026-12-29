@@ -867,9 +867,24 @@ export class Tyre {
   // is the whole-corner rating (see cornerRatedLoad) so a dual is evaluated at its true per-tyre load.
   verticalRate(load = this.cornerRatedLoad, { secant = false } = {}) {
     if (!Number.isFinite(load) || !(load > 0)) throw new RangeError(`rate reference load must be finite and > 0, got ${load}`);
+    // The suspension queries the same static point every substep. One
+    // entry per tyre, keyed by every mutable input of verticalForce().
+    // Compare values directly so live garage edits require no invalidation hooks.
+    if (secant) {
+      const k = this._secant;
+      if (k && k.load === load && k.radius === this.radius && k.width === this.width &&
+          k.aspectRatio === this.aspectRatio && k.tyreCount === this.tyreCount &&
+          k.pressure === this.pressureColdPa && k.crown === this.treadCrownRatio &&
+          k.belt === this.beltBendingRate && k.sidewall === this.sidewallRate) return k.rate;
+    }
     const delta = this.verticalDeflection(load);
     if (!(delta > 0)) throw new RangeError(`tyre carries ${load} N at zero deflection`);
-    if (secant) return load / delta;
+    if (secant) {
+      this._secant = { load, radius: this.radius, width: this.width, aspectRatio: this.aspectRatio,
+        tyreCount: this.tyreCount, pressure: this.pressureColdPa, crown: this.treadCrownRatio,
+        belt: this.beltBendingRate, sidewall: this.sidewallRate, rate: load / delta };
+      return this._secant.rate;
+    }
     const lo = Math.max(0, delta - RATE_PROBE);
     return (this.verticalForce(delta + RATE_PROBE) - this.verticalForce(lo)) / (delta + RATE_PROBE - lo);
   }

@@ -19,7 +19,7 @@
 //   getters: rpm, engineOmega, idleOmega, redline, flywheelInertia, ignition,
 //            starterTorqueCap, stallable, cranking, running, name, label, controls
 
-import { clamp, approach, RPM } from "./utils.js";
+import { clamp, RPM } from "./utils.js";
 
 // Engine torque curve: a list of [rpm, fraction-of-peak] points, linearly
 // interpolated. The DEFAULT (legacy) shape; a spec-tuned engine swaps this for a
@@ -127,8 +127,8 @@ function motorCurve(c) {
 }
 
 const FLYWHEEL_R2 = 0.02; // effective flywheel radius^2 (m^2): inertia = mass * this
-const STARTER_TORQUE = 190; // Nm the starter cranks with (the clutch caps an in-gear lurch with it)
-const CRANK_TIME = 0.5; // seconds the starter cranks before the engine catches
+const STARTER_TORQUE = 190; // Nm available at the crank
+const CRANK_TIME = 0.5; // maximum seconds per starter request
 const IDLE_AUTHORITY = 55; // Nm the idle governor can add -- enough to idle, not to survive a clutch dump
 // Firing window (fractions of idle). Below STALL the crank is too slow to sustain
 // combustion -> it dies. At/above CATCH (with ignition live) it FIRES -- whether the
@@ -261,31 +261,17 @@ export class CombustionEngine extends Powerplant {
     else if (rpm < c.redlineRpm - c.revBounce) this._limiterCut = false;
     const revLimit = this._limiterCut ? 0 : 1;
 
-    if (this._starterTimer > 0) {
-      // Starter cranking: spins the engine up to a low crank speed and holds it
-      // there (speed forced, not torque-driven), then it fires (ignition is live --
-      // start() only armed the starter with the key ON).
-      this._starterTimer -= dt;
-      this.engineOmega = approach(this.engineOmega, idle * 0.3, 200 * dt);
-      if (this._starterTimer <= 0 && this._ignition) {
-        this._running = true;
-        this.engineOmega = Math.max(this.engineOmega, idle);
-      }
-      this._torque = 0;
-    } else if (this._running) {
+    if (this._running) {
       const driveNm =
         s.throttle > 0 ? s.throttle * c.peakTorque * curveLookup(rpm, this.curve) * revLimit * (s.tcCut ?? 1) : 0;
       // Idle governor: limited authority to hold idle (so a clutch dump stalls).
       const idleGov = this.engineOmega < idle ? Math.min(IDLE_AUTHORITY, 80 * (idle - this.engineOmega)) : 0;
-      // Engine braking is an OFF-THROTTLE phenomenon -- pumping work against a (partly)
-      // closed throttle, near-zero at WOT when the butterfly is open. So gate the drag
-      // by (1 - throttle): full when coasting, none at WOT. The published peakTorque is
-      // already the NET dyno figure, so nothing extra is subtracted at full throttle --
-      // subtracting a fixed term there (the old bug) under-powers small engines into
-      // NEGATIVE net torque (e.g. a 39 Nm engine vs a 22 Nm/krpm default debit).
-      this._torque = driveNm + idleGov - c.engineBraking * (1 - s.throttle) * (rpm / 1000);
+      // Full-power dyno torque already includes losses. Model the limiter as
+      // closing the effective throttle during the cut, restoring overrun drag
+      // so the flywheel can coast back through the re-fire threshold.
+      this._torque = driveNm + idleGov - c.engineBraking * (1 - s.throttle * revLimit) * (rpm / 1000);
     } else {
-      // Stalled: no combustion, just pumping + friction losses. These RESIST the crank's real
+      // Unfired: no combustion, just pumping + friction losses. These RESIST the crank's real
       // rotation, so they must read its ACTUAL speed -- not the idle-clamped `rpm` above, which is
       // only valid for a running engine (one that never turns below idle). A dead crank can sit at
       // ANY speed, including zero: read the true speed and the loss is a viscous drag that opposes
@@ -293,12 +279,16 @@ export class CombustionEngine extends Powerplant {
       // idle-magnitude torque that MOTORED the stopped engine -- and, through an engaged clutch, the
       // wheels -- backwards (a stalled, stopped car crept in reverse at ~109 rpm). Real speed fixes it.
       this._torque = -c.engineBraking * ((this.engineOmega * RPM) / 1000) * 0.4;
+      // Apply torque to the same inertia and load as combustion. The
+      // timer limits a blocked attempt. Only crank speed can cause firing.
+      if (this._starterTimer > 0) {
+        this._torque += this.starterTorqueCap * Math.min(1, this._starterTimer / dt);
+        this._starterTimer = Math.max(0, this._starterTimer - dt);
+      }
     }
   }
 
-  // LOCKED branch -- the wheels drive the crank rigidly. Pure setter: the engine
-  // turns at whatever the wheels demand. (The Vehicle only locks at/above idle, so
-  // this never pins below idle; a sub-idle lug is routed to revFree, which stalls.)
+  // Accept the coupled solver's crank speed and test firing/stall thresholds.
   lockTo(omega) {
     this.engineOmega = omega;
     this._checkRunState();
@@ -325,13 +315,13 @@ export class CombustionEngine extends Powerplant {
 
   // Self-contained run latch, keyed only on crank speed + ignition. The single owner
   // of both edges: a running engine STALLS below STALL_FRAC*idle; a stopped one FIRES
-  // at/above CATCH_FRAC*idle while the key is on (a bump/clutch start -- the wheels
-  // cranked it past the firing speed). Skipped mid-crank: the starter owns that fire.
+  // at/above CATCH_FRAC*idle while the key is on (starter or bump start).
   _checkRunState() {
     if (!this._ignition) { this._running = false; return; }
     if (this._running) {
       if (this.engineOmega < this.idleOmega * STALL_FRAC) this._running = false;
-    } else if (this._starterTimer <= 0 && this.engineOmega >= this.idleOmega * CATCH_FRAC) {
+    } else if (this.engineOmega >= this.idleOmega * CATCH_FRAC) {
+      this._starterTimer = 0;
       this._running = true;
     }
   }

@@ -417,14 +417,11 @@ export class QuarterCarChassis extends Chassis {
     const sig = `${m},${c.rideFreq},${c.rideZeta},${c.reboundRatio},${c.unsprungMass},${tyreRates.join(",")},${this._tyreH.join(",")},${this._rimRate.join(",")},${c.tyreZeta},${c.cgHeight},${W},${c.cgToRearAxle},${c.cgToFrontAxle},${L},${c.cgToFront + c.cgToRear}`;
     if (sig === this._sig) return;
     this._sig = sig;
-    // Mass split. The unsprung mass (hub + brake + wheel + tyre) leaves the springs;
-    // what rides on them is the sprung mass. The guard CONSERVES total mass: the
-    // effective per-corner unsprung mass is capped so the corners can never claim
-    // more than 80% of the car -- flooring the sprung remainder instead would
-    // FABRICATE weight (preloads summing past m*g = free grip, and a negative
-    // sprung-CG height leaning the body INTO turns). Presets are lint-gated far
-    // from this envelope; only silly slider combos reach the cap.
-    const mus = Math.min(c.unsprungMass, (0.8 * m) / N);
+    // Apply the existing 80% unsprung limit to each corner. With unequal
+    // axle loads the lighter end limits the shared hub mass. A global mass
+    // limit alone can leave no spring preload or even a negative stop stroke.
+    const lightCorner = m * Math.min(c.cgToFrontAxle, c.cgToRearAxle) / L / 2;
+    const mus = Math.min(c.unsprungMass, 0.8 * lightCorner);
     const ms = m - N * mus;
     this._mus = mus;
     this._ms = ms;

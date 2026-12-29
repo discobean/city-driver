@@ -143,7 +143,7 @@ const sumLatAbs = (v) => v.wheels.reduce((a, w) => a + Math.abs(w.fLat), 0);
 {
   const v = new Vehicle(0, 0, 0); applyPreset("gtr_r35", v);
   for (const t of v.tyres) t.staticCamber = 5 * DEG;
-  for (let f = 0; f < 25; f++) { v.vx = 1; v.vy = 0; v.yawRate = 0; for (const w of v.wheels) w.omega = 15; v.update(PHYSICS_DT, C()); } // slow car, spinning wheels
+  for (let f = 0; f < 25; f++) { v.vx = 1; v.vy = 0; v.yawRate = 0; for (const w of v.wheels) w.omega = 20; v.update(PHYSICS_DT, C()); } // allow for spin-down over four substeps
   const w = v.wheels[0], t = v.tyres[0];
   const g = t.radiusGeometry(w.load, t.verticalRate()), patch = t.brushContactPatch(w.load, g);
   const alphaGamma = t.camberSlip(w.load, t.staticCamber * v.layout.wheels[0].side, g.effectiveRollingRadius, patch); // full alpha_gamma at this load/camber

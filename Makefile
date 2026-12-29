@@ -39,17 +39,14 @@ wheel-helper/node_modules: wheel-helper/package.json
 wheel-helper: wheel-helper/node_modules ## Run the G29 wheel helper (node-hid bridge, ws://127.0.0.1:8129)
 	cd wheel-helper && npm start
 
+PHYSICS_TESTS := tools/replay.mjs $(wildcard tools/*-oracle.mjs tools/*-test.mjs)
 .PHONY: test
-test: ## Replay goldens + quarter/tyre physics oracles + bump response + canonical jump + skid geometry
-	node tools/replay.mjs
-	node tools/quarter-oracle.mjs
-	node tools/tyre-oracle.mjs
-	node tools/bump-test.mjs
-	node tools/jump-test.mjs
-	node tools/skid-oracle.mjs
-	node tools/skid-contact-test.mjs
-	node tools/migration-test.mjs
-	node tools/clutch-test.mjs
+test: ## Run every replay, physics oracle and regression suite, then report failures
+	@failed=""; for suite in $(PHYSICS_TESTS); do \
+		echo "node $$suite"; \
+		node "$$suite" || failed="$$failed $$suite"; \
+	done; \
+	if [ -n "$$failed" ]; then echo "Failed suites:$$failed" >&2; exit 1; fi
 
 .PHONY: check
 check: ## Physics invariants + preset lint on every scenario

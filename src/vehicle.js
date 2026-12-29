@@ -9,6 +9,7 @@
 // geometry. SI units throughout: m, kg, N, Nm, rad, s.
 
 import { clamp, approach, boxInertia } from "./utils.js";
+import { solveClutch, solveCrossover } from "./clutch.js";
 import { makeGearbox } from "./transmission.js";
 import { makeDriveline } from "./driveline.js";
 import { makePowerplant } from "./powerplant.js";
@@ -211,7 +212,6 @@ export const DEFAULTS = {
 // Gear ratios + shift logic live in transmission.js; the diffs/torque-split in
 // driveline.js; the engine (torque curve, idle, limiter, crank, stall) in
 // powerplant.js. The clutch torque-link is the one bit that stays here.
-const CLUTCH_STIFF = 600; // clutch lock stiffness (Nm per rad/s of slip)
 const SUBSTEPS = 4; // internal integration sub-steps for stability
 
 // Speed-sensitive steering: the road-wheel angle for a given input shrinks as speed rises -- a kinematic
@@ -370,7 +370,7 @@ export class Vehicle {
     // suspension geometry. At the default car (tyres 0.32) this is a no-op -> goldens
     // for un-sized scenarios stay byte-identical.
     if (this.tyres) for (let i = 0; i < this.layout.wheelCount; i++) this.layout.wheels[i].radius = this.tyres[i].radius;
-    this.driveline = makeDriveline(this._drivelineName, this.layout);
+    this.driveline = makeDriveline(this._drivelineName, this.layout, this.cfg);
     this.chassis = makeChassis(this._chassisName, this.cfg, this.layout);
     this._applyDriven();
     // The transmission reads the driven radius before the first force pass. A preset/geometry
@@ -468,7 +468,7 @@ export class Vehicle {
   // their motion -- only where the drive torque goes changes.
   setLayout(name) {
     this._drivelineName = name;
-    this.driveline = makeDriveline(name, this.layout);
+    this.driveline = makeDriveline(name, this.layout, this.cfg);
     this._applyDriven();
   }
   _applyDriven() {
@@ -716,7 +716,10 @@ export class Vehicle {
       // Kinematic target yaw for the DRIVER's road-wheel angle at this speed.
       const refYaw = (gvLong * Math.tan(this.steerAngle)) / wheelbase;
       const err = refYaw - this.yawRate; // -ve => car over-rotating (a spin) => counter-steer
-      const corr = clamp(c.gyroAmount * GYRO_GAIN * err, -c.maxSteer, c.maxSteer);
+      // Project travel onto the steering axis of influence. The yaw gain
+      // reverses backing up and vanishes continuously at pure sideslip.
+      const direction = gvLong / this.speed;
+      const corr = clamp(direction * c.gyroAmount * GYRO_GAIN * err, -c.maxSteer, c.maxSteer);
       appliedSteer = clamp(this.steerAngle + corr, -c.maxSteer, c.maxSteer);
       this.gyroCorr = corr;
       this.gyroActive = Math.abs(corr) > 0.01;
@@ -765,7 +768,7 @@ export class Vehicle {
     if (anyAid) {
       const aidSense = {
         wheels: this.wheels, wpos: this._wpos, yawRate: this.yawRate,
-        vLong, vLat, speed: this.speed, steerAngle: this.steerAngle,
+        vLong, vLat, speed: this.speed, steerAngle: this.steerAngle, reverse: this.reverse,
         beta: Math.atan2(vLat, vLong), throttle: throttleAmt, brake: brakeAmt,
         ebrake: this.ebrakePedal, cfg: c, Izz: this.inertiaT.Izz,
         wheelBase: this.wheelBase, // lives on the layout, not cfg
@@ -801,7 +804,7 @@ export class Vehicle {
     // the transmission's own policy.
     const inGear = !this.transmission.neutral && totalRatio !== 0;
     const coupling = this.transmission.coupling; // "clutch" | "rigid" | "converter" | "dct"
-    const clutchless = coupling === "rigid"; // the EV reduction (its clutchless getter agrees)
+    const clutchless = coupling === "rigid"; // manual direct drive or EV reduction
     let engagement;
     if (clutchless) {
       engagement = inGear ? 1 : 0;
@@ -844,90 +847,26 @@ export class Vehicle {
     const cap = c.clutchMaxTorque * engagement;
     this.clutchEngagement = engagement; // 1 = fully locked .. 0 = open (for the HUD's auto-clutch readout)
 
-    const running = this.powerplant.running && !this.powerplant.cranking;
-    // A dead (stalled) engine with the clutch fully home is NOT slipping -- it is rigid driveline
-    // inertia the wheels turn. Lock it to the wheels (the stable rigid path, carrying the flywheel's
-    // reflected inertia) rather than the slipping-clutch integrator: fully engaged, that integrator
-    // saturates at the clutch cap and flip-flops sign every substep, motoring the stopped wheels
-    // BACKWARDS (a stalled, stopped car crept in reverse at ~110 rpm). A pressed clutch legitimately
-    // decouples the dead engine, so only lock when it is essentially home; a rolling lock still
-    // bump-starts it via lockTo's run-state check once the wheels spin it past the firing speed.
-    const stalledEngaged = !running && inGear && engagement >= 0.95;
+    // Friction clutches are solved after tyre forces. A bolted connection
+    // instead contributes the full reflected inertia to the carrier.
     const flywheelInertia = this.powerplant.flywheelInertia;
-    let nDriven = 0;
-    for (const w of this.wheels) if (w.driven) nDriven++;
-    // Flywheel inertia reflected onto the driven wheels while the clutch is LOCKED
-    // (0 otherwise). Set in the locked branch; read in the wheel-dynamics loop.
-    let lockedReflectedInertia = 0;
-    let axleDriveTorque;
-    if (this.powerplant.cranking) {
-      // Cranking: the clutch passes only the starter's (limited) torque to the
-      // wheels -- enough to lurch the car in gear, not enough to spin the tyres.
-      const effCap = Math.min(cap, this.powerplant.starterTorqueCap);
-      const tClutch = clamp(CLUTCH_STIFF * slip, -effCap, effCap);
-      axleDriveTorque = tClutch * totalRatio * c.driveEfficiency;
-      this.clutchSlipping = false;
-    } else if (coupling === "converter") {
-      // Torque-converter (slush box). OPEN: the engine free-revs on its own flywheel, fluid-coupled
-      // to the gearbox, so NOTHING reflects rigidly onto the wheels (lockedReflectedInertia stays 0)
-      // -- that is what removes the stiffness blow-up the rigid clutch lock caused on the heavy bus.
-      // The converter multiplies torque at high slip and freewheels on a coast. LOCKED (cruise, the
-      // converter already AT the coupling point so engine ~ turbine): the lock-up clutch closes and we
-      // take the SAME rigid path as a held manual clutch -- lockTo + reflected inertia carried
-      // implicitly into the wheel loop -- which is unconditionally stable and recovers the slip loss.
-      const tx = this.transmission;
-      if (tx.locked) {
-        this.powerplant.lockTo(omegaTI);
-        axleDriveTorque = engineTorque * totalRatio * c.driveEfficiency;
-        lockedReflectedInertia = (flywheelInertia * totalRatio * totalRatio) / Math.max(1, nDriven);
-      } else {
-        const { pump, turbine } = tx.converterTorques(this.engineOmega, omegaTI, throttleAmt);
-        this.powerplant.revFreeFluid(engineTorque - pump, h); // fluid coupling: loads but never STALLS the engine
-        axleDriveTorque = turbine * totalRatio * c.driveEfficiency;
-      }
-      this.clutchSlipping = false;
-    } else if (coupling === "dct" && this.transmission.crossover) {
-      // Dual-clutch SHIFT (the crossover). The two clutches hand off: the off-going clutch holds the
-      // OLD ratio, the on-coming the NEW. Each is a capacity-limited friction clutch (CLUTCH_STIFF *
-      // slip, clamped to clutchMaxTorque * its engagement). The engine free-revs on its flywheel,
-      // pulled toward the new gear's speed by the engaging clutch -> the rev-match EMERGES; the wheels
-      // get torque through BOTH ratios (old fading, new rising) -> no gap. The shafts slip, so nothing
-      // reflects rigidly (lockedReflectedInertia stays 0). When SETTLED (no crossover) the DCT falls
-      // through to the shared locked/slip path below: one clutch rigid at cruise (full engine braking),
-      // slipping at launch / creep -- exactly the AMT's clutch, minus the AMT's shift dip.
-      const x = this.transmission.crossover;
-      const capA = c.clutchMaxTorque * x.fromEng;
-      const capB = c.clutchMaxTorque * x.toEng;
-      const tA = clamp(CLUTCH_STIFF * (this.engineOmega - axleOmega * x.fromRatio), -capA, capA);
-      const tB = clamp(CLUTCH_STIFF * (this.engineOmega - axleOmega * x.toRatio), -capB, capB);
-      this.powerplant.revFree(engineTorque - (tA + tB), h); // both clutches load the engine; rev-match falls out
-      axleDriveTorque = (tA * x.fromRatio + tB * x.toRatio) * c.driveEfficiency;
-      this.clutchEngagement = x.toEng; // HUD: the on-coming clutch taking up
-      this.clutchSlipping = true;
-    } else if (clutchless ? (inGear && running) : ((Math.abs(CLUTCH_STIFF * slip) <= cap && omegaTI >= idleOmega && running) || stalledEngaged)) {
-      // Clutch holds (or is a rigid clutchless coupling): engine and wheels turn
-      // together. The flywheel's reflected
-      // inertia resists axle acceleration -> a heavier flywheel picks up lazily
-      // AND coasts longer off-throttle (less engine braking on the car).
-      this.powerplant.lockTo(omegaTI);
-      this.clutchSlipping = false;
-      // Locked: engine + driveline + driven wheels are one rigid rotating assembly.
-      // Pass the raw reflected engine torque to the axle, and carry the flywheel's
-      // reflected inertia (I_fw * ratio^2, shared across the driven wheels) into
-      // those wheels' rotational inertia in the force loop below. That makes the
-      // flywheel drag EXACT at any slip -- a wheelspinning launch or a clutch dump
-      // no longer mis-credits inertia. (The old body-accel proxy, engineAngAccel =
-      // a/r * ratio, was exact only at zero slip, where a/r == wheel ang. accel.)
+    const crossover = !this.powerplant.cranking && coupling === "dct" && this.transmission.crossover;
+    const rigid = inGear && (clutchless || (coupling === "converter" && this.transmission.locked));
+    let reflected = 0, axleDriveTorque = 0;
+    let friction = false;
+    this.clutchSlipping = false;
+    if (rigid) {
       axleDriveTorque = engineTorque * totalRatio * c.driveEfficiency;
-      lockedReflectedInertia = (flywheelInertia * totalRatio * totalRatio) / Math.max(1, nDriven);
+      reflected = flywheelInertia * totalRatio * totalRatio;
+    } else if (coupling === "converter") {
+      const { pump, turbine } = this.transmission.converterTorques(this.engineOmega, omegaTI, throttleAmt);
+      this.powerplant.revFreeFluid(engineTorque - pump, h);
+      axleDriveTorque = turbine * totalRatio * c.driveEfficiency;
+    } else if (crossover || (inGear && cap > 0)) {
+      friction = true;
+      if (crossover) this.clutchEngagement = crossover.toEng;
     } else {
-      // Clutch slips: capacity-limited torque, the powerplant spins on its own
-      // flywheel and dies on its OWN terms if dragged below idle (self-contained
-      // stall -- no gearbox gate; the AMT just avoids the condition via its policy).
-      const tClutch = clamp(CLUTCH_STIFF * slip, -cap, cap);
-      this.powerplant.revFree(engineTorque - tClutch, h);
-      this.clutchSlipping = cap > 1 && Math.abs(slip) > 3;
-      axleDriveTorque = tClutch * totalRatio * c.driveEfficiency;
+      this.powerplant.revFree(engineTorque, h);
     }
 
     // ---- Driveline ----
@@ -1037,6 +976,7 @@ export class Vehicle {
       const sd = Math.sin(d);
       const vFwd = vwx * cd + vwy * sd;
       const vLatW = -vwx * sd + vwy * cd;
+      w.groundSpeed = vFwd; // same wheel frame and sample as slipRatio for ABS
 
       // Force CAPACITY (N), load-sensitive: the tyre makes less grip-per-kg the harder
       // it's pressed past its RATED load (globally-concave power law -> weight transfer and
@@ -1364,19 +1304,35 @@ export class Vehicle {
     // brake (ESC/ABS, split-mu) then hits the difference mode on the wheel inertia
     // instead of the welded common-mode inertia. Je is the FULL reflected inertia
     // (0 when the clutch is open).
-    const drivenOmega = this.driveline.stepAxles(
-      axleDriveTorque, this.wheels, wheelInertias, lockedReflectedInertia * nDriven, brakeTorque, h, c);
+    const step = torque => this.driveline.stepAxles(
+      torque, this.wheels, wheelInertias, reflected, brakeTorque, h, c);
+    let drivenOmega;
+    if (friction) {
+      const trial = torque => {
+        const wheels = step(torque);
+        return { wheels, carrier: this.driveline.carrierSpeed(wheels) };
+      };
+      const mobility = h / flywheelInertia;
+      const free = this.engineOmega + engineTorque * mobility;
+      const result = crossover
+        ? solveCrossover(trial, free, mobility, crossover, c.clutchMaxTorque * (1 - c.clutchSlip), c.driveEfficiency)
+        : solveClutch(trial, free, mobility, totalRatio, cap, c.driveEfficiency);
+      drivenOmega = result.wheels;
+      this.powerplant.lockTo(result.crank);
+      this.clutchSlipping = !!crossover || Math.abs(result.slip) > 1e-8;
+    } else {
+      drivenOmega = step(axleDriveTorque);
+      if (rigid) this.powerplant.lockTo(this.driveline.carrierSpeed(drivenOmega) * totalRatio);
+    }
     for (let k = 0; k < drivenIdx.length; k++) {
       const i = drivenIdx[k];
       const w = this.wheels[i];
       const omegaPrev = w.omega;
       w.omega = drivenOmega[i]; // drive + diff + brake already resolved together
-      // Wheel-spin reaction on the body: I*d(omega) exchanged this substep. Summed
-      // with the per-wheel inertia (wheel + its share of the reflected flywheel),
-      // so the axle's net (common-mode) pitch reaction is preserved -- an open diff
-      // redistributing speed L<->R moves no net angular momentum, hence no phantom
-      // pitch from the split.
-      wheelPitchTq += ((wheelInertias[i] + lockedReflectedInertia) * (w.omega - omegaPrev)) / h;
+      // Wheel spin exchanges angular momentum about the pitch axis. Assume a
+      // longitudinal crank. Its reflected inertia affects wheel acceleration
+      // through the carrier solve but is not physical pitch-axis inertia.
+      wheelPitchTq += (wheelInertias[i] * (w.omega - omegaPrev)) / h;
       const r = radArr[i];
       w.slipSpeed = Math.hypot(w.omega * r - vFwdArr[i], vLatWArr[i]);
       w.slidePower = slippingArr[i] ? Math.hypot(w.fLong, w.fLat) * w.slipSpeed : 0;
@@ -1388,8 +1344,9 @@ export class Vehicle {
     // ground, fluctuating honestly over bumps, and ZERO for an airborne car
     // (wheels off the ground can't roll-resist; only aero remains).
     const loadFrac = sumLoad / (c.mass * GRAVITY);
-    Fx += -c.rollResist * loadFrac * vLong - c.airResist * vLong * Math.abs(vLong);
-    Fy += -c.rollResist * loadFrac * vLat - c.airResist * vLat * Math.abs(vLat);
+    const airSpeed = this.speed; // one scalar CdA, drag opposite the full velocity
+    Fx += -c.rollResist * loadFrac * vLong - c.airResist * vLong * airSpeed;
+    Fy += -c.rollResist * loadFrac * vLat - c.airResist * vLat * airSpeed;
     // Constant rolling resistance: the speed-proportional terms above fade to
     // nothing near a stop, so without this the car coasts forever at low speed.
     // tanh-smoothed through zero so it can't shove a stopped car backwards.

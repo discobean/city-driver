@@ -197,8 +197,9 @@ export class ManualGearbox extends Transmission {
   // Are the engine and the target gear close enough to slot the dogs in?
   _revMatched(g, s) {
     const ratio = gearbox(g, this.cfg) * this.cfg.finalDrive;
-    const syncRpm = Math.abs(s.axleOmega * ratio) * RPM;
-    return Math.abs(s.rpm - syncRpm) <= REVMATCH_WINDOW;
+    // The input shaft and crank must agree in direction as well as speed.
+    const target = s.axleOmega * ratio;
+    return target * s.engineOmega >= 0 && Math.abs(s.engineOmega - target) * RPM <= REVMATCH_WINDOW;
   }
 
   get ratio() { return gearbox(this._seqGear, this.cfg) * this.cfg.finalDrive; }
@@ -211,7 +212,8 @@ export class ManualGearbox extends Transmission {
   }
   get shifting() { return this._target != null; }
   get stallable() { return true; }
-  get clutchless() { return !!this.cfg.clutchless; } // the manual is the only box that offers it
+  get clutchless() { return !!this.cfg.clutchless; }
+  get coupling() { return this.clutchless ? "rigid" : "clutch"; }
   get hasClutch() { return !this.clutchless; } // a clutch you work -- unless removed (direct drive)
   get name() { return "manual"; }
   get controls() { return [FINAL_DRIVE, CLUTCHLESS_TOGGLE, ...CLUTCH_CONTROLS]; }
@@ -294,7 +296,8 @@ export class AutomatedManualGearbox extends Transmission {
   _movingShift() {} // base automatic has no manual control while moving (slush/DCT override)
   _topGearIndex() { return ratiosOf(this.cfg).length - 1; } // slush caps this
   // Driven-wheel speed in the DRIVE direction (so the clutch-launch logic is symmetric in reverse).
-  _driveOmega(s) { return this._mode === "reverse" ? -s.omegaTI : s.omegaTI; }
+  // omegaTI already includes the signed ratio. Positive means travelling in gear.
+  _driveOmega(s) { return s.omegaTI; }
 
   _groundRpm(s) {
     // Mode-aware via the ratio getter (single source of truth) -- so if this is ever called outside the
@@ -382,15 +385,14 @@ export class AutomatedManualGearbox extends Transmission {
   }
 
   engagement(base, s) {
-    if (this._mode === "neutral") return 0; // gate in N -> fully disconnected
+    if (this._mode === "neutral" || s.cranking) return 0; // open for starting
     let e = Math.min(base, this._launchCap(s));
     if (this._shiftTimer > 0) e *= clamp(1 - this._shiftTimer / 0.25, 0, 1); // dip during a shift
     // Off throttle, open the clutch ONLY when the car is near a stop -- when the DRIVE-direction wheel
     // speed has dropped below idle, so that a closed clutch would drag the engine below idle (it would
     // either creep on the idle governor or lug/stall). Opening lets it coast to a stop and drop to idle.
     // ABOVE idle (any real speed, either direction) the clutch stays closed for steady ENGINE BRAKING.
-    // Skipped while cranking (in-gear start lurch). The full-manual box does NOT do this -- it's what stalls it.
-    if (s.throttle < 0.02 && this._driveOmega(s) < s.idleOmega && !s.cranking) e = 0;
+    if (s.throttle < 0.02 && this._driveOmega(s) < s.idleOmega) e = 0;
     return this._stallGuard(e, s);
   }
 
@@ -477,8 +479,10 @@ export class SlushBox extends AutomatedManualGearbox {
   //    engine-brake on a lift-off, but LESS than a rigid manual (the fluid slip bleeds it off).
   converterTorques(engineOmega, omegaTI, throttle = 0) {
     const c = this.cfg;
+    // In neutral the disconnected turbine can follow the pump. With no
+    // turbine inertia or parasitic losses modelled there is no steady load.
     const Ne = engineOmega;
-    if (Ne <= 1) return { pump: 0, turbine: 0 };
+    if (this.neutral || Ne <= 1) return { pump: 0, turbine: 0 };
     const C = c.peakTorque / Math.pow(c.stallSpeedRpm / RPM, 2);
     const Nt = omegaTI; // signed engine-side turbine speed: <0 == turbine spinning backward (rolling back in D)
     if (Nt > Ne) {
@@ -644,13 +648,13 @@ export class DualClutchGearbox extends AutomatedManualGearbox {
   // dip -- the dual-clutch crossover (Vehicle "dct" arm) carries torque through the shift.
   engagement(base, s) {
     const c = this.cfg;
-    if (this._mode === "neutral") return 0; // gate in N -> both clutches open
+    if (this._mode === "neutral" || s.cranking) return 0; // open both for starting
     let e = Math.min(base, this._launchCap(s)); // shared launch slip (heavy from a stop / rolling wrong-way)
     // Creep: off-throttle near a stop the ECU slips a clutch to a gentle creep TORQUE (dctCreep, Nm)
     // -- NOT a fixed engagement fraction, which on a strong clutch would be a huge load. Crucially it
     // BACKS OFF as the engine is dragged below idle toward stall, so creep delivers only as much as the
     // engine's idle reserve can hold and can NEVER stall it -- exactly how a real DCT protects the engine.
-    if (s.throttle < 0.02 && this._driveOmega(s) < s.idleOmega && !s.cranking) {
+    if (s.throttle < 0.02 && this._driveOmega(s) < s.idleOmega) {
       if (s.speed < 2.5) {
         const sustain = clamp((s.engineOmega - 0.6 * s.idleOmega) / (0.4 * s.idleOmega), 0, 1); // 1 at idle -> 0 by 0.6*idle
         const creepFrac = (c.dctCreep ?? 20) / Math.max(1, c.clutchMaxTorque); // Nm target -> engagement fraction

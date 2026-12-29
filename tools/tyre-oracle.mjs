@@ -145,7 +145,9 @@ const sd = (v, c) => ({ ...c, steerDeg: (c.steer ?? 0) * ((v.cfg.maxSteer * 180)
 // with NO unbounded windup (was 20 m in 2 s pre-fix).
 {
   const v = new Vehicle(0, 0, 0);
-  v.vy = 10; v.localVy = 10; // pure sideways slide, wheels not rotating
+  // Allow enough travel above 5 m/s for >40 locked-wheel samples after
+  // the 48-frame settling period, even when the tyre dissipates speed quickly.
+  v.vy = 12; v.localVy = 12;
   let maxUy = 0, worst = 0, n = 0, maxBreakawayY = 0, worstIdentity = 0, identityN = 0;
   for (let f = 0; f < 240; f++) {
     v.update(PHYSICS_DT, C({ brake: 0, ebrake: true }));
@@ -180,7 +182,7 @@ const sd = (v, c) => ({ ...c, steerDeg: (c.steer ?? 0) * ((v.cfg.maxSteer * 180)
   // breakaway product any wheel saw during the slide (+10% numerical margin).
   const uBound = maxBreakawayY * 1.1;
   check("lateral-slide-bounded", maxUy < uBound && n > 40 && worst < 0.1 && identityN > 100 && worstIdentity < 1e-10,
-    `90-deg slide: max |uy| ${maxUy.toFixed(3)} m < bound ${uBound.toFixed(3)}; breakaway identity cap*S/k exact over ${identityN} samples (worst ${worstIdentity.toExponential(1)}); curve err ${(worst * 100).toFixed(1)}%`);
+    `90-deg slide: ${n} locked samples, max |uy| ${maxUy.toFixed(3)} m < bound ${uBound.toFixed(3)}; breakaway identity cap*S/k exact over ${identityN} samples (worst ${worstIdentity.toExponential(1)}); curve err ${(worst * 100).toFixed(1)}%`);
 }
 
 // ---- 7. Locked-stop recoil: elastic-only ----------------------------------------

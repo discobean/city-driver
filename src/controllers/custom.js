@@ -12,7 +12,7 @@
 // Because a keyboard key can be bound while the (separate) keyboard device isn't the active one, this
 // module keeps its OWN pressed-key set -- it can't lean on KeyboardController.
 
-import { CONTROLLER_DEFAULTS, loadCustom, neutralState } from "./defaults.js";
+import { CONTROLLER_DEFAULTS, loadCustom } from "./defaults.js";
 import { firstPad } from "../gamepad.js";
 import { clamp } from "../utils.js";
 
@@ -21,16 +21,23 @@ export class CustomController {
     this.id = "custom";
     this.cfg = cfg || CONTROLLER_DEFAULTS.custom;
     this.keys = new Set();        // own key state (the keyboard device may not be active)
-    this._gear = null;            // latched H-gate selection (null until first gate press)
-    this._heldGate = new Set();   // gate bindings held last frame, for rising-edge latching
+    this.onShift = null;
+    this._heldShifts = new Set();
 
-    window.addEventListener("keydown", (e) => this.keys.add(e.code));
+    window.addEventListener("keydown", e => {
+      if (!e.repeat && !this.keys.has(e.code)) {
+        this._shiftBindings((b, request) => {
+          if (b?.src === "key" && b.code === e.code) this.onShift?.(request);
+        });
+      }
+      this.keys.add(e.code);
+    });
     window.addEventListener("keyup", (e) => this.keys.delete(e.code));
     window.addEventListener("blur", () => this.keys.clear());
   }
 
   // Re-read the saved mapping (called after the wizard writes a new one).
-  reload() { this.cfg = loadCustom(); this._gear = null; this._heldGate.clear(); }
+  reload() { this.cfg = loadCustom(); this._heldShifts.clear(); }
 
   // A mapping that binds any pad axis/button needs a pad present; a pure-keyboard mapping is always
   // "connected". Unmapped == not connected, so it never wins auto-fallback before it's set up.
@@ -44,12 +51,18 @@ export class CustomController {
   }
 
   sample(_dt, carHalfDeg = 0) {
-    const c = this.cfg.controls;
-    if (!c) return neutralState();
+    const c = this.cfg.controls || {};
     const gp = firstPad();
     const held = (code) => this.keys.has(code);
 
-    this._latchGears(gp, held);
+    // Pad buttons/axes have to be polled. Keyboard edges arrive directly,
+    // including taps that begin and end between display frames.
+    this._shiftBindings((b, request) => {
+      if (!b || b.src === "key") return;
+      const on = this._digital(b, gp, held);
+      if (on && !this._heldShifts.has(b)) this.onShift?.(request);
+      if (on) this._heldShifts.add(b); else this._heldShifts.delete(b);
+    });
     return {
       throttle: this._analog(c.throttle, gp, held),
       brake: this._analog(c.brake, gp, held),
@@ -58,7 +71,7 @@ export class CustomController {
       ebrake: this._digital(c.ebrake, gp, held) ? 1 : 0,
       shiftUp: this._digital(c.shiftUp, gp, held),
       shiftDown: this._digital(c.shiftDown, gp, held),
-      gear: this._gear,
+      gear: null,
       reset: this._digital(c.reset, gp, held),
     };
   }
@@ -106,28 +119,20 @@ export class CustomController {
     return r - l;
   }
 
-  // Latch the H-gate on the rising edge of any gate binding (a button box has no gate that "stays put",
-  // so like the keyboard we remember the last selection). Neutral -> 0, reverse -> -1, forward[i] -> i+1.
-  _latchGears(gp, held) {
-    const g = this.cfg.gears;
-    if (!g) { this._gear = null; return; }
-    const edge = (b, gearVal) => {
-      if (!b) return;
-      const on = this._digital(b, gp, held);
-      const id = keyOf(b);
-      const was = this._heldGate.has(id);
-      if (on && !was) this._gear = gearVal;
-      if (on) this._heldGate.add(id); else this._heldGate.delete(id);
-    };
-    (g.forward || []).forEach((b, i) => edge(b, i + 1));
-    edge(g.reverse, -1);
-    edge(g.neutral, 0);
+  _shiftBindings(visit) {
+    const { controls, gears } = this.cfg;
+    visit(controls?.shiftUp, { shiftUp: true });
+    visit(controls?.shiftDown, { shiftDown: true });
+    gears?.forward?.forEach((b, i) => visit(b, { gear: i + 1 }));
+    visit(gears?.reverse, { gear: -1 });
+    visit(gears?.neutral, { gear: 0 });
   }
 
   // ---- introspection ------------------------------------------------------
   _hasAnyBinding() {
-    const c = this.cfg.controls || {};
-    return Object.values(c).some((b) => b != null);
+    const { controls, gears } = this.cfg;
+    return Object.values(controls || {}).some(Boolean) ||
+      !!(gears?.forward?.some(Boolean) || gears?.reverse || gears?.neutral);
   }
   _needsPad() {
     const c = this.cfg.controls || {};
@@ -144,6 +149,3 @@ export class CustomController {
     return false;
   }
 }
-
-// Stable identity for a binding (rising-edge bookkeeping only -- order-independent within a record).
-function keyOf(b) { return `${b.src || b.kind}:${b.index ?? b.code ?? ""}`; }

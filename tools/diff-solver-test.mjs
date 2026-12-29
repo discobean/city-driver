@@ -83,11 +83,30 @@ const E2 = (a, b, Je) => 0.5 * Jw * (a * a + b * b) + 0.5 * Je * ((a + b) / 2) *
   }
   ok("fuzz axle (40k): no-drive coasting never injects energy", bad === 0, `worst dE ${worst.toExponential(2)} J`);
 }
+// For constant applied torque, midpoint carrier speed gives exact shaft
+// work. Test both end stops, staggered axles and a nonzero flywheel.
+for (const f of [0, 0.25, 0.4, 0.5, 0.8, 1]) {
+  const cfg = { centerBias: f, centerLock: 0, centerPreload: 0,
+    frontDiffLock: 0, frontDiffPreload: 0, rearDiffLock: 0, rearDiffPreload: 0 };
+  const dl = new AwdDriveline({ wheelCount: 4, front: { wheelIndices: [0, 1] }, rear: { wheelIndices: [2, 3] } }, cfg);
+  const initial = [20, 20, 50, 50], J = [1, 1, 1.5, 1.5], T = 500;
+  const wheels = o => o.map(omega => ({ omega, contactTorque: 0 }));
+  const carrier = o => dl.axleOmega(wheels(o));
+  for (const Je of [0, 20]) {
+    const energy = o => 0.5 * (o.reduce((sum, w, i) => sum + J[i] * w ** 2, 0) + Je * carrier(o) ** 2);
+    const after = dl.stepAxles(T, wheels(initial), J, Je, [0, 0, 0, 0], h, cfg);
+    const work = T * h * (carrier(initial) + carrier(after)) / 2;
+    const gain = energy(after) - energy(initial);
+    ok(`AWD shaft work f=${f} Je=${Je}`, near(gain, work) && near(carrier(initial), f * 20 + (1 - f) * 50),
+       `KE / work = ${(gain / work).toFixed(5)}`);
+  }
+}
+
 // 9) Fuzz AWD: the full 4-wheel tree, TRUE KE incl flywheel on the 4-wheel carrier.
 {
   const dl = new AwdDriveline({ wheelCount: 4, front: { wheelIndices: [0, 1] }, rear: { wheelIndices: [2, 3] } });
   const Jw4 = [Jw, Jw, Jw, Jw];
-  const E4 = (o, Je) => 0.5 * Jw * (o[0] ** 2 + o[1] ** 2 + o[2] ** 2 + o[3] ** 2) + 0.5 * Je * ((o[0] + o[1] + o[2] + o[3]) / 4) ** 2;
+  const E4 = (o, Je, f) => 0.5 * Jw * (o[0] ** 2 + o[1] ** 2 + o[2] ** 2 + o[3] ** 2) + 0.5 * Je * ((f * (o[0] + o[1]) + (1 - f) * (o[2] + o[3])) / 2) ** 2;
   let seed = 777; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
   const L = () => (rnd() < 0.5 ? 0 : rnd()), P = () => (rnd() < 0.5 ? 0 : rnd() * 300);
   let worst = 0, bad = 0;
@@ -98,7 +117,7 @@ const E2 = (a, b, Je) => 0.5 * Jw * (a * a + b * b) + 0.5 * Je * ((a + b) / 2) *
     const cfg = { centerBias: 0.3 + 0.4 * rnd(), centerLock: L(), frontDiffLock: L(), rearDiffLock: L(), centerPreload: P(), frontDiffPreload: P(), rearDiffPreload: P() };
     const out = dl.stepAxles(0, wheels, Jw4, Je, brakes, h, cfg);
     if (out.some((x) => !Number.isFinite(x))) { bad++; continue; }
-    const dE = E4(out, Je) - E4(om, Je);
+    const dE = E4(out, Je, cfg.centerBias) - E4(om, Je, cfg.centerBias);
     worst = Math.max(worst, dE); if (dE > 1e-6) bad++;
   }
   ok("fuzz AWD (40k): no-drive coasting never injects energy", bad === 0, `worst dE ${worst.toExponential(2)} J`);
@@ -115,7 +134,7 @@ const E2 = (a, b, Je) => 0.5 * Jw * (a * a + b * b) + 0.5 * Je * ((a + b) / 2) *
   let worst = 0, bad = 0;
   for (let n = 0; n < 40000; n++) {
     const Jf = 0.8 + rnd() * 1.5, Jr = 0.8 + rnd() * 1.5, J4 = [Jf, Jf, Jr, Jr]; // staggered front/rear
-    const E4 = (o, Je) => 0.5 * (J4[0] * o[0] ** 2 + J4[1] * o[1] ** 2 + J4[2] * o[2] ** 2 + J4[3] * o[3] ** 2) + 0.5 * Je * ((o[0] + o[1] + o[2] + o[3]) / 4) ** 2;
+    const E4 = (o, Je, f) => 0.5 * (J4[0] * o[0] ** 2 + J4[1] * o[1] ** 2 + J4[2] * o[2] ** 2 + J4[3] * o[3] ** 2) + 0.5 * Je * ((f * (o[0] + o[1]) + (1 - f) * (o[2] + o[3])) / 2) ** 2;
     const om = [0, 1, 2, 3].map(() => (rnd() - 0.5) * 100), Je = rnd() * 40, Te = (rnd() - 0.5) * 3000;
     const wheels = om.map((o) => ({ omega: o, contactTorque: (rnd() - 0.5) * 2000 })); // arbitrary contact
     const cfg = { centerBias: 0.3 + 0.4 * rnd(), centerLock: L(), frontDiffLock: L(), rearDiffLock: L(), centerPreload: P(), frontDiffPreload: P(), rearDiffPreload: P() };
@@ -123,7 +142,7 @@ const E2 = (a, b, Je) => 0.5 * Jw * (a * a + b * b) + 0.5 * Je * ((a + b) / 2) *
     const brakes = [0, 1, 2, 3].map(() => (rnd() < 0.5 ? 0 : rnd() * 3000));
     const out = dl.stepAxles(Te, wheels, J4, Je, brakes, h, cfg);                 // + stage 2 (brakes)
     if (out.some((x) => !Number.isFinite(x))) { bad++; continue; }
-    const dE = E4(out, Je) - E4(noBrake, Je); // brake stage alone must not add energy
+    const dE = E4(out, Je, cfg.centerBias) - E4(noBrake, Je, cfg.centerBias); // brake stage alone must not add energy
     worst = Math.max(worst, dE); if (dE > 1e-6) bad++;
   }
   ok("brake stage dissipates (arbitrary drive/contact/lock/bias/staggered)", bad === 0, `worst dE ${worst.toExponential(2)} J`);

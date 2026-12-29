@@ -66,7 +66,10 @@ export class TractionControl extends Aid {
     const amt = s.cfg.tcAmount;
     if (amt <= 0 || s.throttle <= 0) return;
     let spin = 0; // worst wheelspin among the driven wheels
-    for (const w of s.wheels) if (w.driven && w.slipRatio > spin) spin = w.slipRatio;
+    // Drive slip is relative to requested torque direction, including a
+    // launch from rest (when the ground velocity has no sign yet).
+    const drive = s.reverse ? -1 : 1;
+    for (const w of s.wheels) if (w.driven) spin = Math.max(spin, drive * w.slipRatio);
     const targetSlip = 0.3 - 0.24 * amt; // 0.30 gentle .. 0.06 aggressive
     if (spin > targetSlip) {
       const cut = Math.min(1, (spin - targetSlip) * 5);
@@ -93,7 +96,10 @@ export class AntilockBrakes extends Aid {
     if (amt <= 0 || s.brake <= 0) return; // only the SERVICE brake; nothing to ease if not braking
     const targetLock = -(0.28 - 0.2 * amt); // -0.28 gentle .. -0.08 aggressive (slipRatio)
     for (let i = 0; i < s.wheels.length; i++) {
-      const slip = s.wheels[i].slipRatio;
+      // Lock is relative to actual travel, even while coasting in neutral
+      // or rolling against the selected gear on a slope.
+      const w = s.wheels[i];
+      const slip = w.slipRatio * Math.sign(w.groundSpeed ?? s.vLong);
       if (slip < targetLock) {
         const cut = Math.min(1, (targetLock - slip) * 5);
         cmd.brakeScale[i] *= 1 - cut;
@@ -159,9 +165,10 @@ export class StabilityControl extends Aid {
     // Oversteer (tail out, yawing past the reference in the turn direction) vs
     // understeer (nose won't tuck). Brake the OUTER FRONT to curb oversteer, the
     // INNER REAR to curb understeer. (+steer/+yaw/+py = LEFT; FL0 FR1 RL2 RR3.)
-    const turningLeft = ref > 0 || (ref === 0 && s.yawRate > 0);
+    // Countersteer can oppose the actual spin. Counter excess yaw on the outer
+    // front of the current rotation. For a yaw deficit follow the requested turn.
     const oversteer = Math.sign(yawErr) === Math.sign(s.yawRate) && Math.abs(s.yawRate) > Math.abs(ref);
-    const wheel = oversteer ? (turningLeft ? FR : FL) : (turningLeft ? RL : RR);
+    const wheel = oversteer ? (s.yawRate > 0 ? FR : FL) : (ref > 0 ? RL : RR);
 
     // Corrective yaw moment, sized off real yaw inertia and the % knob. (The handbrake
     // stand-down is already folded into `demand` above, so it covers this too.)
