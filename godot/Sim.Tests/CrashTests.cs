@@ -8,7 +8,7 @@ namespace CityDriver.Sim.Tests;
 static class CrashTests
 {
     const double Tick = 1 / 125.0;
-    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34"];
+    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34", "gwagon"];
     static readonly ProvingGround Ground = new();
 
     static Vehicle Car(string name = "mustang_gt", ITerrain? terrain = null)
@@ -159,7 +159,7 @@ static class CrashTests
                     Check.That(nose < 29.7 + 0.1 && back > -0.4 * speed, $"{name} at {speed} m/s: nose reached {nose:F2} m, bounced at {back:F1} m/s");
                     if (name == "mustang_gt") results.Add($"{speed * 3.6:F0} km/h bounces back at {-back * 3.6:F0}");
                 }
-            return "all five cars; the Mustang at " + string.Join(", ", results);
+            return "every car; the Mustang at " + string.Join(", ", results);
         });
         Check.Test("crash: a glancing wall turns the car and lets it carry on", () =>
         {
@@ -183,7 +183,7 @@ static class CrashTests
                 Check.That(Math.Abs(car.Body.Origin.Z - 0.12) < 0.01 && car.Body.X is > 25 and < 45, $"{name} ended at {car.Body.X:F1} m, {car.Body.Origin.Z:F3} m high");
                 results.Add($"{hardest / 1000:F0}");
             }
-            return $"at 22 km/h all five cars, hardest hits {string.Join(", ", results)} kN";
+            return $"at 22 km/h every car, hardest hits {string.Join(", ", results)} kN";
         });
         Check.Test("crash: sliding sideways into a kerb can trip the car over", () =>
         {
@@ -210,16 +210,16 @@ static class CrashTests
                 Drive(car, 5, new(Throttle: 0.5, Steer: 1), () => most = Math.Max(most, Tilt(car)));
                 Check.That(most < 15, $"{name} leaned {most:F0} deg");
             }
-            return "all five cars at 108 km/h";
+            return "every car at 108 km/h";
         });
         Check.Test("crash: random driving among the walls and ramps stays finite", () =>
         {
             int flips = 0;
             double fastest = 0;
-            Parallel.For(0, 10, seed =>
+            Parallel.For(0, 12, seed =>
             {
                 var random = new Random(seed);
-                var car = Car(Cars[seed % 5], Ground);
+                var car = Car(Cars[seed % 6], Ground);
                 void Start() => car.Place(random.NextDouble() * 500, random.NextDouble() * 70 - 35, random.NextDouble() * 6.3, random.NextDouble() * 40);
                 Start();
                 for (int i = 0; i < 300; i++)
@@ -231,7 +231,7 @@ static class CrashTests
                     if (car.Overturned) { Interlocked.Increment(ref flips); Start(); }
                 }
             });
-            return $"600 s, overturned {flips} times, fastest spin {fastest:F0} rad/s";
+            return $"720 s, overturned {flips} times, fastest spin {fastest:F0} rad/s";
         });
         Check.Test("3D: speed of the simulation among the walls", () =>
         {

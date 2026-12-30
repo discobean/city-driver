@@ -8,7 +8,7 @@ namespace CityDriver.Sim.Tests;
 static class GroundTests
 {
     const double Tick = 1 / 125.0;
-    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34"];
+    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34", "gwagon"];
     static readonly ProvingGround Ground = new();
 
     static Vehicle Car(string name = "mustang_gt", ITerrain? terrain = null)
@@ -115,7 +115,7 @@ static class GroundTests
                     Drive(car, 160 / speed, new(Throttle: 0.15), () => worst = Math.Max(worst, car.Wheels.Max(w => w.Contact.Load)));
                     Check.That(!car.Overturned && car.Body.X > 180 && Math.Abs(car.Body.Y - 14) < 3, $"{name} at {speed} m/s: crashed {car.Overturned}, at {car.Body.X:F0}, {car.Body.Y:F1}");
                 }
-            return $"all five cars, hardest hit {worst / 1000:F0} kN on one wheel";
+            return $"every car, hardest hit {worst / 1000:F0} kN on one wheel";
         });
         Check.Test("ground: the banked ring lets a car corner with less steering", () =>
         {
@@ -146,7 +146,7 @@ static class GroundTests
         Check.Test("ground: random driving in the hills stays finite", () =>
         {
             int crashes = 0;
-            Parallel.For(0, 5, seed =>
+            Parallel.For(0, 6, seed =>
             {
                 var random = new Random(seed);
                 var car = Car(Cars[seed]);
@@ -158,7 +158,7 @@ static class GroundTests
                     if (car.Overturned) { Interlocked.Increment(ref crashes); Place(car, 200, -250, random.NextDouble() * 6, 10); }
                 }
             });
-            return $"600 s, {crashes} crashes";
+            return $"720 s, {crashes} crashes";
         });
     }
 

@@ -5,7 +5,7 @@
 
 namespace revforge {
 
-inline constexpr int kMaxGears = 8;
+inline constexpr int kMaxGears = 9;  // City Driver: 8 in Revforge
 
 /** Comment les rapports s'engagent. L'ordre compte : la position est la valeur envoyée par le site. */
 enum class GearboxKind {

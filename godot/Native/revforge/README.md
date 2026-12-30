@@ -6,6 +6,7 @@ Copied from https://github.com/Wasabules/revforge at commit a463a7ac01339c89c8a1
 
 Our changes, inactive unless asked for:
 
+- `kMaxGears` is 9 instead of 8, for nine-speed automatics.
 - `naturalBmepBar` (engine setting): the mean pressure on the pistons at peak torque. Revforge estimates it from
   the redline; setting it lets a car reach its published torque.
 - `DrivingModel::setEngageRollingBack`: how fast a car may roll back and still get a gear from neutral. Revforge
