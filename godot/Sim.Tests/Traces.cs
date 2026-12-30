@@ -40,7 +40,7 @@ static class Traces
         var car = OriginalMustang();
         if (scenario.GetProperty("terrain").GetString() == "slope") car.Terrain = new Slope();
         double drop = scenario.GetProperty("drop").GetDouble();
-        if (drop > 0) car.Chassis.Lift(drop);
+        if (drop > 0) car.Lift(drop);
         var frames = scenario.GetProperty("frames");
         double position = 0, speed = 0, heading = 0, travelled = 0;
         int tick = 0;
@@ -55,7 +55,7 @@ static class Traces
                 var f = frames[tick / every];
                 position = Math.Max(position, SimMath.Hypot(car.Body.X - f[0].GetDouble(), car.Body.Y - f[1].GetDouble()));
                 heading = Math.Max(heading, Math.Abs(car.Body.Heading - f[2].GetDouble()));
-                speed = Math.Max(speed, SimMath.Hypot(car.Body.VelocityX - f[3].GetDouble(), car.Body.VelocityY - f[4].GetDouble()));
+                speed = Math.Max(speed, SimMath.Hypot(car.Body.Velocity.X - f[3].GetDouble(), car.Body.Velocity.Y - f[4].GetDouble()));
             }
         }
         string result = $"within {position:F2} m over {travelled:F0} m, {speed:F2} m/s, {heading * 57.3:F2} deg";

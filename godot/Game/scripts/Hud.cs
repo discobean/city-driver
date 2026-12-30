@@ -41,7 +41,7 @@ public partial class Hud : CanvasLayer
             $"{Names[w.Index]}: {w.Contact.Load / 1000:F1} kN, {(w.Contact.Load <= 0 ? "in the air" : w.Contact.Sliding ? "sliding" : $"{w.Contact.Saturation * 100:F0}% of peak slip")}"));
         _engine.Text = $"{Car.CarName}, {(Garage.Manual ? "manual" : "automatic")}\n{Engine(v.Drivetrain)}";
         bool cranking = v.Drivetrain is RevforgeDrivetrain { Gauges.Cranking: true };
-        _message.Text = v.Chassis.Crashed ? "Crashed. Press R to reset." : v.Drivetrain.Running || cranking ? "" : "Engine stalled. Press I to start.";
+        _message.Text = v.Overturned ? "Overturned. Press R to reset." : v.Drivetrain.Running || cranking ? "" : "Engine stalled. Press I to start.";
     }
 
     static string Engine(IDrivetrain drivetrain)

@@ -3,7 +3,7 @@
   "body": {
     "mass": 1560, "cgHeight": 0.5, "dynamicIndex": 0.85,
     "cgToFrontAxle": 1.173, "cgToRearAxle": 1.492, "cgToFrontBumper": 2.12, "cgToRearBumper": 2.48,
-    "frontTrack": 1.48, "rearTrack": 1.49, "width": 1.786
+    "frontTrack": 1.48, "rearTrack": 1.49, "width": 1.786, "height": 1.36, "clearance": 0.135
   },
   // RB26DETT. The pressure setting gives the published 392 Nm; the 206 kW published with it was a polite
   // fiction among Japanese makers, and this makes more. The rear wheels drive, and a clutch passes torque

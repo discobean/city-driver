@@ -1,4 +1,4 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene load_steps=11 format=3]
 
 [ext_resource type="Script" path="res://scripts/CarNode.cs" id="1"]
 [ext_resource type="Script" path="res://scripts/ChaseCamera.cs" id="2"]
@@ -8,13 +8,6 @@
 [ext_resource type="Shader" path="res://ground.gdshader" id="6"]
 [ext_resource type="Script" path="res://scripts/CarSound.cs" id="7"]
 [ext_resource type="Script" path="res://scripts/Garage.cs" id="8"]
-
-[sub_resource type="ShaderMaterial" id="ground_material"]
-shader = ExtResource("6")
-
-[sub_resource type="PlaneMesh" id="ground_mesh"]
-material = SubResource("ground_material")
-size = Vector2(3000, 3000)
 
 [sub_resource type="ProceduralSkyMaterial" id="sky_material"]
 sky_horizon_color = Color(0.66, 0.72, 0.78, 1)
@@ -41,16 +34,16 @@ environment = SubResource("environment")
 [node name="Sun" type="DirectionalLight3D" parent="."]
 rotation_degrees = Vector3(-52, 38, 0)
 shadow_enabled = true
-directional_shadow_max_distance = 60.0
-
-[node name="Ground" type="MeshInstance3D" parent="." node_paths=PackedStringArray("Car")]
-mesh = SubResource("ground_mesh")
-script = ExtResource("5")
-Car = NodePath("../Car")
+directional_shadow_max_distance = 90.0
 
 [node name="Car" type="Node3D" parent="."]
 script = ExtResource("1")
 CarFile = "res://cars/mustang_gt.json"
+
+[node name="Ground" type="Node3D" parent="." node_paths=PackedStringArray("Car")]
+script = ExtResource("5")
+Car = NodePath("../Car")
+Shader = ExtResource("6")
 
 [node name="SkidMarks" type="Node3D" parent="." node_paths=PackedStringArray("Car")]
 script = ExtResource("3")

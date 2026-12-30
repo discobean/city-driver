@@ -163,7 +163,7 @@ static class RevforgeTests
                 {
                     Controls c = new(random.Next(2), random.Next(4) == 0 ? 1 : 0, random.Next(3) - 1, random.Next(6) == 0 ? 1 : 0, random.Next(20) == 0, random.Next(20) == 0);
                     Drive(car, 0.2, c);
-                    Check.That(double.IsFinite(car.Body.X + car.Body.Heading + d.EngineRpm + car.Chassis.Roll) && car.Body.Speed < 90, $"seed {seed}, input {i}: speed {car.Body.Speed}, {d.EngineRpm} rpm");
+                    Check.That(double.IsFinite(car.Body.X + car.Body.Heading + d.EngineRpm + car.Body.Roll) && car.Body.Speed < 90, $"seed {seed}, input {i}: speed {car.Body.Speed}, {d.EngineRpm} rpm");
                     if (!d.Running && !d.Gauges.Cranking) { Interlocked.Increment(ref stalls); d.Start(); }
                 }
             });
@@ -214,7 +214,7 @@ static class RevforgeTests
         Check.That(car.Body.Speed < 0.03 && d.Running && !d.Gauges.GearboxBroken, $"after stopping: {car.Body.Speed} m/s, running {d.Running}, gearbox broken {d.Gauges.GearboxBroken}");
         // A steady corner, then a slide.
         Drive(car, 4, new(Throttle: 0.5)); Drive(car, 3, new(Throttle: 0.3, Steer: 0.3)); Drive(car, 3, new(Throttle: 1, Steer: 1));
-        Check.That(!car.Chassis.Crashed && double.IsFinite(car.Body.X), "crashed in a corner");
+        Check.That(!car.Overturned && double.IsFinite(car.Body.X), "crashed in a corner");
         double hand = 0;
         car.Reset();
         Drive(car, 3, new(Brake: 1));

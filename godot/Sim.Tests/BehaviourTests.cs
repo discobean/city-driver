@@ -66,8 +66,7 @@ static class BehaviourTests
         Check.Test("coasts to a complete stop", () =>
         {
             var car = InNeutral();
-            car.Body.VelocityX = 5;
-            foreach (var w in car.Wheels) w.Omega = 5 / w.Tyre.Radius;
+            car.Push(5);
             Drive(car, 5, new());
             double v = car.Body.Forward;
             Drive(car, 1, new());
@@ -155,12 +154,12 @@ static class BehaviourTests
         {
             var car = InNeutral();
             Drive(car, 1, new(Brake: 1));
-            double rest = car.Chassis.Heave;
-            car.Chassis.Lift(1);
+            double rest = car.Body.Origin.Z;
+            car.Lift(1);
             double peak = 0;
             Drive(car, 5, new(Brake: 1), () => peak = Math.Max(peak, car.Wheels.Sum(w => w.Contact.Load)));
-            Check.Near(car.Chassis.Heave, rest, 0, 1e-4, "ride height");
-            Check.That(!car.Chassis.Crashed, "reported a crash");
+            Check.Near(car.Body.Origin.Z, rest, 0, 1e-4, "ride height");
+            Check.That(!car.Overturned, "reported a crash");
             Check.Near(car.Wheels.Sum(w => w.Contact.Load), 1720 * Gravity, 1e-3, 0, "weight on tyres");
             return $"peak load {peak / (1720 * Gravity):F1} times the car's weight";
         });
@@ -180,10 +179,10 @@ static class BehaviourTests
             {
                 Controls c = new(random.Next(2), random.Next(4) == 0 ? 1 : 0, random.Next(3) - 1, random.Next(6) == 0 ? 1 : 0, random.Next(20) == 0, random.Next(20) == 0);
                 Drive(car, 0.2, c);
-                Check.That(double.IsFinite(car.Body.X + car.Body.Heading + car.Drivetrain.EngineRpm / ToRpm + car.Chassis.Roll), $"not finite after {i} inputs");
+                Check.That(double.IsFinite(car.Body.X + car.Body.Heading + car.Drivetrain.EngineRpm / ToRpm + car.Body.Roll), $"not finite after {i} inputs");
                 Check.That(car.Body.Speed < 90, $"impossible speed {car.Body.Speed}");
             }
-            return $"600 s, engine running {car.Drivetrain.Running}, crashed {car.Chassis.Crashed}";
+            return $"600 s, engine running {car.Drivetrain.Running}, crashed {car.Overturned}";
         });
         Check.Test("speed of the simulation", () =>
         {

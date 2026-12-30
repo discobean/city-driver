@@ -20,9 +20,12 @@ public sealed class TyreContact(Tyre tyre)
 {
     readonly double[] _strips = new double[Tyre.Strips];
     double _stretchLong, _stretchLat; // carcass deflection, m
+    double _forward, _sideways;       // hub speed, m/s
     double _rollDirection;            // -1..1, which end of the patch fresh rubber enters
 
     public double Load { get; private set; }
+    /// <summary>Lean relative to the road, rad. Positive raises the axle's left end.</summary>
+    public double Camber { get; private set; }
     /// <summary>How far the road has pulled the contact patch forward and left of the rim, m.</summary>
     public (double Forward, double Left) PatchShift => (_stretchLong, -_stretchLat);
     public TyreShape Shape { get; private set; } = new(tyre.Radius, tyre.Radius, 0, 0);
@@ -53,6 +56,8 @@ public sealed class TyreContact(Tyre tyre)
     public void Update(in ContactInput c, double h)
     {
         Load = c.Load;
+        Camber = c.Camber;
+        (_forward, _sideways) = (c.Forward, c.Sideways);
         Shape = tyre.ShapeAt(c.Load > Tyre.MinLoad ? c.Drop : 0);
         if (tyre.ResponseAt(c.Load, Shape) is not { } t) { Release(); return; }
 
@@ -121,8 +126,8 @@ public sealed class TyreContact(Tyre tyre)
     }
 
     /// <summary>Works out rubber wear once the wheel's new speed is known.</summary>
-    public void UpdateWear(double forward, double sideways, double omega) =>
-        SlidePower = Sliding ? Hypot(ForceLong, ForceLat) * Hypot(omega * Shape.RollingRadius - forward, sideways) : 0;
+    public void UpdateWear(double omega) =>
+        SlidePower = Sliding ? Hypot(ForceLong, ForceLat) * Hypot(omega * Shape.RollingRadius - _forward, _sideways) : 0;
 
     void Release()
     {

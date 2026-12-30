@@ -23,21 +23,26 @@ public partial class WheelNode : Node3D
         AddChild(_rim);
     }
 
-    double Lean => _wheel.Tyre.Spec.StaticCamber * (_wheel.IsLeft ? 1 : -1) - _wheel.Tyre.Spec.CamberGain * _vehicle.Chassis.Roll;
-
     public void Pose()
     {
-        // Positive lean tips the axle's left end up, which is the same sense as body roll.
-        Transform = new(Axes.Attitude(_wheel.SteerAngle, Lean, 0), Axes.ToGodot(_wheel.X, _wheel.Y, _vehicle.Chassis.HubHeight(_wheel.Index)));
+        // The tyre is drawn standing on its patch of ground, with the rim turning inside it.
+        var body = _vehicle.Body;
+        _wheel.Face(body);
+        Vec3 axle = _wheel.Axle, up = (_wheel.Upright ? _wheel.Patch.Normal : body.AxisUp).Without(axle).Normalized, forward = axle.Cross(up);
+        var inside = body.ToCarDirection;
+        Transform = new(Axes.Facing(inside(forward), inside(up)), Axes.ToGodot(_wheel.Hub));
         _spin = Mathf.PosMod(_spin + _wheel.Omega / Engine.PhysicsTicksPerSecond, Mathf.Tau);
-        _rim.Basis = new Basis(Vector3.Right, (float)-_spin);
+        // Measured from the body, or it would jump when the ground tilts.
+        var mark = body.AxisUp.Without(axle).Normalized;
+        double tilt = Math.Atan2(mark.Dot(forward), mark.Dot(up));
+        _rim.Basis = new Basis(Vector3.Right, (float)-(_spin + tilt));
     }
 
     public override void _Process(double delta)
     {
-        var (x, y) = _vehicle.Body.ToWorld(_wheel.X, _wheel.Y);
-        double clearance = _vehicle.Chassis.HubHeight(_wheel.Index) - _vehicle.Terrain.Sample(x, y).Height;
-        _tyre.Deform((float)clearance, (float)Lean, _wheel.Contact.PatchShift);
+        var patch = _wheel.Patch;
+        double clearance = _wheel.Upright && _wheel.Contact.Load > 0 ? (_vehicle.Body.ToWorld(_wheel.Hub) - patch.Point).Dot(patch.Normal) : 1;
+        _tyre.Deform((float)clearance, (float)_wheel.Contact.Camber, _wheel.Contact.PatchShift);
     }
 
     static Node3D BuildRim(float radius, float width, int outside)

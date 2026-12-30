@@ -771,7 +771,7 @@ void DrivingModel::autoGear(bool wantsToMove) {
         }
         if (gear_ == 0) {
             const double toward = reverse ? -carMs_ : carMs_;
-            if (!wantsToMove || toward < -kReverseEngageMs) return;
+            if (!wantsToMove || toward < -engageRollingBackMs_) return;
             if (reverse) {
                 beginShift(-1);
                 return;
@@ -2105,7 +2105,9 @@ double DrivingModel::freeShafts() {
                 locked_ = clutch_ > 0.5;
             } else {
                 omega_ = std::max(engineNext, 0.0);
-                inputOmega_ = std::max(inputNext, 0.0);
+                // City Driver: rolling back on a hill, the cone has to turn the input shaft backwards to match the gear.
+                const bool backwards = wheels_ && engageRollingBackMs_ > kReverseEngageMs && step_ == ShiftStep::Sync && pendingGear_ > 0;
+                inputOmega_ = std::max(inputNext, backwards ? std::min(wheelOmega_ * ratio(pendingGear_), 0.0) : 0.0);
             }
             clutchSlipKw_ = std::fabs(difference * transmitted) / 1000.0;
         }

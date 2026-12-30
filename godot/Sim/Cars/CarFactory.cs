@@ -65,9 +65,9 @@ public static class CarFactory
         ["front-wheel-drive"] = (s, w) => new SingleAxleDriveline(w[0], w[1], Read<DifferentialSpec>(s)),
     };
 
-    public static readonly Dictionary<string, Func<JsonElement, BodySpec, IReadOnlyList<Wheel>, IChassis>> Suspensions = new()
+    public static readonly Dictionary<string, Func<JsonElement, BodySpec, IReadOnlyList<Wheel>, ISuspension>> Suspensions = new()
     {
-        ["quarter-car"] = (s, body, w) => new QuarterCarChassis(Read<SuspensionSpec>(s), body, w),
+        ["quarter-car"] = (s, body, w) => new IndependentSuspension(Read<SuspensionSpec>(s), body, w),
     };
 
     public static Vehicle Build(CarSpec car)

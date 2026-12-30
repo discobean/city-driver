@@ -3,7 +3,7 @@
   "body": {
     "mass": 1720, "cgHeight": 0.5, "dynamicIndex": 0.88,
     "cgToFrontAxle": 1.278, "cgToRearAxle": 1.442, "cgToFrontBumper": 2.14, "cgToRearBumper": 2.65,
-    "frontTrack": 1.582, "rearTrack": 1.648, "width": 1.916
+    "frontTrack": 1.582, "rearTrack": 1.648, "width": 1.916, "height": 1.38, "clearance": 0.137
   },
   // Revforge (Native/revforge). 13.76 bar is what the published 542 Nm needs from 4951 cc.
   "drivetrain": {

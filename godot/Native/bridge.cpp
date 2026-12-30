@@ -100,6 +100,7 @@ API int cd_preset(int index, char* id, char* name, int size) {
 API int cd_attach(RevCar* c, const double* inertia, double radius) {
     c->car.setWheelLink(WheelLink::Torque);
     c->car.setDriver(Driver::ExternalWheels);
+    c->car.model().setEngageRollingBack(3.0);
     DrivelineSpec spec = c->car.model().driveline();
     for (int i = 0; i < kWheels; ++i) spec.inertia[static_cast<std::size_t>(i)] = inertia[i];
     spec.radiusM = radius;

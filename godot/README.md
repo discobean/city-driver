@@ -16,6 +16,7 @@ godot-mono --path godot/Game --editor     # then press Play
 dotnet run --project godot/Sim.Tests -c Release
 godot-mono --path godot/Game res://tests/drive_test.tscn
 godot-mono --path godot/Game --audio-driver Dummy res://tests/cars_test.tscn -- folder     # pictures of each car
+godot-mono --path godot/Game --audio-driver Dummy res://tests/hills_test.tscn -- folder    # pictures on hills and ramps
 godot-mono --path godot/Game res://tests/sound_test.tscn     # silent, but needs an audio device
 ```
 
@@ -27,6 +28,11 @@ The selector changes direction only at a standstill. C and V switch to the next 
 Aventador, Audi S1 E2, Porsche 930 or Skyline R34. T switches between manual (E and Q
 then change gear) and automatic.
 
+The car starts on a level straight. Three jump ramps line its right side; humps and a one-sided ramp that rolls the
+car over line its left. Kerbs and walls stand further out, a banked ring lies to the left, and rolling hills surround
+it all. `Sim/Terrain/ProvingGround.cs` describes the ground, and the game draws
+exactly that.
+
 Building needs `clang++` (macOS: Xcode command line tools); `Native/build.sh` runs by itself.
 There is no Windows build yet.
 
@@ -37,10 +43,12 @@ There is no Windows build yet.
 | Part | Interface | Fitted to the Mustang |
 | --- | --- | --- |
 | Everything that turns the wheels | `IDrivetrain` | `RevforgeDrivetrain` |
-| Suspension | `IChassis` | `QuarterCarChassis` |
-| Road | `ITerrain` | `FlatTerrain` |
+| The car as a solid, free to move and turn any way | | `Body` |
+| Suspension | `ISuspension` | `IndependentSuspension` |
+| Roof, sides, floor and bumpers | | `Bodywork` |
+| Road | `ITerrain` | `ProvingGround` |
 | Tyres | | `Tyre` (shape and grip) and `TyreContact` (the moving patch) |
-| The rest | | `Steering`, `Brakes`, `Aerodynamics`, `Body` |
+| The rest | | `Steering`, `Brakes`, `Aerodynamics` |
 
 **Revforge** ([Wasabules/revforge](https://github.com/Wasabules/revforge), MIT) simulates the engine, clutch,
 gearbox and differentials in 1 ms steps, so ticks must be whole milliseconds: the game runs at 125 Hz. Our tyres
@@ -70,6 +78,9 @@ The port first matched the original to about nine digits. These were then replac
 | Gear losses added energy when the wheels drove the engine | Losses always take energy |
 
 Known simplifications of our own drivetrain: gear changes are an instant ratio change with a brief torque dip, and the
-engine's stall and restart speeds are fixed shares of idle. Rolling over is detected, not simulated.
+engine's stall and restart speeds are fixed shares of idle. 
+
+Known simplifications of the body: it is rigid and does not dent, so a crash stops it at once. Hubs slide straight up
+and down the body. Walls and kerbs do not move.
 
 `Sim.Tests/Reference` holds data recorded from the original by `record-reference.mjs`.

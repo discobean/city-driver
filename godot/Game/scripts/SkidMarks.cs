@@ -13,7 +13,7 @@ public partial class SkidMarks : Node3D
     const double FirstMark = 2, FullMark = 14;    // m/s of sliding at normal load
     const double MinDarkness = 0.12, Opacity = 0.45;
     const double Overlap = 0.5, StandingInterval = 0.1; // share of a print; s
-    const float Height = 0.004f;
+    const float Height = 0.012f;                  // clear of the drawn ground, which is only nearly the real one
 
     [Export] public CarNode Car { get; set; } = null!;
 
@@ -59,15 +59,16 @@ public partial class SkidMarks : Node3D
         foreach (var w in car.Wheels)
         {
             double slide = w.Contact.SlidePower / normalLoad;
-            if (slide < FirstMark)
+            // Only the ground takes marks, not walls or kerbs.
+            if (slide < FirstMark || Math.Abs(w.Patch.Point.Z - Car.Ground.Height(w.Patch.Point.X, w.Patch.Point.Y)) > 0.05)
             {
                 for (int i = 0; i < Tyre.Strips; i++) _trails[w.Index, i] = default;
                 continue;
             }
             double darkness = Math.Clamp((slide - FirstMark) / (FullMark - FirstMark), MinDarkness, 1);
-            double heading = car.Body.Heading + w.SteerAngle, sin = Math.Sin(heading), cos = Math.Cos(heading);
+            double heading = Math.Atan2(w.Patch.Along.Y, w.Patch.Along.X), sin = Math.Sin(heading), cos = Math.Cos(heading);
             double length = w.Contact.Shape.PatchLength, width = w.Contact.Shape.PatchWidth / Tyre.Strips;
-            var (hubX, hubY) = car.Body.ToWorld(w.X, w.Y);
+            double hubX = w.Patch.Point.X, hubY = w.Patch.Point.Y;
             for (int i = 0; i < Tyre.Strips; i++)
             {
                 ref var trail = ref _trails[w.Index, i];
@@ -107,8 +108,11 @@ public partial class SkidMarks : Node3D
         var block = _blocks[_next / BlockSize];
         int i = _next % BlockSize;
         if (i == 0) block.VisibleInstanceCount = 0;
-        var basis = Axes.Attitude(heading, 0, 0) * Basis.FromScale(new((float)width, 1, (float)length));
-        block.SetInstanceTransform(i, new(basis, Axes.ToGodot(x, y, Height)));
+        var road = Car.Ground.Sample(x, y);
+        double sin = Math.Sin(heading), cos = Math.Cos(heading);
+        double climb = -Math.Asin(road.NormalX * cos + road.NormalY * sin), bank = Math.Asin(road.NormalX * sin - road.NormalY * cos);
+        var basis = Axes.Attitude(heading, bank, climb) * Basis.FromScale(new((float)width, 1, (float)length));
+        block.SetInstanceTransform(i, new(basis, Axes.ToGodot(x, y, road.Height + Height)));
         block.SetInstanceColor(i, new(0.01f, 0.01f, 0.01f, (float)alpha));
         block.VisibleInstanceCount = i + 1;
         _next = (_next + 1) % (Blocks * BlockSize);

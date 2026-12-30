@@ -10,19 +10,30 @@ public partial class ChaseCamera : Camera3D
     [Export] public float Height { get; set; } = 2.3f;
     [Export] public float TurnRate { get; set; } = 5;
 
-    float _heading;
+    const float Clearance = 0.8f, HeightRate = 8;
+
+    float _heading, _height;
+    bool _jump = true;
 
     public override void _Ready()
     {
         PhysicsInterpolationMode = PhysicsInterpolationModeEnum.Off;
-        Car.WasReset += () => _heading = 0;
+        Car.WasReset += () => { _heading = 0; _jump = true; };
     }
 
     public override void _Process(double delta)
     {
         var car = Car.GetGlobalTransformInterpolated();
-        _heading = Mathf.LerpAngle(_heading, car.Basis.GetEuler().Y, 1 - Mathf.Exp(-TurnRate * (float)delta));
-        var behind = new Basis(Vector3.Up, _heading) * Vector3.Back;
-        LookAtFromPosition(car.Origin + behind * Distance + Vector3.Up * Height, car.Origin + Vector3.Up * 0.8f);
+        // A tumbling car has no steady direction, so follow it only while it is roughly level.
+        var facing = -car.Basis.Z;
+        if (new Vector2(facing.X, facing.Z).Length() > 0.5f && car.Basis.Y.Y > 0.2f)
+            _heading = Mathf.LerpAngle(_heading, Mathf.Atan2(-facing.X, -facing.Z), 1 - Mathf.Exp(-TurnRate * (float)delta));
+        // Rides over bumps more smoothly than the car does.
+        _height = _jump ? car.Origin.Y : Mathf.Lerp(_height, car.Origin.Y, 1 - Mathf.Exp(-HeightRate * (float)delta));
+        _jump = false;
+        var at = car.Origin with { Y = _height } + new Basis(Vector3.Up, _heading) * Vector3.Back * Distance + Vector3.Up * Height;
+        // Never inside a hill behind the car.
+        at.Y = Mathf.Max(at.Y, (float)Car.Ground.Height(-at.Z, -at.X) + Clearance);
+        LookAtFromPosition(at, car.Origin + Vector3.Up * 0.8f);
     }
 }

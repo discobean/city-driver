@@ -9,9 +9,6 @@ public sealed record AerodynamicsSpec
 /// <summary>Air drag, directly against the direction of travel.</summary>
 public sealed class Aerodynamics(AerodynamicsSpec spec)
 {
-    public (double Forward, double Left) Force(double forward, double left)
-    {
-        double k = -spec.Drag * SimMath.Hypot(forward, left);
-        return (k * forward, k * left);
-    }
+    /// <summary>In world axes, like the velocity.</summary>
+    public Vec3 Force(Vec3 velocity) => velocity * (-spec.Drag * velocity.Length);
 }

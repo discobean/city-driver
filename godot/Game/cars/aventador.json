@@ -3,7 +3,7 @@
   "body": {
     "mass": 1700, "cgHeight": 0.46, "dynamicIndex": 0.72,
     "cgToFrontAxle": 1.539, "cgToRearAxle": 1.161, "cgToFrontBumper": 2.6, "cgToRearBumper": 2.18,
-    "frontTrack": 1.72, "rearTrack": 1.68, "width": 2.03
+    "frontTrack": 1.72, "rearTrack": 1.68, "width": 2.03, "height": 1.136, "clearance": 0.125
   },
   // The pressure setting gives the published 690 Nm. All the torque goes to the rear wheels, and a clutch
   // passes some on to the front as they start to slip.

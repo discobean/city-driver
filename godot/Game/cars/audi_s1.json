@@ -3,7 +3,7 @@
   "body": {
     "mass": 1090, "cgHeight": 0.48, "dynamicIndex": 0.8,
     "cgToFrontAxle": 1.058, "cgToRearAxle": 1.146, "cgToFrontBumper": 2.08, "cgToRearBumper": 2.16,
-    "frontTrack": 1.501, "rearTrack": 1.501, "width": 1.86
+    "frontTrack": 1.501, "rearTrack": 1.501, "width": 1.86, "height": 1.34, "clearance": 0.14
   },
   // Boost is an estimate for the works car; the pressure setting then gives the 490 Nm of our figures.
   "drivetrain": {

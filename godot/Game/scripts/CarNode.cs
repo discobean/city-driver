@@ -2,6 +2,7 @@ using System.Text.Json;
 using CityDriver.Sim;
 using CityDriver.Sim.Cars;
 using CityDriver.Sim.Drivetrain;
+using CityDriver.Sim.Terrain;
 using Godot;
 
 namespace CityDriver;
@@ -14,6 +15,7 @@ public partial class CarNode : Node3D
     [Export(PropertyHint.File, "*.json")] public string CarFile { get; set; } = "";
 
     public Vehicle Vehicle { get; private set; } = null!;
+    public ProvingGround Ground { get; } = new();
     /// <summary>Raised after each physics tick.</summary>
     public event Action? Ticked;
     public event Action? WasReset;
@@ -35,6 +37,7 @@ public partial class CarNode : Node3D
         var old = Vehicle?.Drivetrain;
         _spec = CarSpec.Parse(Godot.FileAccess.GetFileAsString(file));
         Vehicle = CarFactory.Build(_spec);
+        Vehicle.Terrain = Ground;
         CarFile = file;
         foreach (var w in _wheels) w.Free();
         _wheels.Clear();
@@ -87,12 +90,21 @@ public partial class CarNode : Node3D
         WasReset?.Invoke();
     }
 
-    // This node carries position and heading; the body leans inside it and each wheel sits on the road.
+    /// <summary>Puts the car somewhere else, already moving. Heading is in radians to the left of forward, speed in m/s.</summary>
+    public void PlaceAt(double x, double y, double heading, double speed)
+    {
+        Vehicle.Reset(x, y, heading);
+        Vehicle.Push(speed);
+        Pose();
+        ResetPhysicsInterpolation();
+        WasReset?.Invoke();
+    }
+
+    // This node is the body: everything fixed to it turns with it. The wheels move on their suspension inside it.
     void Pose()
     {
         var b = Vehicle.Body;
-        Transform = new(Axes.Attitude(b.Heading, 0, 0), Axes.ToGodot(b.X, b.Y, 0));
-        _body!.Transform = new(Axes.Attitude(0, Vehicle.Chassis.Roll, Vehicle.Chassis.Pitch), Axes.ToGodot(0, 0, Vehicle.Chassis.Heave));
+        Transform = new(Axes.Facing(b.AxisForward, b.AxisUp), Axes.ToGodot(b.Origin));
         foreach (var w in _wheels) w.Pose();
     }
 }

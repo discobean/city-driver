@@ -361,6 +361,11 @@ public:
     void setSelector(Selector selector) { selector_ = selector; }
     Selector selector() const { return selector_; }
     /**
+     * City Driver: how fast (m/s) the car may roll the other way and still get a gear from neutral. At its default a car that rolls
+     * back on a hill before the gear is in never gets one.
+     */
+    void setEngageRollingBack(double speedMs) { engageRollingBackMs_ = speedMs; }
+    /**
      * Un pas de l'hôte (de 1/60 à 1/240 s en pratique), découpé en sous-pas fixes de 1 ms, appelé avant son propre pas physique : il
      * applique les forces rendues dans ce même pas. `body` : sa caisse, dont Revforge suit une copie pendant les sous-pas ;
      * `wheels` : le sol et le revêtement sous chaque roue. Voir le contrat dans docs/modele.md.
@@ -714,6 +719,7 @@ private:
     Driveline driveline_;
     bool drivelineSet_ = false;
     Selector selector_ = Selector::Drive;
+    double engageRollingBackMs_ = kReverseEngageMs;
     bool electricReverse_ = false;
     double carMs_ = 0.0;
     std::array<double, kWheels> contact_{};
