@@ -25,7 +25,7 @@ From a fresh checkout, build once first: `dotnet build godot/Game`.
 Keys: W/S throttle and brake, A/D steer, Space handbrake, E/Q selector up and down (R N D), I start,
 R reset. Arrow keys also work. Every key is all or nothing; the physics itself accepts anything between.
 The selector changes direction only at a standstill. C and V switch to the next or previous car: Mustang GT,
-Aventador, Audi S1 E2, Porsche 930, Skyline R34 or G-Wagon. T switches between manual (E and Q
+Aventador, Audi S1 E2, Porsche 930, Skyline R34, G-Wagon, Wrangler or Fiat 126p. T switches between manual (E and Q
 then change gear) and automatic.
 
 The car starts on a level straight. Three jump ramps line its right side; humps and a one-sided ramp that rolls the

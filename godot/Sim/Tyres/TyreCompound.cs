@@ -57,6 +57,7 @@ public sealed record TyreCompound
     {
         ["sport"] = Identify(1.12, 0.70, 0.15, 17, 125e6, 0.55, 0.35, 135e3, 0.35),
         ["touring"] = Identify(0.95, 0.75, 0.12, 14, 87.5e6, 0.65, 0.42, 95e3, 0.35),
+        ["economy"] = Identify(0.80, 0.78, 0.10, 11, 58e6, 0.65, 0.42, 95e3, 0.35), // a narrow tyre of the 1980s
         ["slick"] = Identify(1.50, 0.60, 0.22, 22, 209.3e6, 0.42, 0.28, 180e3, 0.20),
         ["drift"] = Identify(0.95, 0.80, 0.10, 12, 84.3e6, 0.60, 0.40, 140e3, 0.30),
         ["offroad"] = Identify(0.75, 0.75, 0.08, 10, 51.9e6, 0.75, 0.50, 80e3, 0.55),
