@@ -37,7 +37,10 @@ public sealed class CombustionEngine(CombustionEngineSpec spec) : IPowerplant
     public double Omega { get; private set; } = spec.IdleRpm / ToRpm;
     public double Torque { get; private set; }
     public double Inertia => spec.Inertia;
+    public double IdleRpm => spec.IdleRpm;
     public double RedlineRpm => spec.RedlineRpm;
+    public double Throttle { get; private set; }
+    public bool Limiting => _cut;
     public bool Running { get; private set; } = true;
 
     public void Start()
@@ -47,6 +50,7 @@ public sealed class CombustionEngine(CombustionEngineSpec spec) : IPowerplant
 
     public void Update(double throttle, double h)
     {
+        Throttle = throttle;
         double rpm = Omega * ToRpm;
         if (rpm >= spec.RedlineRpm) _cut = true;
         else if (rpm < spec.RedlineRpm - spec.LimiterHysteresis) _cut = false;
@@ -103,7 +107,7 @@ public sealed class CombustionEngine(CombustionEngineSpec spec) : IPowerplant
     public void Reset()
     {
         Omega = _idle;
-        Torque = _starter = 0;
+        Torque = Throttle = _starter = 0;
         _idleThrottle = UnloadedIdle(spec);
         _cut = false;
         Running = true;

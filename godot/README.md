@@ -14,6 +14,7 @@ Game/        the Godot project: input, car, tyres, skid marks, camera
 godot-mono --path godot/Game --editor     # then press Play
 dotnet run --project godot/Sim.Tests -c Release
 godot-mono --path godot/Game res://tests/drive_test.tscn
+godot-mono --path godot/Game res://tests/sound_test.tscn
 ```
 
 From a fresh checkout, build once first: `dotnet build godot/Game`.
@@ -36,6 +37,13 @@ The selector changes direction only at a standstill. On the move, Q and E limit 
 | Tyres | | `Tyre` (shape and grip) and `TyreContact` (the moving patch) |
 | The rest | | `Steering`, `Brakes`, `Aerodynamics`, `Body` |
 
+The engine sound (`Sim/Sound`) is simulated live from the crank speed, throttle, rev limiter and ignition;
+there are no recordings. Each car's `sound` block describes its engine: firing angles, banks, header and
+exhaust pipe sizes, valve timing and so on. It is a C# port of
+[firing-order](https://github.com/Meenic/firing-order) (MIT) and reproduces the original sample for sample.
+It covers naturally aspirated four-stroke petrol engines so far, and has no starter motor sound.
+`dotnet run --project godot/Sim.Tests -c Release -- --time-sound` shows what it costs.
+
 **To add a car**, copy `Game/cars/mustang_gt.json` and set `CarFile` on the Car node.
 **To add a kind of part**, implement its interface and register its name in `CarFactory`.
 
@@ -56,4 +64,5 @@ The port first matched the original to about nine digits. These were then replac
 Known simplifications: gear changes are an instant ratio change with a brief torque dip, and the
 engine's stall and restart speeds are fixed shares of idle. Rolling over is detected, not simulated.
 
-`Sim.Tests/Reference` holds data recorded from the original by `record-reference.mjs`.
+`Sim.Tests/Reference` holds data recorded from the original by `record-reference.mjs`,
+and the engine sound data by `record-engine-sound.cpp`.

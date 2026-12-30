@@ -1,4 +1,4 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://scripts/CarNode.cs" id="1"]
 [ext_resource type="Script" path="res://scripts/ChaseCamera.cs" id="2"]
@@ -6,6 +6,7 @@
 [ext_resource type="Script" path="res://scripts/Hud.cs" id="4"]
 [ext_resource type="Script" path="res://scripts/Ground.cs" id="5"]
 [ext_resource type="Shader" path="res://ground.gdshader" id="6"]
+[ext_resource type="Script" path="res://scripts/EngineSound.cs" id="7"]
 
 [sub_resource type="ShaderMaterial" id="ground_material"]
 shader = ExtResource("6")
@@ -49,6 +50,10 @@ Car = NodePath("../Car")
 [node name="Car" type="Node3D" parent="."]
 script = ExtResource("1")
 CarFile = "res://cars/mustang_gt.json"
+
+[node name="EngineSound" type="AudioStreamPlayer" parent="." node_paths=PackedStringArray("Car")]
+script = ExtResource("7")
+Car = NodePath("../Car")
 
 [node name="SkidMarks" type="Node3D" parent="." node_paths=PackedStringArray("Car")]
 script = ExtResource("3")

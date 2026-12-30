@@ -13,6 +13,7 @@ public partial class CarNode : Node3D
     [Export(PropertyHint.File, "*.json")] public string CarFile { get; set; } = "";
 
     public Vehicle Vehicle { get; private set; } = null!;
+    public CarSpec Spec { get; private set; } = null!;
     /// <summary>Raised after each physics tick.</summary>
     public event Action? Ticked;
     public event Action? WasReset;
@@ -22,7 +23,7 @@ public partial class CarNode : Node3D
 
     public override void _Ready()
     {
-        var spec = CarSpec.Parse(Godot.FileAccess.GetFileAsString(CarFile));
+        var spec = Spec = CarSpec.Parse(Godot.FileAccess.GetFileAsString(CarFile));
         Vehicle = CarFactory.Build(spec);
         var visual = spec.Visual.Deserialize<VisualSpec>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
 

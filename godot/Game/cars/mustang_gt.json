@@ -23,5 +23,22 @@
   "aerodynamics": { "drag": 0.42 },
   "frontTyres": { "compound": "sport", "size": "255/40R19 98", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
   "rearTyres": { "compound": "sport", "size": "275/40R19 104", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
+  // 5.0 "Coyote": firing order 1-5-4-8-6-3-7-2, cylinders 1-4 on one bank and 5-8 on the other.
+  // Bore, stroke and rods are the real engine's; pipe sizes and valve timing are estimates.
+  "sound": {
+    "litres": 4.95, "boreStroke": 0.995, "compression": 11, "rodRatio": 1.626,
+    "cylinders": [
+      { "fireDegrees": 0, "bank": 0, "headerLength": 0.44 }, { "fireDegrees": 90, "bank": 1, "headerLength": 0.47 },
+      { "fireDegrees": 180, "bank": 0, "headerLength": 0.36 }, { "fireDegrees": 270, "bank": 1, "headerLength": 0.35 },
+      { "fireDegrees": 360, "bank": 1, "headerLength": 0.42 }, { "fireDegrees": 450, "bank": 0, "headerLength": 0.38 },
+      { "fireDegrees": 540, "bank": 1, "headerLength": 0.37 }, { "fireDegrees": 630, "bank": 0, "headerLength": 0.41 }
+    ],
+    "exhaustOpens": 118, "exhaustCloses": 382, "intakeOpens": 340, "intakeCloses": 598, "burnVariation": 0.05,
+    "headerDiameter": 0.042, "crossoverAfter": 0, "crossoverMix": 0.45, "crackle": 0.2, "rasp": 0.9, "intakeLevel": 0.3,
+    "exhaust": [
+      { "length": 1.3, "diameter": 0.066, "lossHz": 8000, "gain": 0.97 }, { "length": 1.0, "diameter": 0.063, "lossHz": 7000, "gain": 0.97 },
+      { "length": 0.45, "diameter": 0.15, "lossHz": 2600, "gain": 0.93 }, { "length": 0.6, "diameter": 0.063, "lossHz": 7000, "gain": 0.97 }
+    ]
+  },
   "visual": { "model": "res://models/mustang_gt.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 0.986, "forwardOffset": -0.151 }
 }

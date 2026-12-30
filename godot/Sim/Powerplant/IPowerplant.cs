@@ -12,7 +12,12 @@ public interface IPowerplant
     double Torque { get; }
     /// <summary>Rotating inertia at the crank, kg m^2.</summary>
     double Inertia { get; }
+    double IdleRpm { get; }
     double RedlineRpm { get; }
+    /// <summary>What the driver asks for, 0 to 1.</summary>
+    double Throttle { get; }
+    /// <summary>The rev limiter is holding power back.</summary>
+    bool Limiting { get; }
     bool Running { get; }
 
     void Update(double throttle, double h);

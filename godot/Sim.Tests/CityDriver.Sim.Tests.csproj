@@ -9,7 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Sim/CityDriver.Sim.csproj" />
-    <None Include="Reference/*.json" CopyToOutputDirectory="PreserveNewest" LinkBase="Reference" />
+    <None Include="Reference/*.json;Reference/*.bin" CopyToOutputDirectory="PreserveNewest" LinkBase="Reference" />
     <None Include="../Game/cars/*.json" CopyToOutputDirectory="PreserveNewest" LinkBase="cars" />
   </ItemGroup>
 </Project>

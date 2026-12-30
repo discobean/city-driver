@@ -2,6 +2,7 @@ using System.Text.Json;
 using CityDriver.Sim.Chassis;
 using CityDriver.Sim.Driveline;
 using CityDriver.Sim.Powerplant;
+using CityDriver.Sim.Sound;
 using CityDriver.Sim.Transmission;
 using CityDriver.Sim.Tyres;
 
@@ -24,6 +25,8 @@ public sealed record CarSpec
     public required AerodynamicsSpec Aerodynamics { get; init; }
     public required TyreSpec FrontTyres { get; init; }
     public required TyreSpec RearTyres { get; init; }
+    /// <summary>What the engine sounds like; none = silent. Idle and redline come from the powerplant.</summary>
+    public EngineSoundSpec? Sound { get; init; }
     /// <summary>Appearance settings. The physics never reads them.</summary>
     public JsonElement Visual { get; init; }
 
