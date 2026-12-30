@@ -1,5 +1,6 @@
 using CityDriver.Sim.Cars;
 using CityDriver.Sim.Terrain;
+using CityDriver.Sim.Tyres;
 using static CityDriver.Sim.SimMath;
 
 namespace CityDriver.Sim.Tests;
@@ -219,6 +220,34 @@ static class GroundTests
                 results.Add($"{name} {hardest / 1000:F0} kN");
             }
             return "hardest hit with solid axles at " + string.Join(", ", results);
+        });
+        Check.Test("tyres: sidewalls bend only as far as the force on them, in a full slide", () =>
+        {
+            var results = new List<string>();
+            foreach (string name in Cars)
+            {
+                var car = Car(name, new FlatTerrain());
+                car.Place(0, 0, 0, 20);
+                double side = 0, along = 0;
+                void Watch()
+                {
+                    foreach (var w in car.Wheels)
+                    {
+                        var (forward, left) = w.Contact.PatchShift;
+                        Check.Near(left * w.Tyre.LateralStiffness, w.Contact.ForceLat, 0, 1e-6, "sideways bend times stiffness");
+                        side = Math.Max(side, Math.Abs(left) / w.Tyre.SidewallHeight);
+                        along = Math.Max(along, Math.Abs(forward) / w.Tyre.SidewallHeight);
+                    }
+                }
+                Drive(car, 2, new(Throttle: 0.4, Steer: 1), Watch);
+                Drive(car, 1.5, new(Brake: 1), Watch);
+                Check.That(side < 0.7 && along < 0.4, $"{name}: {side:P0} of the sidewall's height sideways, {along:P0} lengthways");
+                results.Add($"{name} {side * car.Wheels[0].Tyre.SidewallHeight * 1000:F0} mm");
+            }
+            Tyre Made(double pressure, double rated) => new(new() { Compound = "offroad", Size = "315/70R17 113", RollingResistance = 0.018, Pressure = pressure, RatedPressure = rated });
+            Check.That(Made(230e3, 350e3).LateralStiffness > Made(230e3, 250e3).LateralStiffness, "a stronger casing is no stiffer");
+            Check.That(Made(120e3, 350e3).LateralStiffness < 0.75 * Made(230e3, 350e3).LateralStiffness, "letting air out does not soften it");
+            return string.Join(", ", results);
         });
         Check.Test("ground: humps at 40 and 70 km/h", () =>
         {

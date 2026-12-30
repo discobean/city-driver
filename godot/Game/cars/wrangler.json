@@ -25,7 +25,7 @@
   "brakes": { "maxTorque": 10500, "frontBias": 0.6, "handbrakeTorque": 6500 },
   "aerodynamics": { "drag": 0.9 },
   // Sold as 35 inch tyres.
-  "frontTyres": { "compound": "offroad", "size": "315/70R17 113", "rollingResistance": 0.018, "rollingResistancePerSpeed": 0.000095 },
-  "rearTyres": { "compound": "offroad", "size": "315/70R17 113", "rollingResistance": 0.018, "rollingResistancePerSpeed": 0.000095 },
+  "frontTyres": { "compound": "offroad", "size": "315/70R17 113", "ratedPressure": 350000, "rollingResistance": 0.018, "rollingResistancePerSpeed": 0.000095 },
+  "rearTyres": { "compound": "offroad", "size": "315/70R17 113", "ratedPressure": 350000, "rollingResistance": 0.018, "rollingResistancePerSpeed": 0.000095 },
   "visual": { "model": "res://models/wrangler.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 1.0, "forwardOffset": -0.09 }
 }

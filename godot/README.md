@@ -68,6 +68,9 @@ lean without stiffening the ride. Leave one out, or set it to 0, for no bar at t
 `mass` in kg, `springSpacing` between its left and right springs in m, and optionally `rollCentre`, the height of its
 links above the axle in m. Leave one out for independent suspension at that end. The G-Wagon has one at the rear, the Wrangler at both ends.
 
+**Tyres** take their sidewall stiffness from their size, `pressure` and `ratedPressure`, how strongly they are built:
+250 kPa for a car tyre (the default), 290 for extra load, 350 for a light truck's.
+
 **To add a kind of part**, implement its interface and register its name in `CarFactory`.
 
 ## Differences from the JavaScript version

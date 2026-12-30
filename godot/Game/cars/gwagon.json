@@ -26,7 +26,7 @@
   "steering": { "maxAngle": 0.62, "rackSpeed": 2.8, "ratio": 19 },
   "brakes": { "maxTorque": 11000, "frontBias": 0.6, "handbrakeTorque": 6500 },
   "aerodynamics": { "drag": 0.943 },
-  "frontTyres": { "compound": "touring", "size": "275/50R20 116", "rollingResistance": 0.015, "rollingResistancePerSpeed": 0.000095 },
-  "rearTyres": { "compound": "touring", "size": "275/50R20 116", "rollingResistance": 0.015, "rollingResistancePerSpeed": 0.000095 },
+  "frontTyres": { "compound": "touring", "size": "275/50R20 116", "ratedPressure": 290000, "rollingResistance": 0.015, "rollingResistancePerSpeed": 0.000095 },
+  "rearTyres": { "compound": "touring", "size": "275/50R20 116", "ratedPressure": 290000, "rollingResistance": 0.015, "rollingResistancePerSpeed": 0.000095 },
   "visual": { "model": "res://models/gwagon.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 1.0, "forwardOffset": -0.087 }
 }

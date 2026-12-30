@@ -25,6 +25,7 @@ public sealed record TyreCompound
     public required double TreadStiffness { get; init; }
     /// <summary>Twisting stiffness of the belt about the vertical axis, Nm/rad.</summary>
     public required double BeltYawStiffness { get; init; }
+    /// <summary>Force to move the tread sideways and lengthways from the rim, on the reference tyre, N/m.</summary>
     public required double CarcassLateralStiffness { get; init; }
     public required double CarcassLongitudinalStiffness { get; init; }
     /// <summary>Resistance to uneven load across the tread when the wheel leans, N/m.</summary>
@@ -37,6 +38,18 @@ public sealed record TyreCompound
     public required double CrownRatio { get; init; }
     /// <summary>Damping of carcass shear, seconds.</summary>
     public double CarcassDamping { get; init; } = 0.4;
+
+    /// <summary>
+    /// How stiff another tyre's sidewalls are against sideways and lengthways pull, relative to the reference
+    /// tyre. They act all the way round, so it grows with radius. Air holds them taut; that tension grows with
+    /// sidewall height as much as the leverage on it does, so height cancels out. The casing adds the share it
+    /// has with no air, and is built as strong as the pressure it is rated for.
+    /// </summary>
+    public double CarcassScale(double radius, double pressure, double ratedPressure)
+    {
+        double casing = CarcassTiltStiffness / RefVerticalRate;
+        return radius / RefRadius * ((1 - casing) * pressure / RefPressure + casing * ratedPressure / TyreSpec.StandardRating);
+    }
 
     public double CrownRadius(double sectionWidth) => CrownRatio * Sq(TreadShare * sectionWidth) / RefTread;
 

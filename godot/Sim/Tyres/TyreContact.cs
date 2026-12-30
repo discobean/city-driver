@@ -19,15 +19,16 @@ public readonly record struct ContactInput(double Load, double Drop, double Forw
 public sealed class TyreContact(Tyre tyre)
 {
     readonly double[] _strips = new double[Tyre.Strips];
-    double _stretchLong, _stretchLat; // carcass deflection, m
+    // How far the road has run on under the rim, m. Near the limit part of that is tread already slipping.
+    double _stretchLong, _stretchLat;
     double _forward, _sideways;       // hub speed, m/s
     double _rollDirection;            // -1..1, which end of the patch fresh rubber enters
 
     public double Load { get; private set; }
     /// <summary>Lean relative to the road, rad. Positive raises the axle's left end.</summary>
     public double Camber { get; private set; }
-    /// <summary>How far the road has pulled the contact patch forward and left of the rim, m.</summary>
-    public (double Forward, double Left) PatchShift => (_stretchLong, -_stretchLat);
+    /// <summary>How far the force on the contact patch has bent it forward and left of the rim, m.</summary>
+    public (double Forward, double Left) PatchShift => (ForceLong / tyre.LongitudinalStiffness, ForceLat / tyre.LateralStiffness);
     public TyreShape Shape { get; private set; } = new(tyre.Radius, tyre.Radius, 0, 0);
     /// <summary>Force along the wheel's heading, and to its left, N.</summary>
     public double ForceLong { get; private set; }

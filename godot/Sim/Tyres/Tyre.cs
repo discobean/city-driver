@@ -9,6 +9,12 @@ public sealed record TyreSpec
     public required string Size { get; init; }
     /// <summary>Cold gauge pressure, Pa. Zero is a flat tyre.</summary>
     public double Pressure { get; init; } = 230_000;
+    /// <summary>
+    /// Pressure at which it carries its rated load, Pa: how strongly it is built. About 250 kPa for a car tyre,
+    /// 290 for extra load, 350 for a light truck's load range C.
+    /// </summary>
+    public double RatedPressure { get; init; } = StandardRating;
+    internal const double StandardRating = 250_000;
     /// <summary>Wheel lean at rest, rad. Positive leans the top of the wheel out.</summary>
     public double StaticCamber { get; init; }
     /// <summary>Share of body roll that leans the wheel.</summary>
@@ -53,16 +59,23 @@ public sealed class Tyre
     /// <summary>Rotating inertia of tyre, rim and brake disc, kg m^2.</summary>
     public double Inertia { get; }
     public double RimStiffness => RimContactStiffness;
+    /// <summary>Force to move the tread sideways and lengthways from the rim, N/m.</summary>
+    public double LateralStiffness { get; }
+    public double LongitudinalStiffness { get; }
 
     public Tyre(TyreSpec spec)
     {
         if (!(spec.Pressure >= 0)) throw new ArgumentException($"Tyre pressure must be zero or more, not {spec.Pressure}.");
+        if (!(spec.RatedPressure > 0)) throw new ArgumentException($"Rated pressure must be more than zero, not {spec.RatedPressure}.");
         Spec = spec;
         Compound = TyreCompound.Named(spec.Compound);
         Size = TyreSize.Parse(spec.Size);
         Curve = new(Compound.SlidingRatio);
         CrownRadius = Compound.CrownRadius(Size.Width);
         _tread = TyreCompound.TreadShare * Size.Width;
+        double scale = Compound.CarcassScale(Radius, spec.Pressure, spec.RatedPressure);
+        LateralStiffness = Compound.CarcassLateralStiffness * scale;
+        LongitudinalStiffness = Compound.CarcassLongitudinalStiffness * scale;
         // Mass of each part from its size, each at its own radius of gyration.
         double tyre = 24.5 * Size.Width * 2 * Math.PI * Radius;
         double rim = 95 * 2 * RimRadius * Size.Width;
@@ -138,8 +151,8 @@ public sealed class Tyre
         double lateral = tread / (1 + tread * trail / Compound.BeltYawStiffness); // the belt twists as it corners
         double capacity = Capacity(load), reach = capacity * Curve.InitialSlope;
         return new(capacity, trail, reach / tread, reach / lateral,
-            Math.Max(MinRelaxation, tread / Compound.CarcassLongitudinalStiffness),
-            Math.Max(MinRelaxation, lateral / Compound.CarcassLateralStiffness));
+            Math.Max(MinRelaxation, tread / LongitudinalStiffness),
+            Math.Max(MinRelaxation, lateral / LateralStiffness));
     }
 
     /// <summary>
