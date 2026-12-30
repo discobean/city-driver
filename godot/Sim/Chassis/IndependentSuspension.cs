@@ -13,6 +13,9 @@ public sealed record SuspensionSpec
     /// <summary>Mass of wheel, hub and brake at each corner, kg.</summary>
     public required double UnsprungMass { get; init; }
     public double TyreDampingRatio { get; init; } = 0.05;
+    /// <summary>Anti-roll bars: force on each wheel per metre that one side is squashed more than the other, N/m. 0 = none.</summary>
+    public double FrontAntiRoll { get; init; }
+    public double RearAntiRoll { get; init; }
 }
 
 /// <summary>
@@ -35,7 +38,7 @@ public sealed class IndependentSuspension : ISuspension
     readonly SuspensionSpec _spec;
     readonly IReadOnlyList<Wheel> _wheels;
     readonly Corner[] _corners;
-    readonly double[] _relative;
+    readonly double[] _relative, _before;     // hub speeds; travel at the start of the step
     readonly double _hub, _share, _spring, _damper;
 
     public double HubMass => _hub;
@@ -56,6 +59,7 @@ public sealed class IndependentSuspension : ISuspension
         _spring = sprung * w0 * w0 / n;
         _damper = 2 * spec.DampingRatio * sprung * w0 / n;
         _relative = new double[n];
+        _before = new double[n];
         _corners = [.. wheels.Select(w =>
         {
             double corner = m * Gravity * (w.IsFront ? body.CgToRearAxle : body.CgToFrontAxle) / wheelBase / 2;
@@ -68,6 +72,7 @@ public sealed class IndependentSuspension : ISuspension
     public Wrench Update(Body body, ITerrain terrain, double h)
     {
         Lean();
+        for (int i = 0; i < _before.Length; i++) _before[i] = _wheels[i].Travel;
         var total = new Wrench();
         for (int i = 0; i < _corners.Length; i++) total += StepCorner(_wheels[i], _corners[i], body, terrain, h);
         return total;
@@ -103,7 +108,10 @@ public sealed class IndependentSuspension : ISuspension
         double moving = _share + _hub;
         double damper = (bodySpeed > c.Speed ? _damper * _spec.ReboundRatio : _damper)
             + 2 * StopDamping * Math.Sqrt((bumpRate + droopRate) * moving);
-        double spring = c.SpringLoad + _spring * travel + bump - droop;
+        // An anti-roll bar pushes the lower side up and pulls the higher side down. It does nothing when both move together.
+        var other = _wheels[w.Index ^ 1];
+        double bar = (w.IsFront ? _spec.FrontAntiRoll : _spec.RearAntiRoll) * (travel - _before[other.Index]);
+        double spring = c.SpringLoad + _spring * travel + bump - droop + bar;
 
         // The hub is also swept round with the body, and feels the tyre's grip along its own slide.
         double hubForce = -spring - _hub * Gravity * up.Z - _hub * body.Spin.Cross(body.ToCarDirection(carried)).Z + w.Shear.Dot(up);

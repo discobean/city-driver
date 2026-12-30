@@ -104,6 +104,40 @@ static class GroundTests
         });
         foreach (var (ramp, speeds) in new[] { (0, new[] { 10.0, 15, 20 }), (1, [12, 17, 22]), (2, [15, 20, 25]) })
             Check.Test($"ground: ramp {ramp + 1} at {string.Join(", ", speeds.Select(s => $"{s * 3.6:F0}"))} km/h", () => Jump(ramp, speeds));
+        Check.Test("suspension: anti-roll bars cut lean, not ride, and can be left off", () =>
+        {
+            string file = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "cars/gwagon.json"));
+            Vehicle With(double? front, double? rear)
+            {
+                var spec = CarSpec.Parse(file);
+                var chassis = System.Text.Json.Nodes.JsonNode.Parse(spec.Chassis.GetRawText())!.AsObject();
+                foreach (var (key, value) in new[] { ("frontAntiRoll", front), ("rearAntiRoll", rear) })
+                    if (value is null) chassis.Remove(key); else chassis[key] = value;
+                var car = CarFactory.Build(spec with { Chassis = System.Text.Json.JsonSerializer.SerializeToElement(chassis) });
+                car.Terrain = new FlatTerrain();
+                return car;
+            }
+            double Lean(Vehicle car)
+            {
+                car.Place(0, 0, 0, 16);
+                double sum = 0;
+                Drive(car, 4, new(Throttle: 0.25, Steer: 0.12), () => sum = 0.95 * sum + 0.05 * Math.Abs(car.Body.Roll));
+                return sum * 57.3;
+            }
+            // Dropped level, both sides move together and the bars must not be felt.
+            double Bounce(Vehicle car)
+            {
+                Drive(car, 2, new(Brake: 1)); car.Lift(0.2);
+                double low = 1;
+                Drive(car, 1, new(Brake: 1), () => low = Math.Min(low, car.Body.Origin.Z));
+                return low;
+            }
+            double none = Lean(With(null, null)), zero = Lean(With(0, 0)), front = Lean(With(40000, null)), rear = Lean(With(null, 40000)), both = Lean(With(40000, 40000));
+            Check.That(none == zero, $"left out {none}, zero {zero}");
+            Check.That(front < 0.75 * none && rear < 0.75 * none && both < Math.Min(front, rear), $"none {none:F1}, front {front:F1}, rear {rear:F1}, both {both:F1} deg");
+            Check.Near(Bounce(With(40000, 40000)), Bounce(With(0, 0)), 0, 1e-6, "lowest point after a drop");
+            return $"leans {none:F1} deg with none, {front:F1} with a front bar, {rear:F1} with a rear one, {both:F1} with both; same ride";
+        });
         Check.Test("ground: humps at 40 and 70 km/h", () =>
         {
             double worst = 0;

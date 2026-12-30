@@ -61,6 +61,9 @@ describes an engine in its format; `Native/revforge/README.md` lists what we cha
 
 **To add a car**, copy `Game/cars/mustang_gt.json` and add its name to `Cars` in
 `Garage.cs`. `scale` and `forwardOffset` line the model's wheel arches up with the axles.
+**Anti-roll bars** are optional: `frontAntiRoll` and `rearAntiRoll` in a car's `chassis` block, in N/m. They resist
+lean without stiffening the ride. Leave one out, or set it to 0, for no bar at that end. Only the G-Wagon has them so far.
+
 **To add a kind of part**, implement its interface and register its name in `CarFactory`.
 
 ## Differences from the JavaScript version
