@@ -1,0 +1,31 @@
+{
+  "name": "Jeep Wrangler Rubicon 392",
+  "body": {
+    "mass": 2315, "cgHeight": 0.78, "dynamicIndex": 0.95,
+    "cgToFrontAxle": 1.414, "cgToRearAxle": 1.594, "cgToFrontBumper": 2.11, "cgToRearBumper": 2.665,
+    "frontTrack": 1.636, "rearTrack": 1.636, "width": 1.94, "height": 1.89, "clearance": 0.42
+  },
+  // 6.4 litre V8 without a turbo. The pressure setting gives the published 637 Nm. The real car's axles lock by a
+  // switch; these are clutch types that lock harder with torque.
+  "drivetrain": {
+    "type": "revforge",
+    "car": {
+      "cylinders": 8, "layout": "cross_plane", "displacementCc": 6417, "boreMm": 104, "redlineRpm": 6400, "compressionRatio": 10.9, "naturalBmepBar": 12.40,
+      "exhaust": "sport", "routing": "dual", "pops": "light", "body": "van", "placement": "front", "insulation": "standard", "drive": "all",
+      "boxKind": "converter", "boxGears": 8, "boxFamily": "custom", "boxRatios": "4.71,3.14,2.10,1.67,1.29,1.0,0.84,0.67", "boxFinal": 4.56
+    },
+    "frontDifferential": { "kind": "clutch", "driveLock": 0.45 },
+    "rearDifferential": { "kind": "clutch", "driveLock": 0.45 },
+    "centreDifferential": { "kind": "clutch", "frontShare": 0.4, "driveLock": 0.45 }
+  },
+  // Solid axles at both ends, under big tyres.
+  "chassis": { "type": "quarter-car", "rideFrequency": 1.25, "dampingRatio": 0.42, "unsprungMass": 70, "frontAntiRoll": 40000, "rearAntiRoll": 10000,
+    "frontSolidAxle": { "mass": 105, "springSpacing": 0.95 }, "rearSolidAxle": { "mass": 110, "springSpacing": 1.05 } },
+  "steering": { "maxAngle": 0.6, "rackSpeed": 2.8, "ratio": 16 },
+  "brakes": { "maxTorque": 10500, "frontBias": 0.6, "handbrakeTorque": 6500 },
+  "aerodynamics": { "drag": 0.9 },
+  // Sold as 35 inch tyres.
+  "frontTyres": { "compound": "offroad", "size": "315/70R17 113", "rollingResistance": 0.018, "rollingResistancePerSpeed": 0.000095 },
+  "rearTyres": { "compound": "offroad", "size": "315/70R17 113", "rollingResistance": 0.018, "rollingResistancePerSpeed": 0.000095 },
+  "visual": { "model": "res://models/wrangler.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 1.0, "forwardOffset": -0.09 }
+}

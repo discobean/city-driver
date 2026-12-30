@@ -138,7 +138,7 @@ static class RevforgeTests
         // Torque and power from the car's maker or our own figures, and the range of published 0-100 km/h times, widened for
         // a launch with no clutch technique or driver aids.
         foreach (var (name, torque, power, least, most) in new[]
-            { ("aventador", 690.0, 515.0, 2.7, 5.0), ("audi_s1", 490, 350, 2.8, 5.5), ("porsche_930", 432, 221, 4.8, 8.0), ("skyline_r34", 392, 259, 4.5, 7.0), ("gwagon", 850, 430, 3.8, 6.5) })
+            { ("aventador", 690.0, 515.0, 2.7, 5.0), ("audi_s1", 490, 350, 2.8, 5.5), ("porsche_930", 432, 221, 4.8, 8.0), ("skyline_r34", 392, 259, 4.5, 7.0), ("gwagon", 850, 430, 3.8, 6.5), ("wrangler", 637, 350, 4.2, 7.0) })
             Check.Test($"revforge: {name}", () => Another(name, torque, power, least, most));
         Check.Test("revforge: every preset drives this car", () =>
         {

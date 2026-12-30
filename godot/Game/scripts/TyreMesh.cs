@@ -9,10 +9,14 @@ namespace CityDriver;
 /// </summary>
 public partial class TyreMesh : MeshInstance3D
 {
-    const int Around = 56, TreadSteps = 10, ShoulderSteps = 4;
+    const int TreadSteps = 10, ShoulderSteps = 4;
+    const int LugSteps = 4;              // points around the tyre for each tread block and the gap after it
+    const float LugDepth = 0.013f;
 
     readonly record struct ProfilePoint(float Across, float Radius, float Freedom); // freedom: 0 on the rim, 1 on the tread
 
+    readonly int _around;
+    readonly bool _lugs;
     readonly ProfilePoint[] _profile = [];
     readonly Vector3[] _vertices = [], _normals = [];
     readonly int[] _indices = [];
@@ -21,14 +25,17 @@ public partial class TyreMesh : MeshInstance3D
 
     public TyreMesh() { } // Godot needs this to load the script
 
-    public TyreMesh(Tyre tyre)
+    /// <param name="lugs">Whether it has the deep tread blocks of an off-road tyre.</param>
+    public TyreMesh(Tyre tyre, bool lugs)
     {
+        _lugs = lugs;
+        _around = lugs ? 30 * LugSteps : 56;
         _profile = Profile(tyre);
         int columns = _profile.Length;
-        _vertices = new Vector3[(Around + 1) * columns];
+        _vertices = new Vector3[(_around + 1) * columns];
         _normals = new Vector3[_vertices.Length];
         var indices = new List<int>();
-        for (int i = 0; i < Around; i++)
+        for (int i = 0; i < _around; i++)
             for (int j = 0; j < columns - 1; j++)
             {
                 int a = i * columns + j, b = a + columns;
@@ -36,7 +43,7 @@ public partial class TyreMesh : MeshInstance3D
             }
         _indices = [.. indices];
         Mesh = _mesh;
-        Deform((float)tyre.Radius, 0, (0, 0));
+        Deform((float)tyre.Radius, 0, (0, 0), 0);
     }
 
     // Cross-section from one rim edge, over the curved tread, to the other.
@@ -61,20 +68,32 @@ public partial class TyreMesh : MeshInstance3D
         return [.. points];
     }
 
+    // Blocks in staggered rows across the tread, reaching over the shoulders.
+    bool Gap(int around, int column)
+    {
+        int first = ShoulderSteps - 1, across = column - first;
+        if (across < 0 || column > _profile.Length - 1 - first) return false;
+        int row = across / 4;
+        return (around + row * LugSteps / 2) % LugSteps >= LugSteps / 2;
+    }
+
     /// <param name="hubHeight">Height of the wheel's centre above the road, m.</param>
     /// <param name="lean">Camber, rad. Positive raises the axle's left end.</param>
     /// <param name="shift">Movement of the contact patch relative to the rim, m.</param>
-    public void Deform(float hubHeight, float lean, (double Forward, double Left) shift)
+    /// <param name="spin">How far the wheel has turned, rad. It only shows on tyres with tread blocks.</param>
+    public void Deform(float hubHeight, float lean, (double Forward, double Left) shift, float spin)
     {
         float cos = Mathf.Cos(lean), sin = Mathf.Sin(lean);
         int v = 0;
-        for (int i = 0; i <= Around; i++)
+        for (int i = 0; i <= _around; i++)
         {
-            float angle = Mathf.Tau * i / Around, up = -Mathf.Cos(angle), along = Mathf.Sin(angle);
+            float angle = Mathf.Tau * i / _around + (_lugs ? spin : 0), up = -Mathf.Cos(angle), along = Mathf.Sin(angle);
             float nearRoad = Mathf.Max(0, -up);
             nearRoad *= nearRoad * nearRoad;
-            foreach (var p in _profile)
+            for (int j = 0; j < _profile.Length; j++)
             {
+                var p = _profile[j];
+                if (_lugs && Gap(i, j)) p = p with { Radius = p.Radius - LugDepth };
                 float pull = nearRoad * p.Freedom, across = p.Across - (float)shift.Left * pull;
                 // The road, seen from the leaning wheel. Rubber cannot go below it.
                 float road = (-hubHeight + across * sin) / cos, y = up * p.Radius;
@@ -89,7 +108,7 @@ public partial class TyreMesh : MeshInstance3D
             var n = (_vertices[c] - _vertices[a]).Cross(_vertices[b] - _vertices[a]);
             _normals[a] += n; _normals[b] += n; _normals[c] += n;
         }
-        int columns = _profile.Length, last = Around * columns;
+        int columns = _profile.Length, last = _around * columns;
         for (int j = 0; j < columns; j++) _normals[j] = _normals[last + j] = _normals[j] + _normals[last + j];
         for (int i = 0; i < _normals.Length; i++) _normals[i] = _normals[i].Normalized();
 

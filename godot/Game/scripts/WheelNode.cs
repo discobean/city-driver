@@ -10,14 +10,14 @@ public partial class WheelNode : Node3D
     readonly Wheel _wheel = null!;
     readonly TyreMesh _tyre = null!;
     readonly Node3D _rim = null!;
-    double _spin;
+    double _spin, _turned;               // since the start; the same, measured from the ground
 
     public WheelNode() { } // Godot needs this to load the script
 
     public WheelNode(Vehicle vehicle, Wheel wheel)
     {
         (_vehicle, _wheel) = (vehicle, wheel);
-        _tyre = new TyreMesh(wheel.Tyre);
+        _tyre = new TyreMesh(wheel.Tyre, lugs: wheel.Tyre.Spec.Compound == "offroad");
         _rim = BuildRim((float)wheel.Tyre.RimRadius, (float)wheel.Tyre.Size.Width, wheel.IsLeft ? -1 : 1);
         AddChild(_tyre);
         AddChild(_rim);
@@ -35,14 +35,17 @@ public partial class WheelNode : Node3D
         // Measured from the body, or it would jump when the ground tilts.
         var mark = body.AxisUp.Without(axle).Normalized;
         double tilt = Math.Atan2(mark.Dot(forward), mark.Dot(up));
-        _rim.Basis = new Basis(Vector3.Right, (float)-(_spin + tilt));
+        _turned = _spin + tilt;
+        _rim.Basis = new Basis(Vector3.Right, (float)-_turned);
     }
 
     public override void _Process(double delta)
     {
         var patch = _wheel.Patch;
         double clearance = _wheel.Upright && _wheel.Contact.Load > 0 ? (_vehicle.Body.ToWorld(_wheel.Hub) - patch.Point).Dot(patch.Normal) : 1;
-        _tyre.Deform((float)clearance, (float)_wheel.Contact.Camber, _wheel.Contact.PatchShift);
+        _tyre.Deform((float)clearance, (float)_wheel.Contact.Camber, _wheel.Contact.PatchShift,
+            // Godot draws the rim a little behind the last tick, so the tread must be too.
+            (float)(_turned - _wheel.Omega / Engine.PhysicsTicksPerSecond * (1 - Engine.GetPhysicsInterpolationFraction())));
     }
 
     static Node3D BuildRim(float radius, float width, int outside)

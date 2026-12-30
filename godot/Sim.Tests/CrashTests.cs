@@ -8,7 +8,7 @@ namespace CityDriver.Sim.Tests;
 static class CrashTests
 {
     const double Tick = 1 / 125.0;
-    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34", "gwagon"];
+    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34", "gwagon", "wrangler"];
     static readonly ProvingGround Ground = new();
 
     static Vehicle Car(string name = "mustang_gt", ITerrain? terrain = null)
