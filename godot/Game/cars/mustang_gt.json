@@ -19,7 +19,7 @@
   "driveline": { "type": "rear-wheel-drive", "lock": 0.45, "preload": 90 },
   "chassis": { "type": "quarter-car", "rideFrequency": 1.9, "dampingRatio": 0.44, "unsprungMass": 51 },
   "steering": { "maxAngle": 0.55, "rackSpeed": 3.8, "ratio": 16 },
-  "brakes": { "maxTorque": 8000, "frontBias": 0.6, "handbrakeTorque": 2200 },
+  "brakes": { "maxTorque": 8000, "frontBias": 0.6, "handbrakeTorque": 4000 },
   "aerodynamics": { "drag": 0.42 },
   "frontTyres": { "compound": "sport", "size": "255/40R19 98", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
   "rearTyres": { "compound": "sport", "size": "275/40R19 104", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },

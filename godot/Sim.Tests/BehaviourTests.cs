@@ -116,6 +116,16 @@ static class BehaviourTests
             Check.That(car.Body.X - x is > 35 and < 75, $"stopped in {car.Body.X - x} m");
             return $"100-0 km/h in {car.Body.X - x:F1} m, top speed {top * 3.6:F0} km/h";
         });
+        Check.Test("the handbrake locks the rear wheels only", () =>
+        {
+            var car = Traces.Mustang();
+            while (car.Body.Forward < 50 / 3.6) car.Update(new(Throttle: 1));
+            double time = 0;
+            while ((car.Wheels[2].Omega != 0 || car.Wheels[3].Omega != 0) && time < 2) { car.Update(new(Handbrake: 1)); time += 1.0 / Vehicle.TickRate; }
+            Check.That(time < 1, $"not locked after {time:F2} s");
+            Check.That(car.Body.Forward > 5 && car.Wheels[0].Omega > 5 && car.Wheels[1].Omega > 5, "the front wheels should keep rolling");
+            return $"locked after {time:F2} s from 50 km/h";
+        });
         Check.Test("the lock-up clutch joins engine and turbine smoothly", () =>
         {
             var car = Traces.Mustang();

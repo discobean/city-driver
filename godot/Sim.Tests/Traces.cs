@@ -13,7 +13,15 @@ sealed class Slope(double grade = 0.15) : ITerrain
 
 static class Traces
 {
-    public static Vehicle Mustang() => CarFactory.Build(CarSpec.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "cars/mustang_gt.json"))));
+    static CarSpec Spec() => CarSpec.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "cars/mustang_gt.json")));
+    public static Vehicle Mustang() => CarFactory.Build(Spec());
+
+    // The original's handbrake was too weak to lock the wheels, and the traces were recorded with it.
+    static Vehicle OriginalMustang()
+    {
+        var spec = Spec();
+        return CarFactory.Build(spec with { Brakes = spec.Brakes with { HandbrakeTorque = 2200 } });
+    }
 
     /// <summary>
     /// Drives every recorded scenario against the original. The port matched to about nine digits before
@@ -29,7 +37,7 @@ static class Traces
 
     static string Compare(JsonElement scenario, int every)
     {
-        var car = Mustang();
+        var car = OriginalMustang();
         if (scenario.GetProperty("terrain").GetString() == "slope") car.Terrain = new Slope();
         double drop = scenario.GetProperty("drop").GetDouble();
         if (drop > 0) car.Chassis.Lift(drop);
