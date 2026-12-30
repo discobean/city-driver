@@ -15,7 +15,7 @@ import monzaScenery from "./tracks/monza-scenery.json";
 import { Multiplayer } from "./mp/index.js";
 import { GLRenderer } from "./gl/renderer.js";
 import { skidContacts } from "./skids.js";
-import { clamp } from "./utils.js";
+import { clamp, lerp } from "./utils.js";
 
 const canvas = document.getElementById("canvas");
 const ctx = canvas.getContext("2d");
@@ -37,6 +37,29 @@ const helpEl = document.getElementById("help");
 
 // ---- actors ---------------------------------------------------------------
 const vehicle = new Vehicle(start.x, start.y, start.heading);
+
+// Inherit live vehicle data and methods, overriding only the displayed pose.
+// Keep the previous tick even on frames with no physics step.
+const displayVehicle = Object.create(vehicle);
+const previousPose = {};
+function capturePose() {
+  previousPose.x = vehicle.x;
+  previousPose.y = vehicle.y;
+  previousPose.heading = vehicle.heading;
+}
+capturePose();
+
+function resetVehicle(x, y, heading) {
+  vehicle.reset(x, y, heading);
+  capturePose(); // never interpolate across a teleport
+}
+
+function interpolatePose(alpha) {
+  displayVehicle.x = lerp(previousPose.x, vehicle.x, alpha);
+  displayVehicle.y = lerp(previousPose.y, vehicle.y, alpha);
+  // Vehicle integrates heading continuously without wrapping at ±π.
+  displayVehicle.heading = lerp(previousPose.heading, vehicle.heading, alpha);
+}
 const camera = new Camera();
 // Pluggable input: each device (keyboard / PS5 pad / G29 wheel) is a module that emits one normalized
 // driver-intent state; the manager picks the active one. The ECU + aids in vehicle.update sit
@@ -109,7 +132,7 @@ mp.start({
     const sx = start.x + Math.cos(start.heading + Math.PI / 2) * off;
     const sy = start.y + Math.sin(start.heading + Math.PI / 2) * off;
     controllers.discardShifts();
-    vehicle.reset(sx, sy, start.heading);
+    resetVehicle(sx, sy, start.heading);
     skids.length = 0;
     prevWheel.fill(null);
   },
@@ -951,7 +974,7 @@ function enterGarage() {
     vehicle.chassis = makeChassis("quarter", vehicle.cfg, vehicle.layout);
   }
   controllers.discardShifts();
-  vehicle.reset(0, 0, GARAGE_HEADING);
+  resetVehicle(0, 0, GARAGE_HEADING);
   // Park it: shutOff() cuts the ignition AND stops the flywheel so the showroom car truly just sits (see
   // vehicle.shutOff -- ignition-off alone leaves a torque-converter auto creeping on the coasting crank).
   // Physics still run when not dragging; the car just sits. exitGarage's reset() re-spawns the engine on.
@@ -972,7 +995,7 @@ function exitGarage() {
   if (garagePrevChassis) vehicle.chassis = garagePrevChassis; // restore the configured chassis instance
   garagePrevChassis = null;
   controllers.discardShifts();
-  vehicle.reset(start.x, start.y, start.heading);
+  resetVehicle(start.x, start.y, start.heading);
   vehicle.shutOff(); // leave the track car OFF too (off everywhere) -- press I / Start to drive
   skids.length = 0;
   prevWheel.fill(null);
@@ -1189,7 +1212,7 @@ function frame(now) {
   cockpitControl.tick(); // cockpit panel visibility + per-car (preset) view adoption
   if (controls.reset) {
     controllers.discardShifts();
-    vehicle.reset(start.x, start.y, start.heading);
+    resetVehicle(start.x, start.y, start.heading);
     vehicle.shutOff(); // R spawns the car OFF -- press I / Start to drive (matches the garage + car-swap)
     skids.length = 0;
     prevWheel.fill(null);
@@ -1207,7 +1230,7 @@ function frame(now) {
   }
   if (crashAt !== null && now - crashAt > 900) {
     controllers.discardShifts();
-    vehicle.reset(start.x, start.y, start.heading);
+    resetVehicle(start.x, start.y, start.heading);
     vehicle.shutOff(); // recover from a crash OFF too (off everywhere) -- press I / Start to resume driving
     skids.length = 0;
     prevWheel.fill(null);
@@ -1224,6 +1247,7 @@ function frame(now) {
   // writes heading directly, so integrating would fight it; releasing the mouse resumes the physics.
   let steps = 0;
   while (acc >= PHYSICS_DT && steps < 8) {
+    capturePose();
     if (crashAt === null && !garageDrag) vehicle.update(PHYSICS_DT, controllers.forStep(controls));
     acc -= PHYSICS_DT;
     steps++;
@@ -1243,15 +1267,17 @@ function frame(now) {
   // Engine sound: loudness + pitch follow crank speed; throttle adds load.
   engineAudio.update(vehicle.rpm, vehicle._throttleAmt, vehicle.engineRunning, vehicle.cranking);
 
-  camera.update(dt, vehicle);
+  // Draw one tick behind real time. Snap when frozen or catching up after a slow frame.
+  interpolatePose(crashAt !== null || garageDrag ? 1 : clamp(acc / PHYSICS_DT, 0, 1));
+  camera.update(dt, displayVehicle);
   camera.overview = !!(overlays.overview && track); // the overview fit overrides even the cockpit eye
   if (camera.overview) fitCameraToTrack(); // "O" -- pull back to see the whole circuit
 
   // WebGL draws the whole scene (ground/track/skids/cars, z-buffer occlusion). The 2D canvas above it
   // carries only the transparent debug overlays, projected through the GL camera (see glProject).
   ctx.clearRect(0, 0, camera.viewW, camera.viewH);
-  gl.render({ camera, vehicle, skids, world: mp.world, bodyColor: mp.self?.color, showBody: carBodyOn });
-  renderer.drawOverlaysProjected(ctx, vehicle, overlays.forces, overlays.velocity, glProject);
+  gl.render({ camera, vehicle: displayVehicle, skids, world: mp.world, bodyColor: mp.self?.color, showBody: carBodyOn });
+  renderer.drawOverlaysProjected(ctx, displayVehicle, overlays.forces, overlays.velocity, glProject);
 
   // Off-screen player arrows live in screen space (no camera transform).
   mp.drawEdgeArrows(ctx, camera, glProject);
