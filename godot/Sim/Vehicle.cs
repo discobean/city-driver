@@ -1,8 +1,6 @@
 using CityDriver.Sim.Chassis;
-using CityDriver.Sim.Driveline;
-using CityDriver.Sim.Powerplant;
+using CityDriver.Sim.Drivetrain;
 using CityDriver.Sim.Terrain;
-using CityDriver.Sim.Transmission;
 
 namespace CityDriver.Sim;
 
@@ -10,19 +8,20 @@ namespace CityDriver.Sim;
 /// A car assembled from separate parts. This class only passes forces and speeds between them, in
 /// order; each part owns its own physics. Build one with <see cref="Cars.CarFactory"/>.
 /// </summary>
-public sealed class Vehicle(BodySpec spec, IPowerplant engine, ITransmission transmission, IDriveline driveline,
-    IChassis chassis, Steering steering, Brakes brakes, Aerodynamics aerodynamics, IReadOnlyList<Wheel> wheels)
+public sealed class Vehicle(BodySpec spec, IDrivetrain drivetrain, IChassis chassis, Steering steering, Brakes brakes,
+    Aerodynamics aerodynamics, IReadOnlyList<Wheel> wheels)
 {
     /// <summary>Ticks per second the physics is designed for, and the steps inside each tick.</summary>
     public const int TickRate = 120, Substeps = 4;
 
-    readonly double[] _road = new double[wheels.Count];
+    readonly double[] _road = new double[wheels.Count], _contactSpeed = new double[wheels.Count];
     ChassisInput _chassisInput;
+    double _acceleration;
 
     public BodySpec Spec => spec;
     public Body Body { get; } = new(spec);
-    public IPowerplant Engine => engine;
-    public ITransmission Transmission => transmission;
+    /// <summary>Can be swapped for another at any time.</summary>
+    public IDrivetrain Drivetrain { get; set; } = drivetrain;
     public IChassis Chassis => chassis;
     public Steering Steering => steering;
     public IReadOnlyList<Wheel> Wheels => wheels;
@@ -30,19 +29,23 @@ public sealed class Vehicle(BodySpec spec, IPowerplant engine, ITransmission tra
 
     public void Update(in Controls controls, double dt = 1.0 / TickRate)
     {
-        double radius = 0;
-        int driven = 0;
-        foreach (var w in wheels) if (driveline.Drives(w)) { radius += w.Contact.Shape.RollingRadius; driven++; }
-        transmission.Update(controls, new(Body.Forward, Body.Speed, radius / driven, engine.Omega, driveline.Omega), dt);
-        for (int i = 0; i < Substeps; i++) Step(controls, dt / Substeps);
+        int steps = Substeps;
+        if (Drivetrain.FixedStep is { } step)
+        {
+            steps = (int)Math.Round(dt / step);
+            if (steps < 1 || Math.Abs(dt - steps * step) > 1e-6)
+                throw new ArgumentException($"This drivetrain needs ticks of a whole number of {step * 1000} ms steps, not {dt * 1000} ms.");
+        }
+        Drivetrain.Update(controls, Motion, dt);
+        for (int i = 0; i < steps; i++) Step(controls, dt / steps);
     }
+
+    Motion Motion => new(Body.Forward, Body.Speed, _acceleration);
 
     void Step(in Controls controls, double h)
     {
-        double throttle = Math.Clamp(controls.Throttle, 0, 1);
         var (steerLeft, steerRight) = steering.Update(controls.Steer, h);
         foreach (var w in wheels) if (w.IsFront) w.SteerAngle = w.IsLeft ? steerLeft : steerRight;
-        engine.Update(throttle, h);
         brakes.Apply(controls.Brake, controls.Handbrake, wheels, h);
 
         for (int i = 0; i < wheels.Count; i++)
@@ -64,6 +67,7 @@ public sealed class Vehicle(BodySpec spec, IPowerplant engine, ITransmission tra
             double downForward = cos * wx + sin * wy, downLeft = -sin * wx + cos * wy;
 
             var (along, across) = HubVelocity(w, forward, left);
+            _contactSpeed[w.Index] = along;
             w.Contact.Update(new(vertical * road.NormalZ, chassis.TyreDrop(w.Index), along, across, w.Omega, Camber(w, road), road.Friction), h);
 
             double sinSteer = Math.Sin(w.SteerAngle), cosSteer = Math.Cos(w.SteerAngle);
@@ -78,12 +82,9 @@ public sealed class Vehicle(BodySpec spec, IPowerplant engine, ITransmission tra
 
         // Turn the wheels. The pitch reaction on the body is the change in their angular momentum.
         foreach (var w in wheels) pitch -= w.Tyre.Inertia * w.Omega;
-        driveline.Begin(h);
-        transmission.Transmit(engine, driveline, h);
-        driveline.Commit();
+        Drivetrain.Turn(controls, Motion, _contactSpeed, h);
         foreach (var w in wheels)
         {
-            if (!driveline.Drives(w)) w.SpinFreely(h);
             pitch += w.Tyre.Inertia * w.Omega;
             var (along, across) = HubVelocity(w, forward, left);
             w.Contact.UpdateWear(along, across, w.Omega);
@@ -91,6 +92,7 @@ public sealed class Vehicle(BodySpec spec, IPowerplant engine, ITransmission tra
 
         var (dragForward, dragLeft) = aerodynamics.Force(forward, left);
         _chassisInput = new(tyreForward / spec.Mass, tyreLeft / spec.Mass, pitch / h);
+        _acceleration = (tyreForward + slopeForward + dragForward) / spec.Mass;
         Body.Integrate(tyreForward + slopeForward + dragForward, tyreLeft + slopeLeft + dragLeft, yaw, h);
     }
 
@@ -114,8 +116,8 @@ public sealed class Vehicle(BodySpec spec, IPowerplant engine, ITransmission tra
     public void Reset(double x = 0, double y = 0, double heading = 0)
     {
         Body.Place(x, y, heading);
-        engine.Reset();
-        transmission.Reset();
+        Drivetrain.Reset();
+        _acceleration = 0;
         chassis.Reset();
         steering.Reset();
         brakes.Reset();

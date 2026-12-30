@@ -13,7 +13,7 @@ sealed class Slope(double grade = 0.15) : ITerrain
 
 static class Traces
 {
-    static CarSpec Spec() => CarSpec.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "cars/mustang_gt.json")));
+    static CarSpec Spec() => CarSpec.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "cars/mustang_gt_simple.json")));
     public static Vehicle Mustang() => CarFactory.Build(Spec());
 
     // The original's handbrake was too weak to lock the wheels, and the traces were recorded with it.

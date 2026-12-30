@@ -16,11 +16,11 @@ static class BehaviourTests
         var car = Traces.Mustang();
         car.Update(new(Brake: 1, ShiftDown: true));
         car.Update(new(Brake: 1));
-        Check.That(car.Transmission.GearLabel == "N", $"expected N, got {car.Transmission.GearLabel}");
+        Check.That(car.Drivetrain.GearLabel == "N", $"expected N, got {car.Drivetrain.GearLabel}");
         return car;
     }
 
-    static double Rpm(Vehicle car) => car.Engine.Omega * ToRpm;
+    static double Rpm(Vehicle car) => car.Drivetrain.EngineRpm;
 
     public static void Run()
     {
@@ -29,7 +29,7 @@ static class BehaviourTests
             var car = Traces.Mustang();
             double lowest = double.MaxValue;
             Drive(car, 5, new(Brake: 1), () => lowest = Math.Min(lowest, Rpm(car)));
-            Check.That(car.Engine.Running, "the engine stalled");
+            Check.That(car.Drivetrain.Running, "the engine stalled");
             Check.Near(Rpm(car), 700, 0.01, 0, "idle rpm");
             Check.That(car.Body.Speed < 1e-6, $"moved at {car.Body.Speed} m/s");
             return $"settles at {Rpm(car):F0} rpm, lowest {lowest:F0}";
@@ -38,7 +38,7 @@ static class BehaviourTests
         {
             var car = Traces.Mustang();
             Drive(car, 8, new());
-            Check.That(car.Engine.Running && car.Body.Forward is > 0.5 and < 5, $"speed {car.Body.Forward}");
+            Check.That(car.Drivetrain.Running && car.Body.Forward is > 0.5 and < 5, $"speed {car.Body.Forward}");
             return $"{car.Body.Forward * 3.6:F1} km/h";
         });
         Check.Test("settles back to idle after revving", () =>
@@ -130,12 +130,12 @@ static class BehaviourTests
         {
             var car = Traces.Mustang();
             Drive(car, 6, new(Throttle: 1));
-            double jump = 0, last = car.Engine.Omega, previousSpeed = car.Body.Forward, jerk = 0;
-            int gear = car.Transmission.Gear;
+            double jump = 0, last = car.Drivetrain.EngineRpm / ToRpm, previousSpeed = car.Body.Forward, jerk = 0;
+            int gear = car.Drivetrain.Gear;
             Drive(car, 12, new(Throttle: 0.4), () =>
             {
-                if (car.Transmission.Gear == gear) { jump = Math.Max(jump, Math.Abs(car.Engine.Omega - last)); }
-                last = car.Engine.Omega; gear = car.Transmission.Gear;
+                if (car.Drivetrain.Gear == gear) { jump = Math.Max(jump, Math.Abs(car.Drivetrain.EngineRpm / ToRpm - last)); }
+                last = car.Drivetrain.EngineRpm / ToRpm; gear = car.Drivetrain.Gear;
                 jerk = Math.Max(jerk, Math.Abs(car.Body.Forward - previousSpeed)); previousSpeed = car.Body.Forward;
             });
             Check.That(jump * ToRpm < 150 && jerk < 0.05, $"jumped {jump * ToRpm:F0} rpm, {jerk:F3} m/s in one tick");
@@ -169,7 +169,7 @@ static class BehaviourTests
             var car = InNeutral();
             car.Update(new(Brake: 1, ShiftDown: true));
             Drive(car, 3, new(Throttle: 0.4));
-            Check.That(car.Transmission.GearLabel == "R" && car.Body.Forward < -2, $"{car.Transmission.GearLabel} at {car.Body.Forward} m/s");
+            Check.That(car.Drivetrain.GearLabel == "R" && car.Body.Forward < -2, $"{car.Drivetrain.GearLabel} at {car.Body.Forward} m/s");
             return $"{car.Body.Forward * 3.6:F0} km/h";
         });
         Check.Test("stays finite under random driving", () =>
@@ -180,10 +180,10 @@ static class BehaviourTests
             {
                 Controls c = new(random.Next(2), random.Next(4) == 0 ? 1 : 0, random.Next(3) - 1, random.Next(6) == 0 ? 1 : 0, random.Next(20) == 0, random.Next(20) == 0);
                 Drive(car, 0.2, c);
-                Check.That(double.IsFinite(car.Body.X + car.Body.Heading + car.Engine.Omega + car.Chassis.Roll), $"not finite after {i} inputs");
+                Check.That(double.IsFinite(car.Body.X + car.Body.Heading + car.Drivetrain.EngineRpm / ToRpm + car.Chassis.Roll), $"not finite after {i} inputs");
                 Check.That(car.Body.Speed < 90, $"impossible speed {car.Body.Speed}");
             }
-            return $"600 s, engine running {car.Engine.Running}, crashed {car.Chassis.Crashed}";
+            return $"600 s, engine running {car.Drivetrain.Running}, crashed {car.Chassis.Crashed}";
         });
         Check.Test("speed of the simulation", () =>
         {

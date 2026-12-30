@@ -1,4 +1,4 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=13 format=3]
 
 [ext_resource type="Script" path="res://scripts/CarNode.cs" id="1"]
 [ext_resource type="Script" path="res://scripts/ChaseCamera.cs" id="2"]
@@ -6,6 +6,8 @@
 [ext_resource type="Script" path="res://scripts/Hud.cs" id="4"]
 [ext_resource type="Script" path="res://scripts/Ground.cs" id="5"]
 [ext_resource type="Shader" path="res://ground.gdshader" id="6"]
+[ext_resource type="Script" path="res://scripts/CarSound.cs" id="7"]
+[ext_resource type="Script" path="res://scripts/Garage.cs" id="8"]
 
 [sub_resource type="ShaderMaterial" id="ground_material"]
 shader = ExtResource("6")
@@ -59,6 +61,17 @@ fov = 60.0
 script = ExtResource("2")
 Car = NodePath("../Car")
 
-[node name="Hud" type="CanvasLayer" parent="." node_paths=PackedStringArray("Car")]
+[node name="CarSound" type="AudioStreamPlayer" parent="." node_paths=PackedStringArray("Car", "Camera")]
+script = ExtResource("7")
+Car = NodePath("../Car")
+Camera = NodePath("../Camera")
+
+[node name="Garage" type="Node" parent="." node_paths=PackedStringArray("Car", "Sound")]
+script = ExtResource("8")
+Car = NodePath("../Car")
+Sound = NodePath("../CarSound")
+
+[node name="Hud" type="CanvasLayer" parent="." node_paths=PackedStringArray("Car", "Garage")]
 script = ExtResource("4")
 Car = NodePath("../Car")
+Garage = NodePath("../Garage")

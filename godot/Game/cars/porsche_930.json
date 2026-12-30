@@ -1,0 +1,25 @@
+{
+  "name": "Porsche 911 Turbo (930)",
+  "body": {
+    "mass": 1300, "cgHeight": 0.47, "dynamicIndex": 0.75,
+    "cgToFrontAxle": 1.386, "cgToRearAxle": 0.886, "cgToFrontBumper": 2.22, "cgToRearBumper": 2.08,
+    "frontTrack": 1.432, "rearTrack": 1.501, "width": 1.776
+  },
+  // 3.3 litres at 0.8 bar; the pressure setting then gives the published 432 Nm. The JavaScript version has the ratios
+  // of a five-speed 911; these are the 930 four-speed.
+  "drivetrain": {
+    "type": "revforge",
+    "car": {
+      "cylinders": 6, "layout": "boxer", "displacementCc": 3299, "boreMm": 97, "redlineRpm": 7000, "compressionRatio": 7.0, "fuelGrade": "ron98", "camshaft": "sohc", "aspiration": "turbo", "turboSize": "medium", "boostBar": 0.8, "naturalBmepBar": 10.93, "exhaust": "sport", "pops": "light", "placement": "rear",
+      "boxKind": "synchro", "boxGears": 4, "boxFamily": "custom", "boxRatios": "2.25,1.304,0.893,0.625", "boxFinal": 4.22
+    },
+    "rearDifferential": { "kind": "clutch", "driveLock": 0.4 }
+  },
+  "chassis": { "type": "quarter-car", "rideFrequency": 1.9, "dampingRatio": 0.44, "unsprungMass": 40 },
+  "steering": { "maxAngle": 0.56, "rackSpeed": 4, "ratio": 16 },
+  "brakes": { "maxTorque": 6000, "frontBias": 0.64, "handbrakeTorque": 3600 },
+  "aerodynamics": { "drag": 0.429 },
+  "frontTyres": { "compound": "sport", "size": "205/55R16 91", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
+  "rearTyres": { "compound": "sport", "size": "245/45R16 96", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
+  "visual": { "model": "res://models/porsche_930.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 0.851, "forwardOffset": 0.127 }
+}

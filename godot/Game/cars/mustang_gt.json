@@ -5,18 +5,16 @@
     "cgToFrontAxle": 1.278, "cgToRearAxle": 1.442, "cgToFrontBumper": 2.14, "cgToRearBumper": 2.65,
     "frontTrack": 1.582, "rearTrack": 1.648, "width": 1.916
   },
-  "powerplant": {
-    "type": "combustion",
-    "peakTorque": 542, "peakTorqueRpm": 4250, "peakPowerKw": 324, "peakPowerRpm": 6500,
-    "idleRpm": 700, "redlineRpm": 7000, "engineBraking": 28, "inertia": 0.26
+  // Revforge (Native/revforge). 13.76 bar is what the published 542 Nm needs from 4951 cc.
+  "drivetrain": {
+    "type": "revforge",
+    "car": {
+      "cylinders": 8, "layout": "cross_plane", "displacementCc": 4951, "boreMm": 92, "redlineRpm": 7000, "naturalBmepBar": 13.76,
+      "exhaust": "sport", "routing": "x", "pops": "light",
+      "boxKind": "converter", "boxGears": 6, "boxFamily": "custom", "boxRatios": "3.66,2.43,1.69,1.32,1.0,0.65", "boxFinal": 3.31
+    },
+    "rearDifferential": { "kind": "clutch" }
   },
-  "transmission": {
-    "type": "torque-converter-automatic",
-    "gearRatios": [3.66, 2.43, 1.69, 1.32, 1.0, 0.65], "reverseRatio": 3.55, "finalDrive": 3.31,
-    "upshiftRpm": 6300, "downshiftRpm": 2940, "lockupTorque": 700,
-    "converter": { "stallRpm": 2200, "stallTorque": 542, "stallTorqueRatio": 1.9 }
-  },
-  "driveline": { "type": "rear-wheel-drive", "lock": 0.45, "preload": 90 },
   "chassis": { "type": "quarter-car", "rideFrequency": 1.9, "dampingRatio": 0.44, "unsprungMass": 51 },
   "steering": { "maxAngle": 0.55, "rackSpeed": 3.8, "ratio": 16 },
   "brakes": { "maxTorque": 8000, "frontBias": 0.6, "handbrakeTorque": 4000 },

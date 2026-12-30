@@ -1,0 +1,26 @@
+{
+  "name": "Lamborghini Aventador LP700-4",
+  "body": {
+    "mass": 1700, "cgHeight": 0.46, "dynamicIndex": 0.72,
+    "cgToFrontAxle": 1.539, "cgToRearAxle": 1.161, "cgToFrontBumper": 2.6, "cgToRearBumper": 2.18,
+    "frontTrack": 1.72, "rearTrack": 1.68, "width": 2.03
+  },
+  // The pressure setting gives the published 690 Nm. All the torque goes to the rear wheels, and a clutch
+  // passes some on to the front as they start to slip.
+  "drivetrain": {
+    "type": "revforge",
+    "car": {
+      "cylinders": 12, "layout": "v", "displacementCc": 6498, "boreMm": 95, "redlineRpm": 8350, "compressionRatio": 11.8, "naturalBmepBar": 13.15, "exhaust": "sport", "routing": "x", "pops": "strong", "body": "supercar", "placement": "mid", "drive": "all",
+      "boxKind": "synchro", "boxGears": 7, "boxFamily": "custom", "boxRatios": "2.94,2.06,1.63,1.35,1.11,0.92,0.75", "boxFinal": 2.9
+    },
+    "rearDifferential": { "kind": "clutch", "driveLock": 0.45 },
+    "centreDifferential": { "kind": "clutch", "frontShare": 0, "driveLock": 0.6 }
+  },
+  "chassis": { "type": "quarter-car", "rideFrequency": 2.1, "dampingRatio": 0.45, "unsprungMass": 61 },
+  "steering": { "maxAngle": 0.55, "rackSpeed": 4, "ratio": 13 },
+  "brakes": { "maxTorque": 8200, "frontBias": 0.62, "handbrakeTorque": 4500 },
+  "aerodynamics": { "drag": 0.49 },
+  "frontTyres": { "compound": "sport", "size": "255/35R19 92", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
+  "rearTyres": { "compound": "sport", "size": "335/30R20 108", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
+  "visual": { "model": "res://models/aventador.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 0.899, "forwardOffset": 0.268 }
+}

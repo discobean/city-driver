@@ -1,0 +1,27 @@
+{
+  "name": "Ford Mustang GT (S550)",
+  "body": {
+    "mass": 1720, "cgHeight": 0.5, "dynamicIndex": 0.88,
+    "cgToFrontAxle": 1.278, "cgToRearAxle": 1.442, "cgToFrontBumper": 2.14, "cgToRearBumper": 2.65,
+    "frontTrack": 1.582, "rearTrack": 1.648, "width": 1.916
+  },
+  "powerplant": {
+    "type": "combustion",
+    "peakTorque": 542, "peakTorqueRpm": 4250, "peakPowerKw": 324, "peakPowerRpm": 6500,
+    "idleRpm": 700, "redlineRpm": 7000, "engineBraking": 28, "inertia": 0.26
+  },
+  "transmission": {
+    "type": "torque-converter-automatic",
+    "gearRatios": [3.66, 2.43, 1.69, 1.32, 1.0, 0.65], "reverseRatio": 3.55, "finalDrive": 3.31,
+    "upshiftRpm": 6300, "downshiftRpm": 2940, "lockupTorque": 700,
+    "converter": { "stallRpm": 2200, "stallTorque": 542, "stallTorqueRatio": 1.9 }
+  },
+  "driveline": { "type": "rear-wheel-drive", "lock": 0.45, "preload": 90 },
+  "chassis": { "type": "quarter-car", "rideFrequency": 1.9, "dampingRatio": 0.44, "unsprungMass": 51 },
+  "steering": { "maxAngle": 0.55, "rackSpeed": 3.8, "ratio": 16 },
+  "brakes": { "maxTorque": 8000, "frontBias": 0.6, "handbrakeTorque": 4000 },
+  "aerodynamics": { "drag": 0.42 },
+  "frontTyres": { "compound": "sport", "size": "255/40R19 98", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
+  "rearTyres": { "compound": "sport", "size": "275/40R19 104", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
+  "visual": { "model": "res://models/mustang_gt.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 0.986, "forwardOffset": -0.151 }
+}

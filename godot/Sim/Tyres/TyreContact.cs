@@ -43,6 +43,8 @@ public sealed class TyreContact(Tyre tyre)
     /// <summary>Demand on the tyre, where 1 is the grip peak.</summary>
     public double Saturation { get; private set; }
     public bool Sliding { get; private set; }
+    /// <summary>How fast the tread moves over the road, along and across the wheel, m/s.</summary>
+    public (double Along, double Across) SlideSpeed { get; private set; }
     /// <summary>Heat and wear going into the road, W. Zero unless the patch slides.</summary>
     public double SlidePower { get; private set; }
     /// <summary>Load on each strip across the tread, right to left, N. Current while sliding.</summary>
@@ -57,6 +59,7 @@ public sealed class TyreContact(Tyre tyre)
         double r = Shape.RollingRadius, tread = c.Omega * r;
         double slipLong = tread - c.Forward;
         double slipLat = c.Sideways - tread * Math.Tan(Tyre.CamberSlip(c.Camber, Shape));
+        SlideSpeed = (slipLong, slipLat);
         // Fresh rubber enters the patch at the road speed or the tread speed, whichever is greater.
         double refresh = Math.Max(Math.Abs(c.Forward), Math.Abs(tread));
 
@@ -126,6 +129,7 @@ public sealed class TyreContact(Tyre tyre)
         _stretchLong = _stretchLat = _rollDirection = ForceLong = ForceLat = AligningTorque = RollingTorque = RollingResistance = 0;
         SlipRatio = SlipAngle = Saturation = SlidePower = 0;
         Sliding = false;
+        SlideSpeed = default;
     }
 
     public void Reset()

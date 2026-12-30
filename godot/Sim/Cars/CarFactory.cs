@@ -1,6 +1,7 @@
 using System.Text.Json;
 using CityDriver.Sim.Chassis;
 using CityDriver.Sim.Driveline;
+using CityDriver.Sim.Drivetrain;
 using CityDriver.Sim.Powerplant;
 using CityDriver.Sim.Transmission;
 using CityDriver.Sim.Tyres;
@@ -15,9 +16,11 @@ public sealed record CarSpec
 {
     public required string Name { get; init; }
     public required BodySpec Body { get; init; }
-    public required JsonElement Powerplant { get; init; }
-    public required JsonElement Transmission { get; init; }
-    public required JsonElement Driveline { get; init; }
+    /// <summary>The whole drivetrain in one block, or else the next three separately.</summary>
+    public JsonElement? Drivetrain { get; init; }
+    public JsonElement Powerplant { get; init; }
+    public JsonElement Transmission { get; init; }
+    public JsonElement Driveline { get; init; }
     public required JsonElement Chassis { get; init; }
     public required SteeringSpec Steering { get; init; }
     public required BrakeSpec Brakes { get; init; }
@@ -38,6 +41,12 @@ public static class CarFactory
     {
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+    };
+
+    public static readonly Dictionary<string, Func<JsonElement, BodySpec, IReadOnlyList<Wheel>, bool, IDrivetrain>> Drivetrains = new()
+    {
+        ["revforge"] = (s, body, w, manual) => Revforge(manual ? Read<RevforgeSpec>(s) with { Manual = true } : Read<RevforgeSpec>(s), body, w),
     };
 
     public static readonly Dictionary<string, Func<JsonElement, IPowerplant>> Powerplants = new()
@@ -71,13 +80,22 @@ public static class CarFactory
             new(2, false, true, -b.CgToRearAxle, b.RearTrack / 2, new(car.RearTyres)),
             new(3, false, false, -b.CgToRearAxle, -b.RearTrack / 2, new(car.RearTyres)),
         ];
-        return new(b,
-            Find(Powerplants, car.Powerplant, "powerplant")(car.Powerplant),
-            Find(Transmissions, car.Transmission, "transmission")(car.Transmission),
-            Find(Drivelines, car.Driveline, "driveline")(car.Driveline, wheels),
-            Find(Suspensions, car.Chassis, "chassis")(car.Chassis, b, wheels),
+        return new(b, Drivetrain(car, wheels), Find(Suspensions, car.Chassis, "chassis")(car.Chassis, b, wheels),
             new(car.Steering, b.WheelBase, b.FrontTrack), new(car.Brakes), new(car.Aerodynamics), wheels);
     }
+
+    /// <summary>The car's own drivetrain, fitted to these wheels.</summary>
+    /// <param name="manual">The driver changes gear, where the drivetrain allows it.</param>
+    public static IDrivetrain Drivetrain(CarSpec car, IReadOnlyList<Wheel> wheels, bool manual = false) => car.Drivetrain is { } whole
+        ? Find(Drivetrains, whole, "drivetrain")(whole, car.Body, wheels, manual)
+        : new AssembledDrivetrain(
+            Find(Powerplants, car.Powerplant, "powerplant")(car.Powerplant),
+            Find(Transmissions, car.Transmission, "transmission")(car.Transmission),
+            Find(Drivelines, car.Driveline, "driveline")(car.Driveline, wheels), wheels);
+
+    /// <summary>A Revforge drivetrain to fit to this body and these wheels.</summary>
+    public static RevforgeDrivetrain Revforge(RevforgeSpec spec, BodySpec body, IReadOnlyList<Wheel> wheels) =>
+        new(spec, wheels, body.Mass, (body.CgToFrontBumper - body.CgToRearBumper) / 2);
 
     static T Read<T>(JsonElement settings) => settings.Deserialize<T>(Json)!;
 

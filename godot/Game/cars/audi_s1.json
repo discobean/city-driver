@@ -1,0 +1,26 @@
+{
+  "name": "Audi Sport Quattro S1 E2",
+  "body": {
+    "mass": 1090, "cgHeight": 0.48, "dynamicIndex": 0.8,
+    "cgToFrontAxle": 1.058, "cgToRearAxle": 1.146, "cgToFrontBumper": 2.08, "cgToRearBumper": 2.16,
+    "frontTrack": 1.501, "rearTrack": 1.501, "width": 1.86
+  },
+  // Boost is an estimate for the works car; the pressure setting then gives the 490 Nm of our figures.
+  "drivetrain": {
+    "type": "revforge",
+    "car": {
+      "cylinders": 5, "layout": "inline", "displacementCc": 2110, "boreMm": 79, "redlineRpm": 8500, "compressionRatio": 7.5, "fuelGrade": "race102", "aspiration": "turbo", "turboSize": "medium", "boostBar": 2.0, "turboRelease": "flutter", "antiLag": "air", "naturalBmepBar": 11.85, "exhaust": "straight", "pops": "strong", "insulation": "stripped", "drive": "all",
+      "boxKind": "synchro", "boxGears": 5, "boxFamily": "custom", "boxRatios": "2.9,1.9,1.4,1.09,0.86", "boxFinal": 3.5
+    },
+    "frontDifferential": { "kind": "clutch", "driveLock": 0.4 },
+    "rearDifferential": { "kind": "clutch", "driveLock": 0.5 },
+    "centreDifferential": { "kind": "torsen", "frontShare": 0.5 }
+  },
+  "chassis": { "type": "quarter-car", "rideFrequency": 2.2, "dampingRatio": 0.5, "unsprungMass": 40 },
+  "steering": { "maxAngle": 0.6, "rackSpeed": 4.2, "ratio": 14 },
+  "brakes": { "maxTorque": 6500, "frontBias": 0.55, "handbrakeTorque": 2600 },
+  "aerodynamics": { "drag": 0.49 },
+  "frontTyres": { "compound": "sport", "size": "245/45R16 96", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
+  "rearTyres": { "compound": "sport", "size": "245/45R16 96", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
+  "visual": { "model": "res://models/audi_s1.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 0.834, "forwardOffset": -0.016 }
+}

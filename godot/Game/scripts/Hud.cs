@@ -1,4 +1,4 @@
-using CityDriver.Sim;
+using CityDriver.Sim.Drivetrain;
 using Godot;
 
 namespace CityDriver;
@@ -9,14 +9,16 @@ public partial class Hud : CanvasLayer
     static readonly string[] Names = ["Front left", "Front right", "Rear left", "Rear right"];
 
     [Export] public CarNode Car { get; set; } = null!;
-    readonly Label _speed = new(), _tyres = new(), _message = new();
+    [Export] public Garage Garage { get; set; } = null!;
+    readonly Label _speed = new(), _tyres = new(), _message = new(), _engine = new();
 
     public override void _Ready()
     {
         Add(_speed, 34, Control.LayoutPreset.BottomLeft);
         Add(_tyres, 15, Control.LayoutPreset.TopLeft);
+        Add(_engine, 15, Control.LayoutPreset.TopRight);
         Add(_message, 24, Control.LayoutPreset.Center);
-        var keys = new Label { Text = "W/S throttle, brake   A/D steer   Space handbrake   E/Q selector up, down (R N D)   I start   R reset" };
+        var keys = new Label { Text = "W/S throttle, brake   A/D steer   Space handbrake   E/Q selector up, down (R N D)   I start   R reset\nC/V next, previous car   T manual or automatic (then E/Q change gear)", HorizontalAlignment = HorizontalAlignment.Right };
         Add(keys, 14, Control.LayoutPreset.BottomRight);
     }
 
@@ -25,8 +27,8 @@ public partial class Hud : CanvasLayer
         label.AddThemeFontSizeOverride("font_size", size);
         label.AddThemeColorOverride("font_outline_color", new(0, 0, 0, 0.7f));
         label.AddThemeConstantOverride("outline_size", 6);
-        label.GrowHorizontal = corner switch { Control.LayoutPreset.BottomRight => Control.GrowDirection.Begin, Control.LayoutPreset.Center => Control.GrowDirection.Both, _ => Control.GrowDirection.End };
-        label.GrowVertical = corner is Control.LayoutPreset.TopLeft ? Control.GrowDirection.End : Control.GrowDirection.Begin;
+        label.GrowHorizontal = corner switch { Control.LayoutPreset.BottomRight or Control.LayoutPreset.TopRight => Control.GrowDirection.Begin, Control.LayoutPreset.Center => Control.GrowDirection.Both, _ => Control.GrowDirection.End };
+        label.GrowVertical = corner is Control.LayoutPreset.TopLeft or Control.LayoutPreset.TopRight ? Control.GrowDirection.End : Control.GrowDirection.Begin;
         AddChild(label);
         label.SetAnchorsAndOffsetsPreset(corner, Control.LayoutPresetMode.Minsize, 16);
     }
@@ -34,9 +36,22 @@ public partial class Hud : CanvasLayer
     public override void _Process(double delta)
     {
         var v = Car.Vehicle;
-        _speed.Text = $"{Math.Abs(v.Body.Forward) * 3.6:F0} km/h   {v.Transmission.GearLabel}   {v.Engine.Omega * SimMath.ToRpm:F0} rpm";
+        _speed.Text = $"{Math.Abs(v.Body.Forward) * 3.6:F0} km/h   {v.Drivetrain.GearLabel}   {v.Drivetrain.EngineRpm:F0} rpm";
         _tyres.Text = string.Join("\n", v.Wheels.Select(w =>
             $"{Names[w.Index]}: {w.Contact.Load / 1000:F1} kN, {(w.Contact.Load <= 0 ? "in the air" : w.Contact.Sliding ? "sliding" : $"{w.Contact.Saturation * 100:F0}% of peak slip")}"));
-        _message.Text = v.Chassis.Crashed ? "Crashed. Press R to reset." : v.Engine.Running ? "" : "Engine stalled. Press I to start.";
+        _engine.Text = $"{Car.CarName}, {(Garage.Manual ? "manual" : "automatic")}\n{Engine(v.Drivetrain)}";
+        bool cranking = v.Drivetrain is RevforgeDrivetrain { Gauges.Cranking: true };
+        _message.Text = v.Chassis.Crashed ? "Crashed. Press R to reset." : v.Drivetrain.Running || cranking ? "" : "Engine stalled. Press I to start.";
+    }
+
+    static string Engine(IDrivetrain drivetrain)
+    {
+        if (drivetrain is not RevforgeDrivetrain r) return "";
+        var g = r.Gauges;
+        string text = $"{r.PeakTorque:F0} Nm, {r.PeakPowerKw:F0} kW\nTorque now: {g.Torque:F0} Nm";
+        if (g.Electric) return text;
+        if (g.BoostBar > 0.01) text += $"\nBoost: {g.BoostBar:F2} bar";
+        return text + $"\nClutch slip: {g.ClutchSlipKw:F0} kW\nCoolant {g.CoolantC:F0} °C, oil {g.OilC:F0} °C\nFuel: {g.FuelLitresPerHour:F0} L/h"
+            + $"\nGearbox: {(g.GearboxBroken ? "broken" : $"{g.GearboxLoad * 100:F0}% of its limit, {g.GearboxWear * 100:F0}% worn")}";
     }
 }

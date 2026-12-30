@@ -35,7 +35,7 @@ public partial class DriveTest : Node
             if (picture == "3-left") turned = _car.Vehicle.Body.Heading;
             await Save(picture);
             var b = _car.Vehicle.Body;
-            GD.Print($"{picture}: {b.Speed * 3.6:F1} km/h, {_car.Vehicle.Transmission.GearLabel}, heading {b.Heading * 57.3:F0}, node at {_car.Position}");
+            GD.Print($"{picture}: {b.Speed * 3.6:F1} km/h, {_car.Vehicle.Drivetrain.GearLabel}, heading {b.Heading * 57.3:F0}, node at {_car.Position}");
         }
         int marks = GetNode<SkidMarks>("Main/SkidMarks").Count;
         var camera = GetNode<ChaseCamera>("Main/Camera");
