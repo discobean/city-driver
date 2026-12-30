@@ -22,6 +22,7 @@ public partial class CarNode : Node3D
 
     CarSpec _spec = null!;
     readonly List<WheelNode> _wheels = [];
+    readonly List<AxleNode> _axles = [];
     Node3D? _body;
 
     public string CarName => _spec.Name;
@@ -41,6 +42,8 @@ public partial class CarNode : Node3D
         CarFile = file;
         foreach (var w in _wheels) w.Free();
         _wheels.Clear();
+        foreach (var a in _axles) a.Free();
+        _axles.Clear();
         _body?.Free();
 
         var visual = _spec.Visual.Deserialize<VisualSpec>(new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
@@ -57,6 +60,14 @@ public partial class CarNode : Node3D
             var node = new WheelNode(Vehicle, wheel);
             _wheels.Add(node);
             AddChild(node);
+        }
+        foreach (bool front in new[] { true, false })
+        {
+            if (!Vehicle.Suspension.IsSolid(front)) continue;
+            var pair = Vehicle.Wheels.Where(w => w.IsFront == front).ToArray();
+            var axle = new AxleNode(pair[0], pair[1]);
+            _axles.Add(axle);
+            AddChild(axle);
         }
         Pose();
         ResetPhysicsInterpolation();
@@ -106,5 +117,6 @@ public partial class CarNode : Node3D
         var b = Vehicle.Body;
         Transform = new(Axes.Facing(b.AxisForward, b.AxisUp), Axes.ToGodot(b.Origin));
         foreach (var w in _wheels) w.Pose();
+        foreach (var a in _axles) a.Pose();
     }
 }

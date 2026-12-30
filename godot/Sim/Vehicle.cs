@@ -20,7 +20,8 @@ public sealed class Vehicle(BodySpec spec, IDrivetrain drivetrain, ISuspension s
     bool _placed;
 
     public BodySpec Spec => spec;
-    public Body Body { get; } = new(spec, wheels, suspension.HubMass);
+    public Body Body { get; } = new(spec, wheels, suspension.HubMasses);
+    public ISuspension Suspension => suspension;
     /// <summary>Can be swapped for another at any time.</summary>
     public IDrivetrain Drivetrain { get; set; } = drivetrain;
     public Bodywork Bodywork { get; } = new(spec);
@@ -89,7 +90,7 @@ public sealed class Vehicle(BodySpec spec, IDrivetrain drivetrain, ISuspension s
         var along = w.Axle.Cross(normal).Normalized;
         var across = normal.Cross(along);
         var point = best < 0 ? Body.ToWorld(w.Hub) - normal * w.Tyre.Radius : touching[best].Point;
-        var velocity = Body.VelocityAt(Body.ToCar(point)) + Body.AxisUp * suspension.HubSpeeds[w.Index];
+        var velocity = suspension.VelocityAt(Body, w, point);
         double forward = velocity.Dot(along), left = velocity.Dot(across);
         _contactSpeed[w.Index] = forward;
         double lean = Math.Asin(Math.Clamp(w.Axle.Dot(normal), -1, 1));
@@ -98,7 +99,7 @@ public sealed class Vehicle(BodySpec spec, IDrivetrain drivetrain, ISuspension s
         w.Shear = along * w.Contact.ForceLong + across * w.Contact.ForceLat;
         if (best < 0) return default;
         var twist = Body.ToCarDirection(normal * w.Contact.AligningTorque);
-        return IndependentSuspension.ThroughLinks(Body, w, point, w.Shear) + new Wrench(Vec3.Zero, twist);
+        return suspension.ThroughLinks(Body, w, point, w.Shear) + new Wrench(Vec3.Zero, twist);
     }
 
     /// <summary>Stands the car on the ground here, moving at this speed the way it faces.</summary>

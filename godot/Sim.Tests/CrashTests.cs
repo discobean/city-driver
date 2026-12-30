@@ -41,7 +41,7 @@ static class CrashTests
     {
         Check.Test("3D: a tumbling body keeps its energy and momentum", () =>
         {
-            var body = new Body(Car().Spec, Car().Wheels, 1e-6);
+            var body = new Body(Car().Spec, Car().Wheels, [1e-6, 1e-6, 1e-6, 1e-6]);
             // Spinning about the middle axis, which is unstable: it must flip over and back by itself.
             body.Spin = new(0.02, 6, 0.02);
             var i = body.SprungInertia;

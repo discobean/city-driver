@@ -3,7 +3,8 @@ using Godot;
 namespace CityDriver;
 
 /// <summary>
-/// Takes a picture of each car, from the side and the front, to check that body and wheels fit.
+/// Takes a picture of each car, from the side and the front, to check that body and wheels fit, and from behind
+/// with its left wheels up on a kerb, to check that they move as their axles should.
 /// Run: godot-mono --path godot/Game --audio-driver Dummy res://tests/cars_test.tscn -- output-folder
 /// </summary>
 public partial class CarsTest : Node
@@ -26,6 +27,12 @@ public partial class CarsTest : Node
                 for (int f = 0; f < 3; f++) await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                 GetViewport().GetTexture().GetImage().SavePng($"{folder}/{System.IO.Path.GetFileNameWithoutExtension(car.CarFile)}-{view}.png");
             }
+            car.PlaceAt(120, 31.2, 0, 0);
+            car.Vehicle.Lift(0.3);
+            for (int t = 0; t < 200; t++) await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            camera.LookAtFromPosition(car.Position + new Vector3(0.3f, 0.35f, 4.6f), car.Position + new Vector3(0, 0.5f, 0));
+            for (int f = 0; f < 3; f++) await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+            GetViewport().GetTexture().GetImage().SavePng($"{folder}/{System.IO.Path.GetFileNameWithoutExtension(car.CarFile)}-kerb.png");
             GD.Print(car.CarName);
         }
         GetTree().Quit();

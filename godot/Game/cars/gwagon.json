@@ -19,8 +19,10 @@
     "rearDifferential": { "kind": "clutch", "driveLock": 0.45 },
     "centreDifferential": { "kind": "clutch", "frontShare": 0.4, "driveLock": 0.45 }
   },
-  // Anti-roll bars: 0, or left out, means none. Stiff at the front, or it leans until it falls over.
-  "chassis": { "type": "quarter-car", "rideFrequency": 1.2, "dampingRatio": 0.42, "unsprungMass": 65, "frontAntiRoll": 90000, "rearAntiRoll": 20000 },
+  // Anti-roll bars: 0, or left out, means none. Stiff at the front, or it leans until it falls over. The solid
+  // rear axle resists lean too, so its bar is light.
+  "chassis": { "type": "quarter-car", "rideFrequency": 1.2, "dampingRatio": 0.42, "unsprungMass": 65, "frontAntiRoll": 90000, "rearAntiRoll": 10000,
+    "rearSolidAxle": { "mass": 120, "springSpacing": 1.05 } },
   "steering": { "maxAngle": 0.62, "rackSpeed": 2.8, "ratio": 19 },
   "brakes": { "maxTorque": 11000, "frontBias": 0.6, "handbrakeTorque": 6500 },
   "aerodynamics": { "drag": 0.943 },

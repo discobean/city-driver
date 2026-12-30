@@ -44,7 +44,7 @@ There is no Windows build yet.
 | --- | --- | --- |
 | Everything that turns the wheels | `IDrivetrain` | `RevforgeDrivetrain` |
 | The car as a solid, free to move and turn any way | | `Body` |
-| Suspension | `ISuspension` | `IndependentSuspension` |
+| Suspension | `ISuspension` | `Suspension`: two of `Axle`, each independent or solid |
 | Roof, sides, floor and bumpers | | `Bodywork` |
 | Road | `ITerrain` | `ProvingGround` |
 | Tyres | | `Tyre` (shape and grip) and `TyreContact` (the moving patch) |
@@ -63,6 +63,10 @@ describes an engine in its format; `Native/revforge/README.md` lists what we cha
 `Garage.cs`. `scale` and `forwardOffset` line the model's wheel arches up with the axles.
 **Anti-roll bars** are optional: `frontAntiRoll` and `rearAntiRoll` in a car's `chassis` block, in N/m. They resist
 lean without stiffening the ride. Leave one out, or set it to 0, for no bar at that end. Only the G-Wagon has them so far.
+
+**Solid axles** are optional too: `frontSolidAxle` and `rearSolidAxle` in the `chassis` block, each with the beam's
+`mass` in kg, `springSpacing` between its left and right springs in m, and optionally `rollCentre`, the height of its
+links above the axle in m. Leave one out for independent suspension at that end. The G-Wagon has one at the rear.
 
 **To add a kind of part**, implement its interface and register its name in `CarFactory`.
 

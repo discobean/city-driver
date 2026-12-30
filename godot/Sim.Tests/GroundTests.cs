@@ -37,6 +37,33 @@ static class GroundTests
         public Surface Sample(double x, double y) => new(grade * y, 0, -grade * _n, _n, 1);
     }
 
+    /// <summary>Level, but for a 10 cm shelf under the left rear wheel of a car at the origin.</summary>
+    sealed class Shelf : ITerrain
+    {
+        public Surface Sample(double x, double y) => new(x < 0 && y > 0 ? 0.1 : 0, 0, 0, 1, 1);
+    }
+
+    /// <summary>Bumps 8 cm high and 2.5 m apart that lift the left and right wheels in turn.</summary>
+    sealed class Ruts : ITerrain
+    {
+        public Surface Sample(double x, double y)
+        {
+            double k = 2 * Math.PI / 2.5, side = y > 0 ? 1 : -1, slope = 0.04 * k * side * Math.Cos(k * x), n = 1 / Math.Sqrt(1 + slope * slope);
+            return new(0.04 * (1 + side * Math.Sin(k * x)), -slope * n, 0, n, 1);
+        }
+    }
+
+    /// <summary>The G-Wagon with other axles. Null is independent.</summary>
+    static Vehicle GWagon(string? frontAxle, string? rearAxle, double frontBar, double rearBar)
+    {
+        var spec = CarSpec.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "cars/gwagon.json")));
+        var chassis = System.Text.Json.Nodes.JsonNode.Parse(spec.Chassis.GetRawText())!.AsObject();
+        chassis["frontSolidAxle"] = frontAxle is null ? null : System.Text.Json.Nodes.JsonNode.Parse(frontAxle);
+        chassis["rearSolidAxle"] = rearAxle is null ? null : System.Text.Json.Nodes.JsonNode.Parse(rearAxle);
+        (chassis["frontAntiRoll"], chassis["rearAntiRoll"]) = (frontBar, rearBar);
+        return CarFactory.Build(spec with { Chassis = System.Text.Json.JsonSerializer.SerializeToElement(chassis) });
+    }
+
     public static void Run()
     {
         Check.Test("ground: level where it should be, and no steps", () =>
@@ -137,6 +164,61 @@ static class GroundTests
             Check.That(front < 0.75 * none && rear < 0.75 * none && both < Math.Min(front, rear), $"none {none:F1}, front {front:F1}, rear {rear:F1}, both {both:F1} deg");
             Check.Near(Bounce(With(40000, 40000)), Bounce(With(0, 0)), 0, 1e-6, "lowest point after a drop");
             return $"leans {none:F1} deg with none, {front:F1} with a front bar, {rear:F1} with a rear one, {both:F1} with both; same ride";
+        });
+        Check.Test("suspension: a solid axle tilts as one, and keeps its tyres flat when the body leans", () =>
+        {
+            const string Beam = """{ "mass": 120, "springSpacing": 1.05 }""";
+            // One rear wheel on a block: how far the other one leans, and whether every wheel still carries its share.
+            (double Other, double Load) Step(string? beam)
+            {
+                var car = GWagon(beam, beam, 0, 0);
+                car.Terrain = new Shelf();
+                Drive(car, 4, new(Brake: 1));
+                Check.Near(car.Wheels[2].Lean, car.Wheels[3].Lean, 0, 1e-9, "lean of the two wheels");
+                return (Math.Abs(car.Wheels[3].Contact.Camber) * 57.3, car.Wheels.Sum(w => w.Contact.Load) / (car.Spec.Mass * Gravity));
+            }
+            (double Lean, double Camber) Corner(string? beam)
+            {
+                var car = GWagon(beam, beam, 0, 0);
+                car.Terrain = new FlatTerrain();
+                car.Place(0, 0, 0, 16);
+                Drive(car, 4, new(Throttle: 0.25, Steer: 0.12));
+                return (Math.Abs(car.Body.Roll) * 57.3, Math.Abs(car.Wheels[2].Contact.Camber) * 57.3);
+            }
+            var solid = Step(Beam);
+            Check.Near(solid.Load, 1, 0, 0.01, "share of the weight carried");
+            Check.That(solid.Other > 2, $"the far wheel leans only {solid.Other:F1} deg");
+            var (lean, flat) = Corner(Beam);
+            var (_, tilted) = Corner(null);
+            double wide = Corner("""{ "mass": 120, "springSpacing": 1.6 }""").Lean;
+            Check.That(flat < 0.5 * tilted, $"in a corner its tyre leans {flat:F1} deg, independent {tilted:F1}");
+            Check.That(lean > 1.2 * wide, $"leans {lean:F1} deg on narrow springs, {wide:F1} on wide ones");
+            return $"far wheel leans {solid.Other:F1} deg with one on a 10 cm block; in a corner the tyre leans {flat:F1} deg, independent {tilted:F1}; body {lean:F1} deg on narrow springs, {wide:F1} on wide";
+        });
+        Check.Test("suspension: solid axles at either or both ends stay steady on rough ground", () =>
+        {
+            const string Beam = """{ "mass": 120, "springSpacing": 1.05 }""";
+            var results = new List<string>();
+            foreach (var (name, front, rear) in new[] { ("rear", null, Beam), ("both", Beam, Beam), ("neither", (string?)null, (string?)null) })
+            {
+                double hardest = 0;
+                foreach (double speed in new[] { 3.0, 8, 14, 20 })
+                {
+                    var car = GWagon(front, rear, 90000, 10000);
+                    car.Terrain = new Ruts();
+                    Place(car, 0, 0, 0, speed);
+                    Drive(car, 6, new(Throttle: 0.2), () => hardest = Math.Max(hardest, car.Wheels.Max(w => w.Contact.Load)));
+                    Check.That(!car.Overturned && double.IsFinite(car.Body.X), $"{name} at {speed * 3.6:F0} km/h crashed");
+                    // On level ground again, everything dies away.
+                    car.Terrain = new FlatTerrain();
+                    Drive(car, 12, new(Brake: 1));
+                    double still = 0;
+                    Drive(car, 1, new(Brake: 1), () => { foreach (double v in car.Suspension.HubSpeeds) still = Math.Max(still, Math.Abs(v)); });
+                    Check.That(still < 1e-3, $"{name} at {speed * 3.6:F0} km/h still shakes at {still} m/s");
+                }
+                results.Add($"{name} {hardest / 1000:F0} kN");
+            }
+            return "hardest hit with solid axles at " + string.Join(", ", results);
         });
         Check.Test("ground: humps at 40 and 70 km/h", () =>
         {

@@ -39,7 +39,8 @@ public readonly record struct Wrench(Vec3 Force, Vec3 Torque)
 public sealed class Body
 {
     readonly BodySpec _spec;
-    readonly double _sprung, _hub;
+    readonly double _sprung;
+    readonly double[] _hubMass;
     readonly Vec3 _centre, _inertia;            // centre and inertia of the sprung mass
     readonly Vec3[] _hubs;                      // at rest, from that centre
     readonly double[,] _inverse;                // of the 6x6 mass matrix, forces first
@@ -60,17 +61,18 @@ public sealed class Body
     public Vec3 SprungInertia => _inertia;
     Vec3 CentreOfGravity => new(0, 0, _spec.CgHeight);
 
-    /// <param name="hubMass">Wheel, hub and brake at each corner, kg.</param>
-    public Body(BodySpec spec, IReadOnlyList<Wheel> wheels, double hubMass)
+    /// <param name="hubMass">What each wheel carries that is not on springs, kg.</param>
+    public Body(BodySpec spec, IReadOnlyList<Wheel> wheels, IReadOnlyList<double> hubMass)
     {
         _spec = spec;
-        _hub = hubMass;
-        _sprung = spec.Mass - wheels.Count * hubMass;
+        _hubMass = [.. hubMass];
+        _sprung = spec.Mass - _hubMass.Sum();
+        double Carried(Func<Wheel, double> each) => wheels.Sum(w => _hubMass[w.Index] * each(w));
         // Taking the wheels away moves the centre of gravity of what is left.
-        _centre = new(-hubMass * wheels.Sum(w => w.X) / _sprung, 0, Math.Max((spec.Mass * spec.CgHeight - hubMass * wheels.Sum(w => w.Tyre.Radius)) / _sprung, 0));
+        _centre = new(-Carried(w => w.X) / _sprung, 0, Math.Max((spec.Mass * spec.CgHeight - Carried(w => w.Tyre.Radius)) / _sprung, 0));
         double track = (spec.FrontTrack + spec.RearTrack) / 2;
         var (roll, pitch) = BoxInertia(_sprung, spec.CgToFrontBumper + spec.CgToRearBumper, track, 2 * _centre.Z);
-        double yaw = spec.YawInertia - hubMass * wheels.Sum(w => w.X * w.X + w.Y * w.Y) - _sprung * Sq(_centre.X);
+        double yaw = spec.YawInertia - Carried(w => w.X * w.X + w.Y * w.Y) - _sprung * Sq(_centre.X);
         if (yaw < 0.3 * spec.YawInertia) throw new ArgumentException("The wheels are too heavy for this yaw inertia.");
         _inertia = new(roll, pitch, yaw);
         _hubs = [.. wheels.Select(w => new Vec3(w.X, w.Y, w.Tyre.Radius) - _centre)];
@@ -88,9 +90,10 @@ public sealed class Body
         {
             Vec3 a = j switch { 0 => new(1, 0, 0), 1 => new(0, 1, 0), 2 => new(0, 0, 1), _ => default };
             Vec3 w = j switch { 3 => new(1, 0, 0), 4 => new(0, 1, 0), 5 => new(0, 0, 1), _ => default };
-            foreach (var r in _hubs)
+            for (int i = 0; i < _hubs.Length; i++)
             {
-                var f = (a + w.Cross(r)).Without(Vec3.Up) * _hub;
+                var r = _hubs[i];
+                var f = (a + w.Cross(r)).Without(Vec3.Up) * _hubMass[i];
                 var t = r.Cross(f);
                 m[0, j] += f.X; m[1, j] += f.Y; m[2, j] += f.Z; m[3, j] += t.X; m[4, j] += t.Y; m[5, j] += t.Z;
             }
@@ -185,7 +188,7 @@ public sealed class Body
         for (int i = 0; i < _hubs.Length; i++)
         {
             var r = _hubs[i];
-            var f = (Spin.Cross(Spin.Cross(r)) + 2 * Spin.Cross(new Vec3(0, 0, hubSpeeds[i]))).Without(Vec3.Up) * -_hub;
+            var f = (Spin.Cross(Spin.Cross(r)) + 2 * Spin.Cross(new Vec3(0, 0, hubSpeeds[i]))).Without(Vec3.Up) * -_hubMass[i];
             w += new Wrench(f, r.Cross(f));
         }
         Kick(new(w.Force * h, w.Torque * h));

@@ -67,7 +67,7 @@ public static class CarFactory
 
     public static readonly Dictionary<string, Func<JsonElement, BodySpec, IReadOnlyList<Wheel>, ISuspension>> Suspensions = new()
     {
-        ["quarter-car"] = (s, body, w) => new IndependentSuspension(Read<SuspensionSpec>(s), body, w),
+        ["quarter-car"] = (s, body, w) => new Suspension(Read<SuspensionSpec>(s), body, w),
     };
 
     public static Vehicle Build(CarSpec car)

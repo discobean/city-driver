@@ -13,7 +13,7 @@ public struct Touch
     public double Friction;
     /// <summary>Pushing the wheel away, N.</summary>
     public double Force;
-    internal double Spring, Stiffness, Damping;
+    internal double Spring, Damping;
 }
 
 /// <summary>A tyre's footprint, in world axes.</summary>
