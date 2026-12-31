@@ -2,38 +2,22 @@
 
 The car physics from the JavaScript version, ported to C#, with a small Godot 4.8 (.NET) game around it.
 
-**This branch, `sound-firing-order`, is an earlier version**, kept for its engine sound, which we simulate ourselves in
-C#. It has only the Mustang, on flat ground, and no tyre or gearbox sounds. `master` has the current game: eight cars,
-hills and ramps, and sound from Revforge.
-
 ```
 Sim/         the physics. Plain C#, no Godot reference
 Sim.Tests/   checks the physics on its own
-Game/        the Godot project: input, car, tyres, skid marks, camera, sound
+Game/        the Godot project: input, car, tyres, skid marks, camera
 ```
 
 ## Run
 
-From a fresh checkout, build it and import the model once:
-
 ```bash
-dotnet build godot/Game
-godot-mono --headless --path godot/Game --import
-```
-
-Then play:
-
-```bash
-godot-mono --path godot/Game
-```
-
-To hear the engine, hold W up through the gears, then let go. Tests:
-
-```bash
+godot-mono --path godot/Game --editor     # then press Play
 dotnet run --project godot/Sim.Tests -c Release
 godot-mono --path godot/Game res://tests/drive_test.tscn
 godot-mono --path godot/Game res://tests/sound_test.tscn
 ```
+
+From a fresh checkout, build once first: `dotnet build godot/Game`.
 
 Keys: W/S throttle and brake, A/D steer, Space handbrake, E/Q selector up and down (R N D), I start,
 R reset. Arrow keys also work. Every key is all or nothing; the physics itself accepts anything between.
