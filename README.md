@@ -1,151 +1,77 @@
 # City Driver
 
-A top-down city driving game (GTA 1 style), built with vanilla JavaScript,
-[three.js] and [Vite]. Right now it's a **vehicle-physics sandbox**: you drive
-on a real circuit (Monza, baked from OpenStreetMap) with a detailed,
-physically grounded car model, a live tuning "garage", and optional
-multiplayer. The city itself comes later.
+A driving game in 3D, built with Godot 4.8 and C#. Its cars are simulated in detail: engine, gearbox, differentials,
+suspension and tyres, with sound made live by the same simulation. There are no driver aids and no recordings.
 
-There is also a newer 3D version in Godot, with its own C# physics, eight cars, hills and
-ramps. It lives in [`godot/`](godot/README.md) and runs separately from everything below.
+For now it is a proving ground with eight cars, hills, ramps, walls and kerbs. The city comes later.
 
 ## Run it
 
+You need the .NET version of Godot 4.8 (`godot-mono`), the .NET 10 SDK, and `clang++` (macOS: Xcode command line
+tools). Set it up once:
+
 ```bash
-make local        # or: npm install && npm run dev
+dotnet build godot/Game
+godot-mono --headless --path godot/Game --import
 ```
 
-Then open the URL Vite prints (usually http://localhost:5173). Run `make` on
-its own to list every task.
+Then play:
 
-| Task                | What it does                                                   |
-| ------------------- | -------------------------------------------------------------- |
-| `make local`        | Vite dev server with hot reload                                |
-| `make build`        | Static production bundle into `dist/`                          |
-| `make preview`      | Serve the production build locally                             |
-| `make share`        | Deploy `dist/` to Cloudflare Pages (`npx wrangler`)            |
-| `make server`       | Run the multiplayer server (Go, `:8080`), see `server/README.md` |
-| `make wheel-helper` | Logitech G29 bridge for macOS, see `wheel-helper/README.md`    |
-| `make test`         | Golden replays + physics oracles + regression tests            |
-| `make check`        | Physics invariants + preset lint over every scenario           |
-| `make baseline`     | Rewrite the golden traces (only after an *intended* physics change) |
+```bash
+godot-mono --path godot/Game
+```
+
+It has only been run on macOS. There is no Windows build yet.
 
 ## Controls
 
-Keyboard defaults are below. Every binding can be changed in the in-game
-controller panel.
+| Key | Action |
+| --- | --- |
+| `W` / `↑` | Throttle |
+| `S` / `↓` | Brake |
+| `A` `D` / `←` `→` | Steer |
+| `Space` | Handbrake |
+| `E` / `Q` | Selector up / down (R N D), or change gear in manual |
+| `T` | Manual or automatic |
+| `C` / `V` | Next / previous car |
+| `I` | Start the engine |
+| `R` | Reset the car |
 
-| Key            | Action                          |
-| -------------- | ------------------------------- |
-| `W` / `↑`      | Throttle                        |
-| `S` / `↓`      | Brake / reverse                 |
-| `A` `D` / `← →`| Steer                           |
-| `Space`        | Handbrake (in the garage: drop the car) |
-| `C`            | Clutch                          |
-| `E` / `Q`      | Shift up / down                 |
-| `1`–`8`, `0`, `` ` `` | H-gate: gear, neutral, reverse (full manual) |
-| `R`            | Reset the car                   |
-| `I` / `K`      | Start engine / toggle ignition  |
-| `N`            | DCT auto ↔ sport                |
-| `G` / `L`      | Cycle gearbox / drive layout    |
-| `B`            | Cycle camera                    |
-| `F` `V`        | Force-vector / velocity overlays |
-| `M`            | Sound on/off                    |
-| `O`            | Track map                       |
-
-**Gamepads** (DualSense, Xbox, anything that reports the standard mapping) and
-the **Logitech G29** wheel (analog pedals, H-shifter, paddles) are supported.
-Open `/controller` to see a live readout of any connected device and the exact
-game mapping it produces.
-
-## The physics
-
-Simulated at a fixed 120 Hz (`src/config.js`) with 4 internal substeps. Every
-subsystem is a pluggable module with its own registry and its own tuning
-controls:
-
-- **Tyres** (`src/tyre.js`): an analytic **brush model** with parabolic
-  contact pressure, carried as an elastoplastic carcass-deflection state with
-  relaxation lengths and **one combined-slip ellipse** (no per-axis friction
-  circle). Grip, stiffness, contact patch, rolling radius, camber thrust and
-  wheel inertia are derived from physical inputs (size placard, load index,
-  inflation pressure, component masses, carcass/belt stiffness) instead of
-  tuned. Holds a parked car at standstill without jitter. See
-  `docs/tyre-physics-roadmap.md`.
-- **Chassis** (`src/chassis.js`): a quarter-car model per corner (sprung and
-  unsprung mass, tyre vertical stiffness, rim contact) producing weight
-  transfer, roll and pitch. Older rigid/sprung/compliant models are kept but
-  deprecated.
-- **Powerplant** (`src/powerplant.js`): combustion engine with a fitted torque
-  curve, stall and ignition, or an electric motor.
-- **Transmission** (`src/transmission.js`): full manual with a modelled clutch
-  (bite point, take-up, capacity), automated manual, torque-converter
-  automatic, and dual-clutch.
-- **Driveline** (`src/driveline.js`): RWD / FWD / AWD with limited-slip diffs
-  (lock + preload). Drive torque and the brakes are solved implicitly across
-  the coupled wheels, so an open diff behaves like one and the brakes never add
-  energy.
-- **Steering** (in `src/vehicle.js`): rate-limited, speed-sensitive ratio,
-  Ackermann geometry, and an optional steering-gyro aid.
-- **Driver aids** (`src/aids.js`): traction control, ABS and stability control
-  as a sensor → actuator pipeline. All are off by default and exact no-ops when off.
-- **Terrain** (`src/terrain.js`): height, surface normal and friction per
-  point, so slopes, banking, bumps and low-grip surfaces feed the model.
-- **Resistance**: aero drag (CdA) and rolling resistance, set per car.
+The selector changes direction only at a standstill. A stopped car drops into neutral, so on a hill it can roll back a
+little before it pulls away.
 
 ## Cars
 
-`src/presets.js` holds real-car presets (Fiat 126p up to Veyron, plus a bus).
-`src/lpc-presets.js` loads the DRIVE Low Poly Cars roster from per-car JSON +
-GLB in `src/assets/`. To add one, follow `docs/adding-a-vehicle.md`: a preset
-must set every value coupled to its engine or scale, and `make check` lints
-this.
+| Car | Driven wheels | Gears | Torque | 0-100 km/h | Top speed |
+| --- | --- | --- | --- | --- | --- |
+| Ford Mustang GT (S550) | rear | 6 | 542 Nm | 6.0 s | 267 km/h |
+| Lamborghini Aventador LP700-4 | all | 7 | 690 Nm | 4.5 s | 318 km/h |
+| Audi Sport Quattro S1 E2 | all | 5 | 490 Nm | 4.9 s | 305 km/h |
+| Porsche 911 Turbo (930) | rear | 4 | 432 Nm | 5.9 s | 264 km/h |
+| Nissan Skyline GT-R (R34) | all | 6 | 392 Nm | 5.4 s | 270 km/h |
+| Mercedes-AMG G63 | all | 9 | 850 Nm | 5.8 s | 249 km/h |
+| Jeep Wrangler Rubicon 392 | all | 8 | 637 Nm | 7.0 s | 225 km/h |
+| Fiat 126p 650 | rear | 4 | 41 Nm | 36 s | 112 km/h |
 
-## Project layout
+These are what the simulation does, not the makers' figures. Full-throttle upshifts take about a second in the
+automatics, which costs the G63 and the Wrangler the most.
+
+## The ground
+
+The car starts on a level straight. Three jump ramps line its right side; humps and a one-sided ramp that rolls the
+car over line its left. Kerbs and walls stand further out, a banked ring lies to the left, and rolling hills surround
+it all.
+
+## What is where
 
 ```
-index.html            game entry (loads src/main.js)
-controller.html       /controller: live gamepad / wheel debug page
-src/
-  main.js             game loop (fixed-step physics + render), HUD, garage, shortcuts
-  config.js           timestep + world scale
-  vehicle.js          vehicle integration: steering, clutch, per-wheel forces
-  tyre.js             brush tyre model + physical tyre identity
-  chassis.js          suspension / load-transfer models
-  powerplant.js       engines and electric motor
-  transmission.js     gearboxes
-  driveline.js        diffs + coupled drive/brake solve
-  aids.js             TC / ABS / ESC
-  terrain.js          ground height / normal / friction
-  layout.js           data-driven axle + wheel layout
-  presets.js          real-car presets + preset lint
-  lpc-presets.js      Low Poly Cars roster
-  tweaks.js           live tuning "garage" panel
-  camera.js           follow / chase camera (view intent only)
-  gl/                 three.js renderer + model modifications
-  renderer.js         2D debug overlay (force vectors, loads)
-  skids.js            skid marks from the tyre contact strips
-  engineAudio.js      procedural engine sound (Web Audio)
-  controllers/        keyboard, gamepad, G29 (WebHID + helper), rebind wizard
-  gamepad.js          shared standard-gamepad mapping
-  mp/                 multiplayer client (WebRTC)
-  tracks/             Monza track + scenery data
-  assets/             car meshes (GLB) + per-car configs
-server/               Go WebRTC relay hub for multiplayer (no physics)
-wheel-helper/         node-hid bridge for the G29 on macOS
-tools/                replay harness, golden traces, physics oracles and tests
-docs/                 adding a vehicle, tyre physics roadmap
+godot/        the game: physics, tests, Godot project and the engine simulation. See godot/README.md
+tools/models/ scripts that build the low-poly G-Wagon, Wrangler and Fiat
+docs/         other notes
 ```
 
-## Path to Steam
+[godot/README.md](godot/README.md) explains how a car is put together and how to add one, and how to run the tests.
+The engine, gearbox and sound come from [Revforge](https://github.com/Wasabules/revforge) (MIT).
 
-The game is plain static web tech, so the usual route is:
-
-1. `make build` produces a static bundle in `dist/`.
-2. Wrap `dist/` in a desktop shell, **Electron** or **Tauri** (Tauri gives a
-   much smaller binary), to get a native `.exe` / `.app`.
-3. Ship that build through Steamworks (optionally integrate the Steamworks SDK
-   via `steamworks.js` for achievements, etc.).
-
-[Vite]: https://vitejs.dev
-[three.js]: https://threejs.org
+The rest of the repository is the earlier browser version, described in
+[docs/javascript-version.md](docs/javascript-version.md).
