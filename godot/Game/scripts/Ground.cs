@@ -33,7 +33,8 @@ public partial class Ground : Node3D
         _far.CastShadow = GeometryInstance3D.ShadowCastingSetting.Off;
         AddChild(_far);
         foreach (var f in _ground.Features) AddChild(new MeshInstance3D { Mesh = Build(f), MaterialOverride = _built });
-        AddChild(TrackMesh.Build(_ground));
+        AddChild(TrackMesh.Build(_ground.Tracks[0], _ground, TrackMesh.Fairground));
+        AddChild(TrackMesh.Build(_ground.Tracks[1], _ground, TrackMesh.Timber));
         var concrete = new StandardMaterial3D { AlbedoColor = new(0.62f, 0.6f, 0.56f), Roughness = 0.9f };
         foreach (var b in _ground.Blocks)
             AddChild(new MeshInstance3D

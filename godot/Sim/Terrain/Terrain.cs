@@ -14,8 +14,8 @@ public interface ITerrain
     double HeightAt(double x, double y) => Sample(x, y).Height;
     /// <summary>What this point would fall on, or has sunk into: a raised road, or the ground.</summary>
     Surface Under(Vec3 at) => Sample(at.X, at.Y);
-    /// <summary>A raised road above the ground.</summary>
-    StuntTrack? Track => null;
+    /// <summary>Raised roads above the ground.</summary>
+    IReadOnlyList<StuntTrack> Tracks => [];
     /// <summary>Solid things standing on it.</summary>
     IReadOnlyList<Block> Blocks => [];
 }

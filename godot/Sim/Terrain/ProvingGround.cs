@@ -61,14 +61,14 @@ public sealed record Hump(double X, double Y, double Width, double Rise, double 
 
 /// <summary>
 /// Dry tarmac to test cars on: a level straight with jump ramps along its right side and humps along its
-/// left, a banked ring, a raised stunt track, and rolling hills all around that go on for ever.
+/// left, a banked ring, two raised stunt tracks, and rolling hills all around that go on for ever.
 /// </summary>
 public sealed class ProvingGround : ITerrain
 {
-    // Level ground: the straight along x, a disc under the ring, and under the stunt track. The hills grow over Blend metres.
+    // Level ground: the straight along x, a disc under the ring, and under each stunt track. The hills grow over Blend metres.
     const double StraightStart = -90, StraightEnd = 720, StraightHalfWidth = 45, Blend = 90;
     const double RingX = 120, RingY = 215, RingInside = 45, RingWidth = 26, RingRise = 4.5, RingBack = 24;
-    const double TrackWest = 365, TrackEast = 775, TrackSouth = 115, TrackNorth = 445;
+    static readonly (double West, double East, double South, double North)[] UnderTracks = [(365, 775, 115, 445), (-655, -175, 5, 285)];
     // The slope a wheel feels is averaged over about the length of a tyre's contact patch.
     const double Patch = 0.06;
 
@@ -93,7 +93,7 @@ public sealed class ProvingGround : ITerrain
         new(480, -14, 0.3, 1.6, 1.6, 1.1), new(560, 30, 0, 0.6, 16, 2.0),
     ];
 
-    public StuntTrack Track { get; } = new();
+    public IReadOnlyList<StuntTrack> Tracks { get; } = [StuntTrack.HumpsAndGap(), StuntTrack.LittleRamp()];
 
     public Surface Sample(double x, double y)
     {
@@ -103,8 +103,17 @@ public sealed class ProvingGround : ITerrain
         return new(Height(x, y), -slopeX * n, -slopeY * n, n, 1);
     }
 
-    public double HeightAt(double x, double y) => Track.Above(x, y)?.Height ?? Height(x, y);
-    public Surface Under(Vec3 at) => Track.Under(at) ?? Sample(at.X, at.Y);
+    public double HeightAt(double x, double y)
+    {
+        foreach (var t in Tracks) if (t.Above(x, y) is { } road) return road.Height;
+        return Height(x, y);
+    }
+
+    public Surface Under(Vec3 at)
+    {
+        foreach (var t in Tracks) if (t.Under(at) is { } road) return road;
+        return Sample(at.X, at.Y);
+    }
 
     public double Height(double x, double y)
     {
@@ -119,8 +128,8 @@ public sealed class ProvingGround : ITerrain
     {
         double ring = Math.Sqrt((x - RingX) * (x - RingX) + (y - RingY) * (y - RingY));
         double straight = Math.Sqrt(Sq(Outside(x, StraightStart, StraightEnd)) + Sq(Outside(y, -StraightHalfWidth, StraightHalfWidth)));
-        double track = Math.Sqrt(Sq(Outside(x, TrackWest, TrackEast)) + Sq(Outside(y, TrackSouth, TrackNorth)));
-        double away = Math.Min(Math.Min(straight, track), ring - (RingInside + RingWidth + RingBack));
+        double away = Math.Min(straight, ring - (RingInside + RingWidth + RingBack));
+        foreach (var (west, east, south, north) in UnderTracks) away = Math.Min(away, Math.Sqrt(Sq(Outside(x, west, east)) + Sq(Outside(y, south, north))));
         return Bank(ring) + (away > 0 ? Smooth(away / Blend) * Hills(x, y) : 0);
     }
 

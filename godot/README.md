@@ -16,7 +16,7 @@ dotnet run --project godot/Sim.Tests -c Release
 godot-mono --path godot/Game res://tests/drive_test.tscn
 godot-mono --path godot/Game --audio-driver Dummy res://tests/cars_test.tscn -- folder     # pictures of each car
 godot-mono --path godot/Game --audio-driver Dummy res://tests/hills_test.tscn -- folder    # pictures on hills and ramps
-godot-mono --path godot/Game --audio-driver Dummy res://tests/track_test.tscn -- folder    # and on the stunt track
+godot-mono --path godot/Game --audio-driver Dummy res://tests/track_test.tscn -- folder    # and on the stunt tracks
 godot-mono --path godot/Game res://tests/sound_test.tscn     # silent, but needs an audio device
 ```
 
@@ -32,7 +32,7 @@ godot-mono --path godot/Game res://tests/sound_test.tscn     # silent, but needs
 | The car as a solid, free to move and turn any way | | `Body` |
 | Suspension | `ISuspension` | `Suspension`: two of `Axle`, each independent or solid |
 | Roof, sides, floor and bumpers | | `Bodywork` |
-| Road | `ITerrain` | `ProvingGround`, with its raised `StuntTrack` |
+| Road | `ITerrain` | `ProvingGround`, with two raised `StuntTrack`s |
 | Tyres | | `Tyre` (shape and grip) and `TyreContact` (the moving patch) |
 | The rest | | `Steering`, `Brakes`, `Aerodynamics` |
 
@@ -51,7 +51,7 @@ describes an engine in its format; `Native/revforge/README.md` lists what we cha
 **To add a car**, copy `Game/cars/mustang_gt.json` and add its name to `Cars` in
 `Garage.cs`. `scale` and `forwardOffset` line the model's wheel arches up with the axles.
 
-**Models** of the G-Wagon, Wrangler and Fiat are built by the scripts in `tools/models`, which share `lowpoly.py`. Run
+**Models** of the G-Wagon, Wrangler, Fiat and Stunt Car are built by the scripts in `tools/models`, which share `lowpoly.py`. Run
 one with an output file, copy that to `Game/models`, then run `godot-mono --headless --path godot/Game --import`.
 
 **Differentials** are `frontDifferential`, `centreDifferential` and `rearDifferential` in the `drivetrain` block. Their

@@ -1,0 +1,28 @@
+{
+  "name": "Stunt Car",
+  "body": {
+    "mass": 1050, "cgHeight": 0.52, "dynamicIndex": 0.8,
+    "cgToFrontAxle": 1.40, "cgToRearAxle": 1.30, "cgToFrontBumper": 1.876, "cgToRearBumper": 1.90,
+    "frontTrack": 1.62, "rearTrack": 1.66, "width": 1.36, "height": 1.44, "clearance": 0.28
+  },
+  // After the hot rod in Stunt Car Racer: a tube frame round a 6.2 litre V8 with a blower. The wheels stand outside the
+  // body, so "width" is the frame's.
+  "drivetrain": {
+    "type": "revforge", "shiftMode": "sport",
+    "car": {
+      "cylinders": 8, "layout": "cross_plane", "displacementCc": 6200, "boreMm": 103, "redlineRpm": 6600, "compressionRatio": 9,
+      "aspiration": "supercharger", "superchargerKind": "roots", "boostBar": 0.35,
+      "exhaust": "straight", "routing": "dual", "pops": "strong", "placement": "front", "drive": "rear",
+      "boxKind": "converter", "boxGears": 4, "boxFamily": "custom", "boxRatios": "2.48,1.48,1.0,0.75", "boxFinal": 3.7
+    },
+    "rearDifferential": { "kind": "clutch", "driveLock": 0.5 }
+  },
+  // Soft and long, to land jumps on.
+  "chassis": { "type": "quarter-car", "rideFrequency": 1.6, "dampingRatio": 0.5, "unsprungMass": 45, "frontAntiRoll": 14000, "rearAntiRoll": 4000 },
+  "steering": { "maxAngle": 0.52, "rackSpeed": 3.6, "ratio": 15 },
+  "brakes": { "maxTorque": 5600, "frontBias": 0.58, "handbrakeTorque": 3000 },
+  "aerodynamics": { "drag": 0.75 },
+  "frontTyres": { "compound": "sport", "size": "275/60R15 107", "rollingResistance": 0.014, "rollingResistancePerSpeed": 0.000095 },
+  "rearTyres": { "compound": "sport", "size": "325/60R15 115", "rollingResistance": 0.014, "rollingResistancePerSpeed": 0.000095 },
+  "visual": { "model": "res://models/stuntcar.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 1.0, "forwardOffset": 0.05 }
+}

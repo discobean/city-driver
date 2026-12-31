@@ -4,18 +4,22 @@ using Godot;
 
 namespace CityDriver;
 
-/// <summary>Draws the stunt track: a striped road with painted edges, on walls that reach the ground.</summary>
+/// <summary>Draws a stunt track: a striped road with painted edges, on walls that reach the ground.</summary>
 public static class TrackMesh
 {
-    const double Edge = 0.4, Bar = 4, StartLine = 5;       // m; the line is ahead of where the cars start
+    const double Edge = 0.4, StartLine = 5;       // m; the line is ahead of where the cars start
     const int Lanes = 8;
 
     static readonly Color Light = new(0.40f, 0.41f, 0.43f), Dark = new(0.34f, 0.35f, 0.37f), White = new(0.88f, 0.87f, 0.82f), Black = new(0.06f, 0.06f, 0.07f),
-        Yellow = new(0.90f, 0.68f, 0.12f), Red = new(0.74f, 0.17f, 0.12f), Cream = new(0.80f, 0.74f, 0.60f), Brick = new(0.55f, 0.20f, 0.14f);
+        Yellow = new(0.90f, 0.68f, 0.12f), Red = new(0.74f, 0.17f, 0.12f), Cream = new(0.80f, 0.74f, 0.60f), Brick = new(0.55f, 0.20f, 0.14f),
+        Post = new(0.13f, 0.12f, 0.11f), Plank = new(0.42f, 0.33f, 0.22f);
 
-    public static MeshInstance3D Build(ProvingGround ground)
+    /// <summary>Colours that take turns along the edges and the walls, each for so many metres.</summary>
+    public readonly record struct Style(Color EdgeA, Color EdgeB, double EdgeBar, Color WallA, Color WallB, double WallBar);
+    public static readonly Style Fairground = new(Yellow, White, 4, Brick, Cream, 4), Timber = new(Yellow, Black, 2, Post, Plank, 1);
+
+    public static MeshInstance3D Build(StuntTrack track, ProvingGround ground, Style style)
     {
-        var track = ground.Track;
         var vertices = new List<Vector3>();
         var normals = new List<Vector3>();
         var colours = new List<Color>();
@@ -37,12 +41,13 @@ public static class TrackMesh
         {
             double s = along[i], t = along[i + 1], middle = (s + t) / 2;
             if (t - s < 1e-6 || track.Gaps.Any(g => middle > g.From && middle < g.To)) continue;
-            bool odd = (int)(s / Bar) % 2 == 0, warn = track.Gaps.Any(g => middle > g.From - 24 && middle < g.From);
+            bool Turn(double bar) => (int)(s / bar) % 2 == 0;
+            bool odd = Turn(4), warn = track.Gaps.Any(g => middle > g.From - 24 && middle < g.From);
             double line = s - track.Start - StartLine;
             var spot = track.At(middle);
             for (int j = 0; j + 1 < across.Length; j++)
             {
-                var colour = j == 0 || j == across.Length - 2 ? odd ? warn ? Red : Yellow : White
+                var colour = j == 0 || j == across.Length - 2 ? Turn(style.EdgeBar) ? warn ? Red : style.EdgeA : style.EdgeB
                     : line is >= 0 and < 2 ? ((int)line + j) % 2 == 0 ? White : Black
                     : odd ? Light : Dark;
                 double left = (across[j] + across[j + 1]) / 2;
@@ -52,7 +57,7 @@ public static class TrackMesh
             foreach (int side in (int[])[-1, 1])
             {
                 Vec3 a = Top(s, side * half), b = Top(t, side * half);
-                Quad(a, b, Foot(b), Foot(a), new Vec3(-Math.Sin(spot.Heading), Math.Cos(spot.Heading), 0) * side, odd ? Brick : Cream);
+                Quad(a, b, Foot(b), Foot(a), new Vec3(-Math.Sin(spot.Heading), Math.Cos(spot.Heading), 0) * side, Turn(style.WallBar) ? style.WallA : style.WallB);
             }
         }
         foreach (var (from, to) in track.Gaps)

@@ -17,7 +17,7 @@ public partial class TrackTest : Node
         string folder = OS.GetCmdlineUserArgs().FirstOrDefault() ?? "";
         var car = GetNode<CarNode>("Main/Car");
         var camera = GetNode<ChaseCamera>("Main/Camera");
-        var track = car.Ground.Track;
+        var track = car.Ground.Tracks[0];
         bool ok = true;
         async Task Ticks(double seconds) { for (int i = 0; i < seconds * Engine.PhysicsTicksPerSecond; i++) await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame); }
         async Task Save(string name)
@@ -33,6 +33,9 @@ public partial class TrackTest : Node
         Expect(Up() < 0.2, "starts on the ground");
         await Tap(Key.Key2); await Save("track-start");
         Expect(Math.Abs(Up() - 5) < 0.2, "2 puts it on the track");
+        await Tap(Key.Key3); await Save("ramp-start");
+        Expect(Math.Abs(Up() - 9) < 0.2 && car.Track == car.Ground.Tracks[1], "3 puts it on the Little Ramp");
+        await Tap(Key.Key2);
         await Tap(Key.C);
         Expect(Math.Abs(Up() - 5) < 0.2, "the next car starts there too");
         await Tap(Key.T); await Tap(Key.R);
@@ -68,14 +71,28 @@ public partial class TrackTest : Node
             var b = car.Vehicle.Body;
             GD.Print($"{name}: {b.Speed * 3.6:F0} km/h, {b.Origin.Z:F1} m up, {car.Vehicle.Wheels.Count(w => w.Contact.Load <= 0)} wheels in the air");
         }
+        var ramp = car.Ground.Tracks[1];
+        GetNode<Garage>("Main/Garage").ChooseCar(Garage.CarCount - 1);
+        foreach (var (name, along, speed, wait) in new[] { ("crest", 120.0, 20.0, 1.6), ("jump", ramp.Gaps[0].From - 25, 22.0, 1.35) })
+        {
+            var at = ramp.At(along);
+            car.PlaceAt(at.X, at.Y, at.Heading, speed);
+            await Ticks(wait);
+            await Save($"ramp-{name}");
+        }
         camera.SetProcess(false);
+        // The car from the front, and the whole track from the side the game drew it from.
+        camera.LookAtFromPosition(car.GlobalTransform * new Vector3(-2.7f, 1.6f, -4.2f), car.GlobalTransform * new Vector3(0, 0.6f, 0));
+        await Save("stuntcar");
+        camera.LookAtFromPosition(Axes.ToGodot(-560, -190, 75), Axes.ToGodot(-410, 110, 0));
+        await Save("ramp-above");
         foreach (var (name, from, to) in new[] { ("above", new Vector3(-20, 130, -330), new Vector3(-270, 0, -560)), ("side", new Vector3(-95, 14, -500), new Vector3(-150, 5, -560)), ("gap-side", new Vector3(-240, 5, -345), new Vector3(-262, 6, -381)) })
         {
             camera.LookAtFromPosition(from, to);
             await Save($"track-{name}");
         }
         camera.SetProcess(true);
-        car.StartFrom(track: true);
+        car.StartFrom(track);
         await Ticks(3);
         GD.Print($"{(ok ? "PASS" : "FAIL")}, {Engine.GetFramesPerSecond():F0} frames per second");
         GetTree().Quit(ok ? 0 : 1);

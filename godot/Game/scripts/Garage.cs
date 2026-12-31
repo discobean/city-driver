@@ -6,7 +6,7 @@ namespace CityDriver;
 /// <summary>Switches between cars, between manual and automatic, and between the places to start from.</summary>
 public partial class Garage : Node
 {
-    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34", "gwagon", "wrangler", "fiat126"];
+    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34", "gwagon", "wrangler", "fiat126", "stuntcar"];
 
     [Export] public CarNode Car { get; set; } = null!;
     [Export] public CarSound Sound { get; set; } = null!;
@@ -23,8 +23,9 @@ public partial class Garage : Node
         {
             case Key.C: ChooseCar((_car + 1) % Cars.Length); break;
             case Key.V: ChooseCar((_car + Cars.Length - 1) % Cars.Length); break;
-            case Key.Key1: Car.StartFrom(track: false); break;
-            case Key.Key2: Car.StartFrom(track: true); break;
+            case Key.Key1: Car.StartFrom(null); break;
+            case Key.Key2: Car.StartFrom(Car.Ground.Tracks[0]); break;
+            case Key.Key3: Car.StartFrom(Car.Ground.Tracks[1]); break;
             case Key.T: ChooseGearbox(!Manual); break;
         }
     }

@@ -138,7 +138,7 @@ static class RevforgeTests
         // Torque and power from the car's maker or our own figures, and the range of published 0-100 km/h times, widened for
         // a launch with no clutch technique or driver aids.
         foreach (var (name, torque, power, least, most) in new[]
-            { ("aventador", 690.0, 515.0, 2.7, 5.0), ("audi_s1", 490, 350, 2.8, 5.5), ("porsche_930", 432, 221, 4.8, 8.0), ("skyline_r34", 392, 259, 4.5, 7.0), ("gwagon", 850, 430, 3.8, 6.5), ("wrangler", 637, 350, 4.2, 7.0), ("fiat126", 41, 17.7, 35, 60) })
+            { ("aventador", 690.0, 515.0, 2.7, 5.0), ("audi_s1", 490, 350, 2.8, 5.5), ("porsche_930", 432, 221, 4.8, 8.0), ("skyline_r34", 392, 259, 4.5, 7.0), ("gwagon", 850, 430, 3.8, 6.5), ("wrangler", 637, 350, 4.2, 7.0), ("fiat126", 41, 17.7, 35, 60), ("stuntcar", 666, 367, 3.0, 6.0) })
             Check.Test($"revforge: {name}", () => Another(name, torque, power, least, most));
         Check.Test("revforge: every preset drives this car", () =>
         {
@@ -197,12 +197,12 @@ static class RevforgeTests
         Check.That(d.Gear == 0 && d.GearLabel == "D (neutral)", $"waiting in gear {d.Gear}, shown as {d.GearLabel}");
         // Pulling away includes finding first gear, which takes about 0.4 s.
         double idle = d.EngineRpm, revs = 0, moves = 0;
-        for (double t = Tick; moves == 0 && t < 2; t += Tick)
+        for (double t = Tick; (moves == 0 || revs == 0) && t < 2; t += Tick)
         {
             double before = car.Body.Forward;
             car.Update(new(Throttle: 1), Tick);
             if (revs == 0 && d.EngineRpm > idle + 100) revs = t;
-            if ((car.Body.Forward - before) / Tick > 1) moves = t;
+            if (moves == 0 && (car.Body.Forward - before) / Tick > 1) moves = t;
         }
         Check.That(revs is > 0 and < 0.6 && moves is > 0 and < 1, $"throttle felt late: revs after {revs:F2} s, moves after {moves:F2} s");
         Drive(car, 4, new(Brake: 1));

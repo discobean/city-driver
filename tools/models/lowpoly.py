@@ -7,7 +7,9 @@ import json, math, struct, zlib
 
 # The same few colours on every car: its paint, black trim, dark glass, white lamps front and back.
 TRIM = dict(black=(26, 26, 28), silver=(200, 202, 206), glass=(32, 32, 34), white=(255, 255, 255))
-NAMES = ["paint", *TRIM]
+# Any car may use these too, as extra palette entries.
+EXTRA = dict(blue=(38, 72, 158))
+NAMES = ["paint", *TRIM, *EXTRA]
 MATERIALS = ["Material", "Emission", "Windows"]
 
 
@@ -59,6 +61,26 @@ class Mesh:
             if abs(ra - rb) > 1e-6 and dot(axis, axis) < 1e-8:
                 out = axis
             self.face([ra_[i], ra_[j], rb_[j], rb_[i]], colour, out)
+
+    def pipe(self, points, radius, colour, sides=6, mirror=False):
+        """A bent tube through these points, closed at both ends."""
+        for k in (1, -1) if mirror else (1,):
+            at = [(k * x, y, z) for x, y, z in points]
+            ways = [unit(sub(b, a)) for a, b in zip(at, at[1:])]
+            turns = [ways[0]] + [unit(add(a, b)) for a, b in zip(ways, ways[1:])] + [ways[-1]]
+            # Carry one ring along the pipe, so that it does not twist between bends.
+            first = ring(at[0], ways[0], radius, sides)
+            rings = [first]
+            for i, way in enumerate(ways):
+                n, to = turns[i + 1], at[i + 1]
+                rings.append([add(p, scale(way, dot(sub(to, p), n) / dot(way, n))) for p in rings[-1]])
+            for i, (a, b) in enumerate(zip(rings, rings[1:])):
+                centre = scale(add(at[i], at[i + 1]), 0.5)
+                for j in range(sides):
+                    q = [a[j], a[(j + 1) % sides], b[(j + 1) % sides], b[j]]
+                    self.face(q, colour, sub(scale(add(add(q[0], q[1]), add(q[2], q[3])), 0.25), centre))
+            self.face(rings[0], colour, scale(ways[0], -1))
+            self.face(rings[-1], colour, ways[-1])
 
     def triangles(self):
         return sum(len(p) - 2 for f in self.faces.values() for p, _ in f)
@@ -113,7 +135,7 @@ def png(colours):
 
 def write(path, builder, shell, paint, wheelbase, track, radius, width, rim):
     """Saves the body with four wheels. The builder is the script that made it."""
-    palette = dict(paint=paint, **TRIM)
+    palette = dict(paint=paint, **TRIM, **EXTRA)
     blob, views, accessors, meshes, nodes = bytearray(), [], [], [], []
 
     def view(data, target=None):

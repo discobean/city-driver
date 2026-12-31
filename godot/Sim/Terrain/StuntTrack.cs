@@ -17,63 +17,101 @@ public sealed class StuntTrack
     readonly record struct Piece(double Start, double Length, double X, double Y, double Heading, double Curve);
     public readonly record struct Spot(double Along, double Left, double X, double Y, double Heading, double Curve);
 
-    public const double Width = 10;
-    const double Radius = 50, Half = Width / 2;
-    const double RunUp = 190, PastGap = 4;        // m; the Fiat needs 160 to jump a gap
+    /// <summary>What a track does along its length, once its corners have fixed how long each straight is.</summary>
+    /// <param name="RunUp">How far before a gap to put back a car that did not clear it, m.</param>
+    readonly record struct Course(double Start, double RunUp, (double From, double To)[] Gaps, Level[] Levels, Tilt[] Tilts);
 
-    // Corners of the loop, driven in this order. Straights between them, in turn: 280, 50, 70, 50, 110 and 200 m.
-    static readonly (double X, double Y)[] Corners = [(760, 130), (760, 280), (590, 280), (590, 430), (380, 430), (380, 130)];
+    public const double Width = 10;
+    const double Half = Width / 2, PastGap = 4;
 
     readonly List<Piece> _pieces = [];
-    readonly Level[] _levels;
-    readonly Tilt[] _tilts;
+    readonly Course _course;
 
+    public string Name { get; }
     public double Length { get; }
+    /// <summary>Where cars start, m along it.</summary>
+    public double Start => _course.Start;
     /// <summary>Where the road is missing.</summary>
-    public IReadOnlyList<(double From, double To)> Gaps { get; }
-    public double Start => 30;
+    public IReadOnlyList<(double From, double To)> Gaps => _course.Gaps;
 
-    public StuntTrack()
+    /// <param name="corners">Of the loop, in the order they are driven, with their radius.</param>
+    /// <param name="course">Told where each straight starts, and the length of the whole loop. Straight 0 leads to corner 0.</param>
+    StuntTrack(string name, (double X, double Y, double Radius)[] corners, Func<double[], double, Course> course)
     {
-        int n = Corners.Length;
+        Name = name;
+        int n = corners.Length;
+        double Turn(int i)
+        {
+            var (from, corner, next) = (corners[(i + n - 1) % n], corners[i % n], corners[(i + 1) % n]);
+            return Math.IEEERemainder(Math.Atan2(next.Y - corner.Y, next.X - corner.X) - Math.Atan2(corner.Y - from.Y, corner.X - from.X), 2 * Math.PI);
+        }
+        double Cut(int i) => corners[i % n].Radius * Math.Tan(Math.Abs(Turn(i)) / 2);
         double at = 0;
+        var straights = new double[n];
         for (int i = 0; i < n; i++)
         {
-            var (from, corner, next) = (Corners[(i + n - 1) % n], Corners[i], Corners[(i + 1) % n]);
-            double heading = Math.Atan2(corner.Y - from.Y, corner.X - from.X), turn = Math.IEEERemainder(Math.Atan2(next.Y - corner.Y, next.X - corner.X) - heading, 2 * Math.PI);
-            double cut = Radius * Math.Tan(Math.Abs(turn) / 2), straight = Hypot(corner.X - from.X, corner.Y - from.Y) - 2 * Radius;
-            double cos = Math.Cos(heading), sin = Math.Sin(heading);
-            _pieces.Add(new(at, straight, from.X + Radius * cos, from.Y + Radius * sin, heading, 0));
-            at += straight;
-            _pieces.Add(new(at, Radius * Math.Abs(turn), corner.X - cut * cos, corner.Y - cut * sin, heading, Math.Sign(turn) / Radius));
-            at += Radius * Math.Abs(turn);
+            var (from, corner) = (corners[(i + n - 1) % n], corners[i]);
+            double heading = Math.Atan2(corner.Y - from.Y, corner.X - from.X), cos = Math.Cos(heading), sin = Math.Sin(heading);
+            double before = Cut(i + n - 1), after = Cut(i), straight = Hypot(corner.X - from.X, corner.Y - from.Y) - before - after, arc = corner.Radius * Math.Abs(Turn(i));
+            if (straight <= 0) throw new ArgumentException($"{name}: no room for the corners at each end of straight {i}.");
+            straights[i] = at;
+            _pieces.Add(new(at, straight, from.X + before * cos, from.Y + before * sin, heading, 0));
+            _pieces.Add(new(at + straight, arc, corner.X - after * cos, corner.Y - after * sin, heading, Math.Sign(Turn(i)) / corner.Radius));
+            at += straight + arc;
         }
         Length = at;
-
-        double S(int straight) => _pieces[2 * straight].Start;
-        double jump = S(5) + 88;
-        Gaps = [(jump, jump + 12)];
-        _levels =
-        [
-            new(0, 5), new(40, 5),
-            // Three humps, then over a hill.
-            new(60, 6.4), new(80, 5), new(100, 6.4), new(120, 5), new(140, 6.4), new(160, 5), new(212, 9.5), new(268, 5),
-            // Up through the second corner to the highest part, and down between the third and the fourth.
-            new(S(1), 5), new(S(2), 8), new(S(2) + 70, 8), new(S(4) - 30, 4.5),
-            // A hill with a flat top.
-            new(S(4) + 20, 4.5), new(S(4) + 50, 7), new(S(4) + 62, 7), new(S(4) + 100, 4.5),
-            // The jump, and a long way down to land on.
-            new(S(5) + 45, 4.5), new(jump, 8.2, 0.17), new(jump + 12, 7.8, -0.05), new(jump + 85, 5),
-            new(Length, 5),
-        ];
-        const double Bank = 0.38;
-        _tilts =
-        [
-            new(0, Bank), new(24, 0), new(S(1) - 110, 0), new(S(1) - 75, Bank), new(S(2), Bank),
-            new(S(2) + 70, -Bank), new(S(3), -Bank), new(S(3) + 50, Bank), new(S(4), Bank), new(S(4) + 28, 0), new(S(4) + 82, 0),
-            new(S(4) + 110, Bank), new(S(5), Bank), new(S(5) + 32, 0), new(S(5) + 170, 0), new(S(5) + 200, Bank), new(Length, Bank),
-        ];
+        _course = course(straights, at);
     }
+
+    /// <summary>Humps, a hill, corners both ways and a gap to jump.</summary>
+    public static StuntTrack HumpsAndGap() => new("the stunt track",
+        // The straights are 280, 50, 70, 50, 110 and 200 m long.
+        [(760, 130, 50), (760, 280, 50), (590, 280, 50), (590, 430, 50), (380, 430, 50), (380, 130, 50)], (s, length) =>
+    {
+        const double Bank = 0.38;
+        double jump = s[5] + 88;
+        return new(30, 190, // the Fiat needs a run-up of 160 m
+            [(jump, jump + 12)],
+            [
+                new(0, 5), new(40, 5),
+                // Three humps, then over a hill.
+                new(60, 6.4), new(80, 5), new(100, 6.4), new(120, 5), new(140, 6.4), new(160, 5), new(212, 9.5), new(268, 5),
+                // Up through the second corner to the highest part, and down between the third and the fourth.
+                new(s[1], 5), new(s[2], 8), new(s[2] + 70, 8), new(s[4] - 30, 4.5),
+                // A hill with a flat top.
+                new(s[4] + 20, 4.5), new(s[4] + 50, 7), new(s[4] + 62, 7), new(s[4] + 100, 4.5),
+                // The jump, and a long way down to land on.
+                new(s[5] + 45, 4.5), new(jump, 8.2, 0.17), new(jump + 12, 7.8, -0.05), new(jump + 85, 5),
+                new(length, 5),
+            ],
+            [
+                new(0, Bank), new(24, 0), new(s[1] - 110, 0), new(s[1] - 75, Bank), new(s[2], Bank),
+                new(s[2] + 70, -Bank), new(s[3], -Bank), new(s[3] + 50, Bank), new(s[4], Bank), new(s[4] + 28, 0), new(s[4] + 82, 0),
+                new(s[4] + 110, Bank), new(s[5], Bank), new(s[5] + 32, 0), new(s[5] + 170, 0), new(s[5] + 200, Bank), new(length, Bank),
+            ]);
+    });
+
+    /// <summary>
+    /// After the first track of Stunt Car Racer: over a high crest, down a big drop to a low corner, then a ramp to
+    /// jump off halfway along the back.
+    /// </summary>
+    public static StuntTrack LittleRamp() => new("the Little Ramp",
+        [(-190, 20, 50), (-190, 130, 50), (-600, 270, 45), (-640, 20, 45)], (s, length) =>
+    {
+        const double Bank = 0.38;
+        double first = s[1] - 50 * Math.PI / 2, ramp = s[2] + 165, third = s[3] - 45 * 1.75, last = length - 45 * 1.75;
+        return new(32, 70,
+            [(ramp, ramp + 4)],
+            [
+                new(0, 9), new(44, 9), new(112, 15), new(165, 15), new(250, 3), new(s[2] + 40, 3),
+                new(s[2] + 110, 4.5), new(ramp, 8.5, 0.16), new(ramp + 4, 6.2, -0.05), new(ramp + 60, 4), new(third, 9),
+                new(s[3], 9), new((s[3] + last) / 2, 11), new(last, 9), new(length, 9),
+            ],
+            [
+                new(0, Bank), new(26, 0), new(first - 36, 0), new(first, Bank), new(s[2], Bank), new(s[2] + 36, 0),
+                new(third - 36, 0), new(third, Bank), new(s[3], Bank), new(s[3] + 36, 0), new(last - 36, 0), new(last, Bank), new(length, Bank),
+            ]);
+    });
 
     // ---- shape -------------------------------------------------------------------------
 
@@ -83,8 +121,8 @@ public sealed class StuntTrack
     (double Height, double Slope) Rise(double s)
     {
         int i = 1;
-        while (i < _levels.Length - 1 && s > _levels[i].At) i++;
-        var (a, b) = (_levels[i - 1], _levels[i]);
+        while (i < _course.Levels.Length - 1 && s > _course.Levels[i].At) i++;
+        var (a, b) = (_course.Levels[i - 1], _course.Levels[i]);
         double l = b.At - a.At, t = (s - a.At) / l, d = b.Height - a.Height, p = a.Slope * l, q = b.Slope * l;
         return (a.Height + t * (p + t * (3 * d - 2 * p - q + t * (p + q - 2 * d))), (p + t * (2 * (3 * d - 2 * p - q) + 3 * t * (p + q - 2 * d))) / l);
     }
@@ -92,8 +130,8 @@ public sealed class StuntTrack
     (double Bank, double Change) Banking(double s)
     {
         int i = 1;
-        while (i < _tilts.Length - 1 && s > _tilts[i].At) i++;
-        var (a, b) = (_tilts[i - 1], _tilts[i]);
+        while (i < _course.Tilts.Length - 1 && s > _course.Tilts[i].At) i++;
+        var (a, b) = (_course.Tilts[i - 1], _course.Tilts[i]);
         double l = b.At - a.At, t = (s - a.At) / l, d = b.Bank - a.Bank;
         return (a.Bank + d * t * t * (3 - 2 * t), 6 * d * t * (1 - t) / l);
     }
@@ -120,9 +158,9 @@ public sealed class StuntTrack
             double run = dx * cos + dy * sin, left = dy * cos - dx * sin;
             if (p.Curve != 0)
             {
-                double side = Math.Sign(p.Curve), inward = Radius - side * left;
-                run = Radius * Math.Atan2(run, inward);
-                left = side * (Radius - Hypot(dx * cos + dy * sin, inward));
+                double radius = 1 / Math.Abs(p.Curve), side = Math.Sign(p.Curve), inward = radius - side * left;
+                run = radius * Math.Atan2(run, inward);
+                left = side * (radius - Hypot(dx * cos + dy * sin, inward));
             }
             if (run < -1e-6 || run > p.Length + 1e-6 || Math.Abs(left) > least) continue;
             least = Math.Abs(left);
@@ -137,7 +175,7 @@ public sealed class StuntTrack
     public Spot Restart(double along)
     {
         double s = Wrap(along, Length);
-        foreach (var (from, to) in Gaps) if (s > from - RunUp && s < to + PastGap) s = from - RunUp;
+        foreach (var (from, to) in Gaps) if (s > from - _course.RunUp && s < to + PastGap) s = from - _course.RunUp;
         return At(s);
     }
 

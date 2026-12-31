@@ -87,7 +87,7 @@ public sealed class Bodywork
         }
         foreach (var w in wheels) if (!w.Upright) AgainstWheel(body, w, terrain);
         foreach (var b in terrain.Blocks) CornersAgainst(body, b);
-        if (terrain.Track is { } track)
+        foreach (var track in terrain.Tracks)
             foreach (var edge in track.EdgesNear(body.ToWorld(body.SprungCentre), _reach)) EdgeAgainst(body, edge);
         if (_contacts.Count > 0) Solve(body);
     }
@@ -96,7 +96,8 @@ public sealed class Bodywork
     {
         var ground = terrain.Under(at);
         if (ground.Height > at.Z) Add(body, at, ground.Normal, (ground.Height - at.Z) * ground.NormalZ, friction * ground.Friction);
-        if (terrain.Track?.Side(at, 0) is { } side) Add(body, at, side.Away, -side.Distance, friction);
+        foreach (var t in terrain.Tracks)
+            if (t.Side(at, 0) is { } side) Add(body, at, side.Away, -side.Distance, friction);
         foreach (var b in terrain.Blocks)
         {
             if (Far(b, at, 0)) continue;

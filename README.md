@@ -35,8 +35,8 @@ It has only been run on macOS. There is no Windows build yet.
 | `T` | Manual or automatic |
 | `C` / `V` | Next / previous car |
 | `I` | Start the engine |
-| `R` | Stand the car up where it crashed, or back on the stunt track where it fell off |
-| `1` / `2` | Go to the start on the ground / on the stunt track |
+| `R` | Stand the car up where it crashed, or back on the track where it fell off |
+| `1` / `2` / `3` | Go to the start on the ground / on the stunt track / on the Little Ramp |
 
 The selector changes direction only at a standstill. A stopped car drops into neutral, so on a hill it can roll back a
 little before it pulls away.
@@ -53,9 +53,10 @@ little before it pulls away.
 | Mercedes-AMG G63 | all | 9 | 850 Nm | 5.2 s | 251 km/h |
 | Jeep Wrangler Rubicon 392 | all | 8 | 637 Nm | 6.0 s | 227 km/h |
 | Fiat 126p 650 | rear | 4 | 41 Nm | 36 s | 112 km/h |
+| Stunt Car | rear | 4 | 666 Nm | 4.7 s | 257 km/h |
 
 These are what the simulation does, not the makers' figures. Every car can change gear by itself, and each has its own
-kind of gearbox: an automatic in the Mustang, the G63 and the Wrangler, a paddle-shift one in the Aventador that
+kind of gearbox: an automatic in the Mustang, the G63, the Wrangler and the Stunt Car, a paddle-shift one in the Aventador that
 changes in under a tenth of a second, and ordinary manuals in the rest, slowest in the Porsche.
 
 ## The ground
@@ -64,17 +65,22 @@ The car starts on a level straight. Three jump ramps line its right side; humps 
 car over line its left. Kerbs and walls stand further out, a banked ring lies to the left, and rolling hills surround
 it all.
 
-## The stunt track
+## The stunt tracks
 
-A raised loop in the spirit of Stunt Car Racer, 1.2 km round and 3 to 10 m up, with nothing to stop you falling off.
-It has humps, a hill, banked corners both ways and a 12 m gap to jump. Press `2` to start on it. `R` then puts you back
-where you fell off, or far enough before the gap to jump it, and changing cars brings you to the start line. About 65 km/h is safe in the corners and 75 km/h clears the gap.
+**The stunt track** (`2`) is a raised loop in the spirit of Stunt Car Racer, 1.2 km round and 3 to 10 m up, with nothing
+to stop you falling off. It has humps, a hill, banked corners both ways and a 12 m gap to jump. About 65 km/h is safe in
+the corners and 75 km/h clears the gap.
+
+**The Little Ramp** (`3`) is modelled on a picture of the first track in that game. It climbs to a crest 15 m up, drops
+12 m to a low corner, and has a small ramp to jump off halfway along the back. It is 1.2 km round.
+
+`R` puts you back where you fell off, or far enough before a gap to jump it. Changing cars brings you to the start line.
 
 ## What is where
 
 ```
 godot/        the game: physics, tests, Godot project and the engine simulation. See godot/README.md
-tools/models/ scripts that build the low-poly G-Wagon, Wrangler and Fiat
+tools/models/ scripts that build the low-poly G-Wagon, Wrangler, Fiat and Stunt Car
 docs/         other notes
 ```
 

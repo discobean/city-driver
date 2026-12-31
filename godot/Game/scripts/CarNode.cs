@@ -27,8 +27,8 @@ public partial class CarNode : Node3D
     readonly List<AxleNode> _axles = [];
     Node3D? _body;
 
-    /// <summary>Whether the car last started on the stunt track, or on the ground.</summary>
-    public bool OnTrack { get; private set; }
+    /// <summary>The stunt track the car last started on. Null on the ground.</summary>
+    public StuntTrack? Track { get; private set; }
     // Metres along the track where the car was last on it.
     double _along;
 
@@ -48,7 +48,7 @@ public partial class CarNode : Node3D
         Vehicle.Terrain = Ground;
         var start = StartingPlace;
         Vehicle.Place(start.X, start.Y, start.Heading);
-        _along = Ground.Track.Start;
+        _along = Track?.Start ?? 0;
         CarFile = file;
         foreach (var w in _wheels) w.Free();
         _wheels.Clear();
@@ -90,7 +90,7 @@ public partial class CarNode : Node3D
         if (Keyboard.Reset) Recover();
         if (Keyboard.Start) Vehicle.Drivetrain.Start();
         Vehicle.Update(Keyboard.Read(), delta);
-        if (OnTrack && Ground.Track.Carrying(Vehicle.Body) is { } spot) _along = spot.Along;
+        if (Track?.Carrying(Vehicle.Body) is { } spot) _along = spot.Along;
         Pose();
         Ticked?.Invoke();
     }
@@ -104,19 +104,19 @@ public partial class CarNode : Node3D
         return old;
     }
 
-    (double X, double Y, double Heading) StartingPlace => OnTrack && Ground.Track.At(Ground.Track.Start) is var at ? (at.X, at.Y, at.Heading) : (0, 0, 0);
+    (double X, double Y, double Heading) StartingPlace => Track?.At(Track.Start) is { } at ? (at.X, at.Y, at.Heading) : (0, 0, 0);
 
-    /// <summary>Puts the car at the start of the stunt track, or on the ground.</summary>
-    public void StartFrom(bool track)
+    /// <summary>Puts the car at the start of a stunt track, or on the ground.</summary>
+    public void StartFrom(StuntTrack? track)
     {
-        OnTrack = track;
+        Track = track;
         Reset();
     }
 
     public void Reset()
     {
         var start = StartingPlace;
-        _along = Ground.Track.Start;
+        _along = Track?.Start ?? 0;
         PlaceAt(start.X, start.Y, start.Heading, 0);
     }
 
@@ -127,10 +127,15 @@ public partial class CarNode : Node3D
     {
         var b = Vehicle.Body;
         var (x, y, heading) = (b.X, b.Y, b.Heading);
-        if (OnTrack) (x, y, heading) = Ground.Track.Restart(_along) is var at ? (at.X, at.Y, at.Heading) : default;
-        // Clear of the track's walls, which it may be lying against.
-        else if (Ground.Track.Nearest(x, y, StuntTrack.Width / 2 + WallRoom) is { } near)
-            (x, y) = Ground.Track.At(near.Along, Math.CopySign(StuntTrack.Width / 2 + WallRoom, near.Left)) is var beside ? (beside.X, beside.Y) : default;
+        if (Track?.Restart(_along) is { } at) (x, y, heading) = (at.X, at.Y, at.Heading);
+        else
+            // Clear of the tracks' walls, which it may be lying against.
+            foreach (var t in Ground.Tracks)
+                if (t.Nearest(x, y, StuntTrack.Width / 2 + WallRoom) is { } near)
+                {
+                    var beside = t.At(near.Along, Math.CopySign(StuntTrack.Width / 2 + WallRoom, near.Left));
+                    (x, y) = (beside.X, beside.Y);
+                }
         PlaceAt(x, y, heading, 0);
     }
 

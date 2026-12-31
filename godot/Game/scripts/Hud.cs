@@ -18,7 +18,7 @@ public partial class Hud : CanvasLayer
         Add(_tyres, 15, Control.LayoutPreset.TopLeft);
         Add(_engine, 15, Control.LayoutPreset.TopRight);
         Add(_message, 24, Control.LayoutPreset.Center);
-        var keys = new Label { Text = "W/S throttle, brake   A/D steer   Space handbrake   E/Q selector up, down (R N D)   I start   R back on the wheels where you crashed\n1 start on the ground   2 start on the stunt track\nC/V next, previous car   T manual or automatic (then E/Q change gear)", HorizontalAlignment = HorizontalAlignment.Right };
+        var keys = new Label { Text = "W/S throttle, brake   A/D steer   Space handbrake   E/Q selector up, down (R N D)   I start   R back on the wheels where you crashed\nStart on: 1 the ground   2 the stunt track   3 the Little Ramp\nC/V next, previous car   T manual or automatic (then E/Q change gear)", HorizontalAlignment = HorizontalAlignment.Right };
         Add(keys, 14, Control.LayoutPreset.BottomRight);
     }
 

@@ -216,7 +216,8 @@ sealed class Axle
         w.Upright = Math.Abs(ground.Normal.Dot(w.Axle)) <= MaxTilt;
         double distance = (hub.Z - ground.Height) * ground.NormalZ;
         Touch(w, hub, ground.Normal, distance, ground.Friction);
-        if (terrain.Track?.Side(hub, w.Tyre.Radius) is { } side) Touch(w, hub, side.Away, side.Distance, 1);
+        foreach (var t in terrain.Tracks)
+            if (t.Side(hub, w.Tyre.Radius) is { } side) Touch(w, hub, side.Away, side.Distance, 1);
         foreach (var b in terrain.Blocks)
         {
             double reach = b.Reach + w.Tyre.Radius;

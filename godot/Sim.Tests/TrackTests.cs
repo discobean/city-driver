@@ -4,13 +4,13 @@ using static CityDriver.Sim.SimMath;
 
 namespace CityDriver.Sim.Tests;
 
-/// <summary>The raised stunt track.</summary>
+/// <summary>The raised stunt tracks, one at a time.</summary>
 static class TrackTests
 {
     const double Tick = 1 / 125.0;
-    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34", "gwagon", "wrangler", "fiat126"];
+    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34", "gwagon", "wrangler", "fiat126", "stuntcar"];
     static readonly ProvingGround Ground = new();
-    static StuntTrack Track => Ground.Track;
+    static StuntTrack Track = Ground.Tracks[0];
 
     static Vehicle Car(string name, double along, double left = 0, double turn = 0, double speed = 0)
     {
@@ -30,7 +30,16 @@ static class TrackTests
 
     public static void Run()
     {
-        Check.Test("track: closed, smooth, and well above the ground", () =>
+        foreach (var track in Ground.Tracks)
+        {
+            Track = track;
+            RunOn(track);
+        }
+    }
+
+    static void RunOn(StuntTrack track)
+    {
+        Check.Test($"{track.Name}: closed, smooth, and well above the ground", () =>
         {
             double jump = 0, lowest = 99, highest = 0;
             for (double s = 0; s < Track.Length; s += 0.05)
@@ -50,15 +59,15 @@ static class TrackTests
                     double sx = (Up(0.01, 0) - Up(-0.01, 0)) / 0.02;
                     if (!double.IsNaN(sx)) Check.Near(-road.NormalX / road.NormalZ, sx, 0, 0.01, $"slope at {s:F1} m");
                 }
-            Check.That(jump < 0.02 && lowest > 2, $"steps {jump:F3} m, lowest {lowest:F1} m");
+            Check.That(jump < 0.02 && lowest > 0.8, $"steps {jump:F3} m, lowest {lowest:F1} m");
             return $"{Track.Length:F0} m round, {lowest:F1} to {highest:F1} m high";
         });
-        Check.Test("track: every car can drive a lap", () =>
+        Check.Test($"{track.Name}: every car can drive a lap", () =>
         {
             var results = Cars.AsParallel().AsOrdered().Select(name => Lap(name, 18, 24)).ToList();
             return string.Join(", ", results);
         });
-        Check.Test("track: driving off the edge drops the car to the ground", () =>
+        Check.Test($"{track.Name}: driving off the edge drops the car to the ground", () =>
         {
             var results = Cars.AsParallel().AsOrdered().Select(name =>
             {
@@ -71,7 +80,7 @@ static class TrackTests
             }).ToList();
             return $"{results.Count} cars";
         });
-        Check.Test("track: a car that fell off is put back where it stays on, and can still jump the gap", () =>
+        Check.Test($"{track.Name}: a car that fell off is put back where it stays on, and can still jump the gap", () =>
         {
             Parallel.For(0, (int)(Track.Length / 6), i =>
             {
@@ -92,7 +101,7 @@ static class TrackTests
             }).ToList();
             return "reaches the gap at " + string.Join(", ", results);
         });
-        Check.Test("track: its sides are walls", () =>
+        Check.Test($"{track.Name}: its sides are walls", () =>
         {
             var results = Cars.AsParallel().AsOrdered().Select(name =>
             {
@@ -106,7 +115,7 @@ static class TrackTests
             }).ToList();
             return "hit at 50 km/h, thrown up " + string.Join(", ", results);
         });
-        Check.Test("track: a car can hang over the edge and stay", () =>
+        Check.Test($"{track.Name}: a car can hang over the edge and stay", () =>
         {
             var results = new List<string>();
             foreach (string name in Cars)
