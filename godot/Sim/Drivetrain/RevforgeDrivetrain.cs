@@ -94,7 +94,7 @@ public sealed unsafe class RevforgeDrivetrain : IDrivetrain, ISoundSource, IDisp
     static string? Json(RevforgeSpec spec)
     {
         if (spec.Car is null) return spec.Preset is null ? throw new ArgumentException("Revforge: give a preset or a car.") : null;
-        // Only the sound uses the body; the car's own file describes the rest.
+        // The body sets the sound and how long a gear change takes; the car's own file describes the rest.
         var car = new JsonObject
         {
             ["id"] = "car", ["name"] = "car", ["description"] = "", ["body"] = "coupe", ["massKg"] = 1500, ["rimInch"] = 19,

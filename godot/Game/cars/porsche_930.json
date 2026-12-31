@@ -7,11 +7,12 @@
   },
   // 3.3 litres at 0.8 bar; the pressure setting then gives the published 432 Nm. The JavaScript version has the ratios
   // of a five-speed 911; these are the 930 four-speed.
+  // The "retro" body gives it slow gear changes, like the long lever of the real one.
   "drivetrain": {
     "type": "revforge",
     "car": {
       "cylinders": 6, "layout": "boxer", "displacementCc": 3299, "boreMm": 97, "redlineRpm": 7000, "compressionRatio": 7.0, "fuelGrade": "ron98", "camshaft": "sohc", "aspiration": "turbo", "turboSize": "medium", "boostBar": 0.8, "naturalBmepBar": 10.93, "exhaust": "sport", "pops": "light", "placement": "rear",
-      "boxKind": "synchro", "boxGears": 4, "boxFamily": "custom", "boxRatios": "2.25,1.304,0.893,0.625", "boxFinal": 4.22
+      "body": "retro", "boxKind": "synchro", "boxGears": 4, "boxFamily": "custom", "boxRatios": "2.25,1.304,0.893,0.625", "boxFinal": 4.22
     },
     "rearDifferential": { "kind": "clutch", "driveLock": 0.4 }
   },

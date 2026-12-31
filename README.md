@@ -45,16 +45,17 @@ little before it pulls away.
 | Car | Driven wheels | Gears | Torque | 0-100 km/h | Top speed |
 | --- | --- | --- | --- | --- | --- |
 | Ford Mustang GT (S550) | rear | 6 | 542 Nm | 6.0 s | 267 km/h |
-| Lamborghini Aventador LP700-4 | all | 7 | 690 Nm | 4.5 s | 318 km/h |
-| Audi Sport Quattro S1 E2 | all | 5 | 490 Nm | 4.9 s | 305 km/h |
-| Porsche 911 Turbo (930) | rear | 4 | 432 Nm | 5.9 s | 264 km/h |
+| Lamborghini Aventador LP700-4 | all | 7 | 690 Nm | 4.1 s | 319 km/h |
+| Audi Sport Quattro S1 E2 | all | 5 | 490 Nm | 4.8 s | 305 km/h |
+| Porsche 911 Turbo (930) | rear | 4 | 432 Nm | 6.2 s | 264 km/h |
 | Nissan Skyline GT-R (R34) | all | 6 | 392 Nm | 5.4 s | 270 km/h |
-| Mercedes-AMG G63 | all | 9 | 850 Nm | 5.8 s | 249 km/h |
-| Jeep Wrangler Rubicon 392 | all | 8 | 637 Nm | 7.0 s | 225 km/h |
+| Mercedes-AMG G63 | all | 9 | 850 Nm | 5.2 s | 251 km/h |
+| Jeep Wrangler Rubicon 392 | all | 8 | 637 Nm | 6.0 s | 227 km/h |
 | Fiat 126p 650 | rear | 4 | 41 Nm | 36 s | 112 km/h |
 
-These are what the simulation does, not the makers' figures. Full-throttle upshifts take about a second in the
-automatics, which costs the G63 and the Wrangler the most.
+These are what the simulation does, not the makers' figures. Every car can change gear by itself, and each has its own
+kind of gearbox: an automatic in the Mustang, the G63 and the Wrangler, a paddle-shift one in the Aventador that
+changes in under a tenth of a second, and ordinary manuals in the rest, slowest in the Porsche.
 
 ## The ground
 

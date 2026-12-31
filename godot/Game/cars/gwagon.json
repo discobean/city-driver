@@ -8,7 +8,7 @@
   // 4.0 litre twin-turbo V8. The pressure setting gives the published 850 Nm. The real car's three differentials
   // lock by a switch; these are clutch types that lock harder with torque.
   "drivetrain": {
-    "type": "revforge",
+    "type": "revforge", "shiftMode": "sport",
     "car": {
       "cylinders": 8, "layout": "cross_plane", "displacementCc": 3982, "boreMm": 83, "redlineRpm": 7000, "compressionRatio": 8.6, "fuelGrade": "ron98",
       "aspiration": "turbo", "turboLayout": "twin_parallel", "turboSize": "small", "boostBar": 1.5, "naturalBmepBar": 12.99,

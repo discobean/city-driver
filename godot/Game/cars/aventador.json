@@ -7,11 +7,12 @@
   },
   // The pressure setting gives the published 690 Nm. All the torque goes to the rear wheels, and a clutch
   // passes some on to the front as they start to slip.
+  // The gearbox is a single-clutch one that shifts itself with a brief cut in the engine, hence the kick.
   "drivetrain": {
     "type": "revforge",
     "car": {
       "cylinders": 12, "layout": "v", "displacementCc": 6498, "boreMm": 95, "redlineRpm": 8350, "compressionRatio": 11.8, "naturalBmepBar": 13.15, "exhaust": "sport", "routing": "x", "pops": "strong", "body": "supercar", "placement": "mid", "drive": "all",
-      "boxKind": "synchro", "boxGears": 7, "boxFamily": "custom", "boxRatios": "2.94,2.06,1.63,1.35,1.11,0.92,0.75", "boxFinal": 2.9
+      "boxKind": "sequential", "boxGears": 7, "boxFamily": "custom", "boxRatios": "2.94,2.06,1.63,1.35,1.11,0.92,0.75", "boxFinal": 2.9
     },
     "rearDifferential": { "kind": "clutch", "driveLock": 0.45 },
     "centreDifferential": { "kind": "clutch", "frontShare": 0, "driveLock": 0.6 }

@@ -8,7 +8,7 @@
   // 6.4 litre V8 without a turbo. The pressure setting gives the published 637 Nm. The real car's axles lock by a
   // switch; these are clutch types that lock harder with torque.
   "drivetrain": {
-    "type": "revforge",
+    "type": "revforge", "shiftMode": "sport",
     "car": {
       "cylinders": 8, "layout": "cross_plane", "displacementCc": 6417, "boreMm": 104, "redlineRpm": 6400, "compressionRatio": 10.9, "naturalBmepBar": 12.40,
       "exhaust": "sport", "routing": "dual", "pops": "light", "body": "van", "placement": "front", "insulation": "standard", "drive": "all",

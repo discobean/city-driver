@@ -7,7 +7,7 @@
   },
   // Boost is an estimate for the works car; the pressure setting then gives the 490 Nm of our figures.
   "drivetrain": {
-    "type": "revforge",
+    "type": "revforge", "shiftMode": "sport",
     "car": {
       "cylinders": 5, "layout": "inline", "displacementCc": 2110, "boreMm": 79, "redlineRpm": 8500, "compressionRatio": 7.5, "fuelGrade": "race102", "aspiration": "turbo", "turboSize": "medium", "boostBar": 2.0, "turboRelease": "flutter", "antiLag": "air", "naturalBmepBar": 11.85, "exhaust": "straight", "pops": "strong", "insulation": "stripped", "drive": "all",
       "boxKind": "synchro", "boxGears": 5, "boxFamily": "custom", "boxRatios": "2.9,1.9,1.4,1.09,0.86", "boxFinal": 3.5
