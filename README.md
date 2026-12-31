@@ -35,8 +35,8 @@ It has only been run on macOS. There is no Windows build yet.
 | `T` | Manual or automatic |
 | `C` / `V` | Next / previous car |
 | `I` | Start the engine |
-| `R` | Reset the car |
-| `1` / `2` | Start on the ground / on the stunt track, from now on |
+| `R` | Stand the car up where it crashed, or back on the stunt track where it fell off |
+| `1` / `2` | Go to the start on the ground / on the stunt track |
 
 The selector changes direction only at a standstill. A stopped car drops into neutral, so on a hill it can roll back a
 little before it pulls away.
@@ -67,8 +67,8 @@ it all.
 ## The stunt track
 
 A raised loop in the spirit of Stunt Car Racer, 1.2 km round and 3 to 10 m up, with nothing to stop you falling off.
-It has humps, a hill, banked corners both ways and a 12 m gap to jump. Press `2` to start on it; `R` and changing cars
-then bring you back to its start line. About 65 km/h is safe in the corners and 75 km/h clears the gap.
+It has humps, a hill, banked corners both ways and a 12 m gap to jump. Press `2` to start on it. `R` then puts you back
+where you fell off, or far enough before the gap to jump it, and changing cars brings you to the start line. About 65 km/h is safe in the corners and 75 km/h clears the gap.
 
 ## What is where
 

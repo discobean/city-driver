@@ -18,7 +18,7 @@ public partial class Hud : CanvasLayer
         Add(_tyres, 15, Control.LayoutPreset.TopLeft);
         Add(_engine, 15, Control.LayoutPreset.TopRight);
         Add(_message, 24, Control.LayoutPreset.Center);
-        var keys = new Label { Text = "W/S throttle, brake   A/D steer   Space handbrake   E/Q selector up, down (R N D)   I start   R reset\n1 start on the ground   2 start on the stunt track\nC/V next, previous car   T manual or automatic (then E/Q change gear)", HorizontalAlignment = HorizontalAlignment.Right };
+        var keys = new Label { Text = "W/S throttle, brake   A/D steer   Space handbrake   E/Q selector up, down (R N D)   I start   R back on the wheels where you crashed\n1 start on the ground   2 start on the stunt track\nC/V next, previous car   T manual or automatic (then E/Q change gear)", HorizontalAlignment = HorizontalAlignment.Right };
         Add(keys, 14, Control.LayoutPreset.BottomRight);
     }
 
@@ -41,7 +41,7 @@ public partial class Hud : CanvasLayer
             $"{Names[w.Index]}: {w.Contact.Load / 1000:F1} kN, {(w.Contact.Load <= 0 ? "in the air" : w.Contact.Sliding ? "sliding" : $"{w.Contact.Saturation * 100:F0}% of peak slip")}"));
         _engine.Text = $"{Car.CarName}, {(Garage.Manual ? "manual" : "automatic")}\n{Engine(v.Drivetrain)}";
         bool cranking = v.Drivetrain is RevforgeDrivetrain { Gauges.Cranking: true };
-        _message.Text = v.Overturned ? "Overturned. Press R to reset." : v.Drivetrain.Running || cranking ? "" : "Engine stalled. Press I to start.";
+        _message.Text = v.Overturned ? "Overturned. Press R to stand it up." : v.Drivetrain.Running || cranking ? "" : "Engine stalled. Press I to start.";
     }
 
     static string Engine(IDrivetrain drivetrain)

@@ -19,6 +19,7 @@ public sealed class StuntTrack
 
     public const double Width = 10;
     const double Radius = 50, Half = Width / 2;
+    const double RunUp = 190, PastGap = 4;        // m; the Fiat needs 160 to jump a gap
 
     // Corners of the loop, driven in this order. Straights between them, in turn: 280, 50, 70, 50, 110 and 200 m.
     static readonly (double X, double Y)[] Corners = [(760, 130), (760, 280), (590, 280), (590, 430), (380, 430), (380, 130)];
@@ -129,6 +130,20 @@ public sealed class StuntTrack
         }
         return best;
     }
+
+    /// <summary>
+    /// Where to put back a car that came off here: the middle of the road, and far enough before a gap to jump it.
+    /// </summary>
+    public Spot Restart(double along)
+    {
+        double s = Wrap(along, Length);
+        foreach (var (from, to) in Gaps) if (s > from - RunUp && s < to + PastGap) s = from - RunUp;
+        return At(s);
+    }
+
+    /// <summary>Whether a car is on the road, or just above it, rather than fallen off.</summary>
+    public Spot? Carrying(Body car) =>
+        car.AxisUp.Z > 0.5 && Nearest(car.X, car.Y, Half) is { } spot && End(spot.Along).Beyond <= 0 && Math.Abs(car.Origin.Z - Height(spot)) < 0.6 ? spot : null;
 
     public double Height(in Spot at) => Rise(at.Along).Height - Banking(at.Along).Bank * at.Left;
 

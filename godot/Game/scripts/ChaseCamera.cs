@@ -18,7 +18,7 @@ public partial class ChaseCamera : Camera3D
     public override void _Ready()
     {
         PhysicsInterpolationMode = PhysicsInterpolationModeEnum.Off;
-        Car.WasReset += () => { _heading = 0; _jump = true; };
+        Car.WasReset += () => { _heading = (float)Car.Vehicle.Body.Heading; _jump = true; };
     }
 
     public override void _Process(double delta)

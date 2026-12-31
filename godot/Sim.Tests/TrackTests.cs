@@ -71,6 +71,27 @@ static class TrackTests
             }).ToList();
             return $"{results.Count} cars";
         });
+        Check.Test("track: a car that fell off is put back where it stays on, and can still jump the gap", () =>
+        {
+            Parallel.For(0, (int)(Track.Length / 6), i =>
+            {
+                string name = Cars[i % Cars.Length];
+                var at = Track.Restart(i * 6);
+                var car = Car(name, at.Along);
+                Drive(car, 3, new(Brake: 1));
+                Check.That(Track.Carrying(car.Body) is { } s && Math.Abs(s.Left) < 0.5 && Math.Abs(Math.IEEERemainder(s.Along - at.Along, Track.Length)) < 1.5, $"{name} slid from {at.Along:F0} m to {Track.Carrying(car.Body)}");
+            });
+            var (from, to) = Track.Gaps[0];
+            var results = Cars.AsParallel().AsOrdered().Select(name =>
+            {
+                foreach (double fell in new[] { from - 1, (from + to) / 2, to + 1 })
+                    Check.That(Track.Restart(fell).Along < from - 50, $"put back at {Track.Restart(fell).Along:F0} m after falling at {fell:F0} m");
+                double speed = 0;
+                string lap = Lap(name, 18, 24, Track.Restart(from).Along, 240, v => speed = v);
+                return $"{name} {speed * 3.6:F0} km/h";
+            }).ToList();
+            return "reaches the gap at " + string.Join(", ", results);
+        });
         Check.Test("track: its sides are walls", () =>
         {
             var results = Cars.AsParallel().AsOrdered().Select(name =>
@@ -103,18 +124,20 @@ static class TrackTests
     }
 
     /// <summary>Steers along the middle, slowing for corners. Returns the lap time and the flights.</summary>
-    public static string Lap(string name, double corner, double straight, bool verbose = false)
+    public static string Lap(string name, double corner, double straight, double? from = null, double? distance = null, Action<double>? atGap = null)
     {
-        var car = Car(name, Track.Start);
+        double start = from ?? Track.Start, end = distance ?? Track.Length;
+        var car = Car(name, start);
         Drive(car, 3, new(Brake: 1));
-        double done = 0, last = Track.Start, time = 0, wide = 0, flight = 0, longest = 0, hardest = 0, top = 0, next = 0;
-        while (done < Track.Length)
+        double done = 0, last = start, time = 0, wide = 0, flight = 0, longest = 0, hardest = 0, top = 0;
+        while (done < end)
         {
             var b = car.Body;
             var here = Track.Nearest(b.X, b.Y, 12);
             Check.That(here is not null && b.Origin.Z > Track.Height(here.Value) - 1.5 && !car.Overturned, $"{name} fell off {last:F0} m along, at {b.Speed * 3.6:F0} km/h, after {time:F0} s");
             var at = here!.Value;
             done += Math.IEEERemainder(at.Along - last, Track.Length);
+            if (last < Track.Gaps[0].From && at.Along >= Track.Gaps[0].From) atGap?.Invoke(b.Forward);
             last = at.Along;
             wide = Math.Max(wide, Math.Abs(at.Left));
             // Aim at a point ahead on the centre line.
@@ -133,7 +156,6 @@ static class TrackTests
             longest = Math.Max(longest, flight);
             hardest = Math.Max(hardest, car.Wheels.Max(w => w.Contact.Load));
             top = Math.Max(top, b.Forward);
-            if (verbose && done >= next) { Console.WriteLine($"{name} {at.Along:F0} m: {b.Forward * 3.6:F0} km/h, {at.Left:F1} left, {b.Origin.Z:F1} up, air {flight:F0}"); next += 25; }
             Check.That(time < 200, $"{name} is only {done:F0} m round after {time:F0} s");
         }
         return $"{name} {time:F0} s (up to {top * 3.6:F0} km/h, flew {longest:F0} m, {wide:F1} m from the middle)";

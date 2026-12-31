@@ -20,13 +20,17 @@ public partial class CarNode : Node3D
     public event Action? Ticked;
     public event Action? WasReset;
 
+    const double WallRoom = 3;      // m from the middle of the car to a wall
+
     CarSpec _spec = null!;
     readonly List<WheelNode> _wheels = [];
     readonly List<AxleNode> _axles = [];
     Node3D? _body;
 
-    /// <summary>Where the car starts, and goes back to: the stunt track or the ground.</summary>
+    /// <summary>Whether the car last started on the stunt track, or on the ground.</summary>
     public bool OnTrack { get; private set; }
+    // Metres along the track where the car was last on it.
+    double _along;
 
     public string CarName => _spec.Name;
 
@@ -44,6 +48,7 @@ public partial class CarNode : Node3D
         Vehicle.Terrain = Ground;
         var start = StartingPlace;
         Vehicle.Place(start.X, start.Y, start.Heading);
+        _along = Ground.Track.Start;
         CarFile = file;
         foreach (var w in _wheels) w.Free();
         _wheels.Clear();
@@ -82,9 +87,10 @@ public partial class CarNode : Node3D
 
     public override void _PhysicsProcess(double delta)
     {
-        if (Keyboard.Reset) Reset();
+        if (Keyboard.Reset) Recover();
         if (Keyboard.Start) Vehicle.Drivetrain.Start();
         Vehicle.Update(Keyboard.Read(), delta);
+        if (OnTrack && Ground.Track.Carrying(Vehicle.Body) is { } spot) _along = spot.Along;
         Pose();
         Ticked?.Invoke();
     }
@@ -110,10 +116,22 @@ public partial class CarNode : Node3D
     public void Reset()
     {
         var start = StartingPlace;
-        Vehicle.Reset(start.X, start.Y, start.Heading);
-        Pose();
-        ResetPhysicsInterpolation();
-        WasReset?.Invoke();
+        _along = Ground.Track.Start;
+        PlaceAt(start.X, start.Y, start.Heading, 0);
+    }
+
+    /// <summary>
+    /// Stands the car up where it crashed. If it started on the stunt track, that is where it was last on the track.
+    /// </summary>
+    public void Recover()
+    {
+        var b = Vehicle.Body;
+        var (x, y, heading) = (b.X, b.Y, b.Heading);
+        if (OnTrack) (x, y, heading) = Ground.Track.Restart(_along) is var at ? (at.X, at.Y, at.Heading) : default;
+        // Clear of the track's walls, which it may be lying against.
+        else if (Ground.Track.Nearest(x, y, StuntTrack.Width / 2 + WallRoom) is { } near)
+            (x, y) = Ground.Track.At(near.Along, Math.CopySign(StuntTrack.Width / 2 + WallRoom, near.Left)) is var beside ? (beside.X, beside.Y) : default;
+        PlaceAt(x, y, heading, 0);
     }
 
     /// <summary>Puts the car somewhere else, already moving. Heading is in radians to the left of forward, speed in m/s.</summary>

@@ -40,6 +40,25 @@ public partial class TrackTest : Node
         await Tap(Key.Key1);
         Expect(Up() < 0.2, "1 puts it back on the ground");
 
+        // Thrown off the track: back to where it left it. Rolled on the ground: stands up there.
+        await Tap(Key.Key2);
+        var edge = track.At(300);
+        car.PlaceAt(edge.X, edge.Y, edge.Heading - 0.9, 14);
+        await Ticks(4);
+        var fell = car.Vehicle.Body;
+        Expect(fell.Origin.Z < 3, "drives off the edge");
+        await Tap(Key.R);
+        double back = track.Nearest(car.Vehicle.Body.X, car.Vehicle.Body.Y, 1)?.Along ?? -1;
+        Expect(back is > 295 and < 325 && Up() > 4, $"R puts it back {back:F0} m along the track");
+        await Save("track-recovered");
+        await Tap(Key.Key1);
+        car.PlaceAt(235, 13.8, 0, 20);
+        await Ticks(7);
+        var (cx, cy) = (car.Vehicle.Body.X, car.Vehicle.Body.Y);
+        Expect(car.Vehicle.Body.AxisUp.Z < 0.5, "rolls over on the ground");
+        await Tap(Key.R);
+        Expect(car.Vehicle.Body.AxisUp.Z > 0.95 && Math.Abs(car.Vehicle.Body.X - cx) + Math.Abs(car.Vehicle.Body.Y - cy) < 1, "R stands it up where it lay");
+
         foreach (var (name, along, speed, wait) in Places)
         {
             var at = track.At(along);
