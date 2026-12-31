@@ -1,6 +1,8 @@
 # The JavaScript version
 
-The earlier version of City Driver, which runs in a browser. The current game is in the [main README](../README.md).
+**Deprecated, and kept only for history.** This is the old version of City Driver, which runs in a browser. The game is
+now the Godot one, described in the [main README](../README.md).
+
 Paths and commands here are from the top of the repository.
 
 A top-down city driving game (GTA 1 style), built with vanilla JavaScript,

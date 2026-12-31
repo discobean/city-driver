@@ -73,5 +73,5 @@ docs/         other notes
 [godot/README.md](godot/README.md) explains how a car is put together and how to add one, and how to run the tests.
 The engine, gearbox and sound come from [Revforge](https://github.com/Wasabules/revforge) (MIT).
 
-The rest of the repository is the earlier browser version, described in
+Everything else is the old browser version. It is deprecated and kept only for history:
 [docs/javascript-version.md](docs/javascript-version.md).
