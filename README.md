@@ -6,6 +6,9 @@ on a real circuit (Monza, baked from OpenStreetMap) with a detailed,
 physically grounded car model, a live tuning "garage", and optional
 multiplayer. The city itself comes later.
 
+There is also a newer 3D version in Godot, with its own C# physics, eight cars, hills and
+ramps. It lives in [`godot/`](godot/README.md) and runs separately from everything below.
+
 ## Run it
 
 ```bash
