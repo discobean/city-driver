@@ -25,12 +25,15 @@ public partial class CarNode : Node3D
     readonly List<AxleNode> _axles = [];
     Node3D? _body;
 
+    /// <summary>Where the car starts, and goes back to: the stunt track or the ground.</summary>
+    public bool OnTrack { get; private set; }
+
     public string CarName => _spec.Name;
 
     public override void _Ready() => Load(CarFile);
 
     /// <summary>
-    /// Replaces the car with the one in this file, back at the start. Returns the old drivetrain, if
+    /// Replaces the car with the one in this file, back where it starts. Returns the old drivetrain, if
     /// there was one, for the caller to dispose.
     /// </summary>
     public IDrivetrain? Load(string file)
@@ -39,6 +42,8 @@ public partial class CarNode : Node3D
         _spec = CarSpec.Parse(Godot.FileAccess.GetFileAsString(file));
         Vehicle = CarFactory.Build(_spec);
         Vehicle.Terrain = Ground;
+        var start = StartingPlace;
+        Vehicle.Place(start.X, start.Y, start.Heading);
         CarFile = file;
         foreach (var w in _wheels) w.Free();
         _wheels.Clear();
@@ -93,9 +98,19 @@ public partial class CarNode : Node3D
         return old;
     }
 
+    (double X, double Y, double Heading) StartingPlace => OnTrack && Ground.Track.At(Ground.Track.Start) is var at ? (at.X, at.Y, at.Heading) : (0, 0, 0);
+
+    /// <summary>Puts the car at the start of the stunt track, or on the ground.</summary>
+    public void StartFrom(bool track)
+    {
+        OnTrack = track;
+        Reset();
+    }
+
     public void Reset()
     {
-        Vehicle.Reset();
+        var start = StartingPlace;
+        Vehicle.Reset(start.X, start.Y, start.Heading);
         Pose();
         ResetPhysicsInterpolation();
         WasReset?.Invoke();

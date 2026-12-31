@@ -87,17 +87,16 @@ public sealed class Bodywork
         }
         foreach (var w in wheels) if (!w.Upright) AgainstWheel(body, w, terrain);
         foreach (var b in terrain.Blocks) CornersAgainst(body, b);
+        if (terrain.Track is { } track)
+            foreach (var edge in track.EdgesNear(body.ToWorld(body.SprungCentre), _reach)) EdgeAgainst(body, edge);
         if (_contacts.Count > 0) Solve(body);
     }
 
     void Against(Body body, Vec3 at, ITerrain terrain, double friction)
     {
-        double below = terrain.HeightAt(at.X, at.Y) - at.Z;
-        if (below > 0)
-        {
-            var ground = terrain.Sample(at.X, at.Y);
-            Add(body, at, ground.Normal, below * ground.NormalZ, friction * ground.Friction);
-        }
+        var ground = terrain.Under(at);
+        if (ground.Height > at.Z) Add(body, at, ground.Normal, (ground.Height - at.Z) * ground.NormalZ, friction * ground.Friction);
+        if (terrain.Track?.Side(at, 0) is { } side) Add(body, at, side.Away, -side.Distance, friction);
         foreach (var b in terrain.Blocks)
         {
             if (Far(b, at, 0)) continue;
@@ -110,7 +109,7 @@ public sealed class Bodywork
     void AgainstWheel(Body body, Wheel w, ITerrain terrain)
     {
         var hub = body.ToWorld(w.Hub);
-        var normal = terrain.Sample(hub.X, hub.Y).Normal;
+        var normal = terrain.Under(hub).Normal;
         double lean = normal.Dot(w.Axle);
         var rim = normal.Without(w.Axle).Normalized;
         Against(body, hub - w.Axle * (Math.Sign(lean) * w.Tyre.Size.Width / 2) - rim * w.Tyre.Radius, terrain, RubberFriction);
@@ -126,19 +125,20 @@ public sealed class Bodywork
         var middle = body.ToWorld(body.SprungCentre);
         if (Far(b, middle, _reach)) return;
         var local = b.ToLocal(middle);
-        void Edge(double x, double y, double z)
-        {
-            var at = new Vec3(b.X, b.Y, b.Base + z) + b.Along * x + b.Across * y;
-            var p = body.ToCar(at);
-            foreach (var box in _boxes)
-                if (box.Inside(p) is { } hit) { Add(body, at, body.ToWorldDirection(-hit.Out), hit.Depth, MetalFriction); return; }
-        }
+        void Edge(double x, double y, double z) => EdgeAgainst(body, new Vec3(b.X, b.Y, b.Base + z) + b.Along * x + b.Across * y);
         const double step = 0.2;
         double l = b.Length / 2, w = b.Width / 2;
         foreach (double x in (ReadOnlySpan<double>)[-l, l]) foreach (double y in (ReadOnlySpan<double>)[-w, w])
             for (double z = b.Height; z > 0; z -= step) Edge(x, y, z);
         for (double x = Math.Max(-l, local.X - _reach); x <= Math.Min(l, local.X + _reach); x += step) { Edge(x, -w, b.Height); Edge(x, w, b.Height); }
         for (double y = Math.Max(-w, local.Y - _reach); y <= Math.Min(w, local.Y + _reach); y += step) { Edge(-l, y, b.Height); Edge(l, y, b.Height); }
+    }
+
+    void EdgeAgainst(Body body, Vec3 at)
+    {
+        var p = body.ToCar(at);
+        foreach (var box in _boxes)
+            if (box.Inside(p) is { } hit) { Add(body, at, body.ToWorldDirection(-hit.Out), hit.Depth, MetalFriction); return; }
     }
 
     void Add(Body body, Vec3 at, Vec3 worldNormal, double depth, double friction)

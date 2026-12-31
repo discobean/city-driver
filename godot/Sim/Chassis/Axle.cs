@@ -208,14 +208,15 @@ sealed class Axle
         return new(f - along, torque);
     }
 
-    // What the tyre touches: the ground, and the nearest point of a wall or kerb.
+    // What the tyre touches: the road, the edge of a raised one, and the nearest point of a wall or kerb.
     static void FindGround(Wheel w, Vec3 hub, ITerrain terrain)
     {
         w.ClearTouching();
-        var ground = terrain.Sample(hub.X, hub.Y);
+        var ground = terrain.Under(hub);
         w.Upright = Math.Abs(ground.Normal.Dot(w.Axle)) <= MaxTilt;
         double distance = (hub.Z - ground.Height) * ground.NormalZ;
         Touch(w, hub, ground.Normal, distance, ground.Friction);
+        if (terrain.Track?.Side(hub, w.Tyre.Radius) is { } side) Touch(w, hub, side.Away, side.Distance, 1);
         foreach (var b in terrain.Blocks)
         {
             double reach = b.Reach + w.Tyre.Radius;

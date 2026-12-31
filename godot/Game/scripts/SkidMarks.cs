@@ -1,3 +1,4 @@
+using CityDriver.Sim;
 using CityDriver.Sim.Tyres;
 using Godot;
 
@@ -13,6 +14,7 @@ public partial class SkidMarks : Node3D
     const double FirstMark = 2, FullMark = 14;    // m/s of sliding at normal load
     const double MinDarkness = 0.12, Opacity = 0.45;
     const double Overlap = 0.5, StandingInterval = 0.1; // share of a print; s
+    const double Above = 0.3;                     // m over the tyre's footprint, to look down for the road
     const float Height = 0.012f;                  // clear of the drawn ground, which is only nearly the real one
 
     [Export] public CarNode Car { get; set; } = null!;
@@ -60,7 +62,7 @@ public partial class SkidMarks : Node3D
         {
             double slide = w.Contact.SlidePower / normalLoad;
             // Only the ground takes marks, not walls or kerbs.
-            if (slide < FirstMark || Math.Abs(w.Patch.Point.Z - Car.Ground.Height(w.Patch.Point.X, w.Patch.Point.Y)) > 0.05)
+            if (slide < FirstMark || Math.Abs(w.Patch.Point.Z - Car.Ground.Under(w.Patch.Point + Vec3.Up * Above).Height) > 0.05)
             {
                 for (int i = 0; i < Tyre.Strips; i++) _trails[w.Index, i] = default;
                 continue;
@@ -78,7 +80,7 @@ public partial class SkidMarks : Node3D
                 double alpha = Math.Min(1, darkness * share) * Opacity;
                 if (!trail.Active)
                 {
-                    Print(x, y, heading, length, width, alpha);
+                    Print(x, y, w.Patch.Point.Z, heading, length, width, alpha);
                     trail = new() { Active = true, X = x, Y = y };
                     continue;
                 }
@@ -90,7 +92,7 @@ public partial class SkidMarks : Node3D
                 for (; at <= distance; at += spacing)
                 {
                     double t = Math.Max(0, at) / distance;
-                    Print(trail.X + dx * t, trail.Y + dy * t, heading, length, width, alpha);
+                    Print(trail.X + dx * t, trail.Y + dy * t, w.Patch.Point.Z, heading, length, width, alpha);
                     trail.Waited = 0;
                 }
                 trail.Travelled = spacing - (at - distance);
@@ -98,17 +100,17 @@ public partial class SkidMarks : Node3D
                 trail.Y = y;
                 // A burnout on the spot keeps darkening the same place.
                 trail.Waited += dt;
-                if (trail.Waited >= StandingInterval) { Print(x, y, heading, length, width, alpha); trail.Waited = 0; }
+                if (trail.Waited >= StandingInterval) { Print(x, y, w.Patch.Point.Z, heading, length, width, alpha); trail.Waited = 0; }
             }
         }
     }
 
-    void Print(double x, double y, double heading, double length, double width, double alpha)
+    void Print(double x, double y, double z, double heading, double length, double width, double alpha)
     {
         var block = _blocks[_next / BlockSize];
         int i = _next % BlockSize;
         if (i == 0) block.VisibleInstanceCount = 0;
-        var road = Car.Ground.Sample(x, y);
+        var road = Car.Ground.Under(new(x, y, z + Above));
         double sin = Math.Sin(heading), cos = Math.Cos(heading);
         double climb = -Math.Asin(road.NormalX * cos + road.NormalY * sin), bank = Math.Asin(road.NormalX * sin - road.NormalY * cos);
         var basis = Axes.Attitude(heading, bank, climb) * Basis.FromScale(new((float)width, 1, (float)length));

@@ -32,8 +32,8 @@ public partial class ChaseCamera : Camera3D
         _height = _jump ? car.Origin.Y : Mathf.Lerp(_height, car.Origin.Y, 1 - Mathf.Exp(-HeightRate * (float)delta));
         _jump = false;
         var at = car.Origin with { Y = _height } + new Basis(Vector3.Up, _heading) * Vector3.Back * Distance + Vector3.Up * Height;
-        // Never inside a hill behind the car.
-        at.Y = Mathf.Max(at.Y, (float)Car.Ground.Height(-at.Z, -at.X) + Clearance);
+        // Never inside a hill behind the car, or the road it is on.
+        at.Y = Mathf.Max(at.Y, (float)Car.Ground.Under(new(-at.Z, -at.X, car.Origin.Y + 1)).Height + Clearance);
         LookAtFromPosition(at, car.Origin + Vector3.Up * 0.8f);
     }
 }

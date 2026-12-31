@@ -16,10 +16,11 @@ dotnet run --project godot/Sim.Tests -c Release
 godot-mono --path godot/Game res://tests/drive_test.tscn
 godot-mono --path godot/Game --audio-driver Dummy res://tests/cars_test.tscn -- folder     # pictures of each car
 godot-mono --path godot/Game --audio-driver Dummy res://tests/hills_test.tscn -- folder    # pictures on hills and ramps
+godot-mono --path godot/Game --audio-driver Dummy res://tests/track_test.tscn -- folder    # and on the stunt track
 godot-mono --path godot/Game res://tests/sound_test.tscn     # silent, but needs an audio device
 ```
 
-`--ours`, `--revforge`, `--ground` or `--crash` after `--` runs one part of `Sim.Tests`, so all four can run at once.
+`--ours`, `--revforge`, `--ground`, `--crash` or `--track` after `--` runs one part of `Sim.Tests`, so all five can run at once.
 
 ## How a car is put together
 
@@ -31,7 +32,7 @@ godot-mono --path godot/Game res://tests/sound_test.tscn     # silent, but needs
 | The car as a solid, free to move and turn any way | | `Body` |
 | Suspension | `ISuspension` | `Suspension`: two of `Axle`, each independent or solid |
 | Roof, sides, floor and bumpers | | `Bodywork` |
-| Road | `ITerrain` | `ProvingGround` |
+| Road | `ITerrain` | `ProvingGround`, with its raised `StuntTrack` |
 | Tyres | | `Tyre` (shape and grip) and `TyreContact` (the moving patch) |
 | The rest | | `Steering`, `Brakes`, `Aerodynamics` |
 

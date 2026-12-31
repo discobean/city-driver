@@ -3,7 +3,7 @@ using Godot;
 
 namespace CityDriver;
 
-/// <summary>Switches between cars, and between manual and automatic.</summary>
+/// <summary>Switches between cars, between manual and automatic, and between the places to start from.</summary>
 public partial class Garage : Node
 {
     static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34", "gwagon", "wrangler", "fiat126"];
@@ -23,6 +23,8 @@ public partial class Garage : Node
         {
             case Key.C: ChooseCar((_car + 1) % Cars.Length); break;
             case Key.V: ChooseCar((_car + Cars.Length - 1) % Cars.Length); break;
+            case Key.Key1: Car.StartFrom(track: false); break;
+            case Key.Key2: Car.StartFrom(track: true); break;
             case Key.T: ChooseGearbox(!Manual); break;
         }
     }

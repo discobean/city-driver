@@ -8,8 +8,14 @@ public readonly record struct Surface(double Height, double NormalX, double Norm
 
 public interface ITerrain
 {
+    /// <summary>The ground, below anything raised above it.</summary>
     Surface Sample(double x, double y);
+    /// <summary>Of the highest road here, to stand a car on.</summary>
     double HeightAt(double x, double y) => Sample(x, y).Height;
+    /// <summary>What this point would fall on, or has sunk into: a raised road, or the ground.</summary>
+    Surface Under(Vec3 at) => Sample(at.X, at.Y);
+    /// <summary>A raised road above the ground.</summary>
+    StuntTrack? Track => null;
     /// <summary>Solid things standing on it.</summary>
     IReadOnlyList<Block> Blocks => [];
 }
