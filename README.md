@@ -35,6 +35,7 @@ The buttons are named as on a PS5 controller; its triggers and stick are analogu
 | `A` `D` / `←` `→` | Left stick | Steer |
 | `Space` | Cross | Handbrake |
 | `E` / `Q` | R1 / L1 | Selector up / down (R N D), or change gear in manual |
+| | Right stick | Look around. Left alone, the view goes back behind the car as it drives |
 | `T` | Create | Manual or automatic |
 | `C` / `V` | D-pad right / left | Next / previous car |
 | `I` | Options | Start the engine |

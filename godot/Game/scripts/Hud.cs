@@ -13,7 +13,7 @@ public partial class Hud : CanvasLayer
     readonly Label _speed = new(), _tyres = new(), _message = new(), _engine = new(), _help = new(), _pedals = new();
 
     const string KeyboardHelp = "W/S throttle, brake   A/D steer   Space handbrake   E/Q selector up, down (R N D)   I start   R back on the wheels where you crashed\nStart on: 1 the ground   2 the stunt track   3 the Little Ramp\nC/V next, previous car   T manual or automatic (then E/Q change gear)";
-    const string GamepadHelp = "R2 throttle   L2 brake   Left stick steer   Cross handbrake   R1/L1 selector up, down (R N D)\nOptions start engine   Triangle back on the wheels where you crashed   D-pad up next place to start\nD-pad left/right change car   Create manual or automatic (then R1/L1 change gear)";
+    const string GamepadHelp = "R2 throttle   L2 brake   Left stick steer   Right stick look around   Cross handbrake\nR1/L1 selector up, down (R N D)   Options start engine   Triangle back on the wheels where you crashed\nD-pad up next place to start   D-pad left/right change car   Create manual or automatic (then R1/L1 change gear)";
 
     /// <summary>The throttle, brakes and steering shown.</summary>
     public string Pedals => _pedals.Text;

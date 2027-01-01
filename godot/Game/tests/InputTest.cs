@@ -76,6 +76,34 @@ public partial class InputTest : Node
         Expect(hud.Pedals == "Throttle 13%   Brakes 35%   Steering 16° right", $"shows \"{hud.Pedals}\"");
         if (folder != "") GetViewport().GetTexture().GetImage().SavePng($"{folder}/input-pedals.png");
         await Push(JoyAxis.TriggerLeft, 0); await Push(JoyAxis.TriggerRight, 0);
+        // Looking around: how far the camera is from straight behind the car, in degrees to its left, and how high.
+        var camera = GetNode<ChaseCamera>("Main/Camera");
+        (double Round, double Up) View()
+        {
+            var p = car.GlobalTransform.AffineInverse() * camera.GlobalPosition;
+            return (Math.Atan2(-p.X, p.Z) * 57.3, p.Y);
+        }
+        async Task Picture(string name)
+        {
+            for (int i = 0; i < 3; i++) await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+            if (folder != "") GetViewport().GetTexture().GetImage().SavePng($"{folder}/{name}.png");
+        }
+        car.Reset(); await Push(JoyAxis.LeftX, 0); await Wait(1);
+        var usual = View();
+        Expect(Math.Abs(usual.Round) < 1 && Math.Abs(usual.Up - 2.3) < 0.1, $"the usual view is straight behind, {usual.Up:F1} m up");
+        await Push(JoyAxis.RightX, 1); await Wait(0.5); await Push(JoyAxis.RightX, 0);
+        await Push(JoyAxis.RightY, 1); await Wait(0.15); await Push(JoyAxis.RightY, 0);
+        var looked = View();
+        await Picture("camera-look");
+        Expect(Math.Abs(looked.Round) > 40 && looked.Up > usual.Up + 1, $"the right stick moves it {looked.Round:F0} degrees round and to {looked.Up:F1} m up");
+        await Wait(3);
+        Expect(Math.Abs(View().Round - looked.Round) < 2, "it stays there while the car stands");
+        car.Vehicle.Push(15); await Push(JoyAxis.TriggerRight, 0.6f); await Wait(0.8);
+        double soon = View().Round;
+        await Wait(1.5); double later = View().Round;
+        await Wait(6); double end = View().Round;
+        Expect(Math.Abs(later) < Math.Abs(soon) && Math.Abs(later) > 3 && Math.Abs(end) < 3, $"driving, it drifts back: {soon:F0}, {later:F0}, then {end:F0} degrees");
+        await Push(JoyAxis.TriggerRight, 0);
         car.Vehicle.Push(150 / 3.6);
         await Push(JoyAxis.LeftX, -0.5f);
         await Hold(Key.D, true);

@@ -27,6 +27,8 @@ public static class Gamepad
         Throttle: Pressed(JoyAxis.TriggerRight), Brake: Pressed(JoyAxis.TriggerLeft), Steer: -Curved(Stick(JoyAxis.LeftX), speed),
         Handbrake: On(JoyButton.A) ? 1 : 0, ShiftUp: On(JoyButton.RightShoulder), ShiftDown: On(JoyButton.LeftShoulder));
 
+    /// <summary>The right stick, for looking around: to the right, and down. -1 to 1.</summary>
+    public static Vector2 Look => new((float)Stick(JoyAxis.RightX), (float)Stick(JoyAxis.RightY));
     public static bool Recover => On(JoyButton.Y);
     public static bool Start => On(JoyButton.Start);
 
