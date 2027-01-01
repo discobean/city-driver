@@ -17,14 +17,13 @@ public sealed class Brakes(BrakeSpec spec)
 {
     double _lever;
 
-    public void Apply(double pedal, double handbrake, IReadOnlyList<Wheel> wheels, double h)
+    public void Apply(double pedal, double handbrake, IReadOnlyList<Wheel> wheels, Aids aids, double h)
     {
         _lever = SimMath.Approach(_lever, Math.Clamp(handbrake, 0, 1), spec.HandbrakeSpeed * h);
         double service = Math.Clamp(pedal, 0, 1) * spec.MaxTorque * 0.5;
         foreach (var w in wheels)
-            w.BrakeTorque = w.IsFront
-                ? service * spec.FrontBias
-                : service * (1 - spec.FrontBias) + _lever * spec.HandbrakeTorque * 0.5;
+            w.BrakeTorque = aids.Pressure(w) * service * (w.IsFront ? spec.FrontBias : 1 - spec.FrontBias)
+                + (w.IsFront ? 0 : _lever * spec.HandbrakeTorque * 0.5);
     }
 
     public void Reset() => _lever = 0;

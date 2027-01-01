@@ -25,6 +25,7 @@ public sealed record CarSpec
     public required SteeringSpec Steering { get; init; }
     public required BrakeSpec Brakes { get; init; }
     public required AerodynamicsSpec Aerodynamics { get; init; }
+    public AidsSpec? Aids { get; init; }
     public required TyreSpec FrontTyres { get; init; }
     public required TyreSpec RearTyres { get; init; }
     /// <summary>Appearance settings. The physics never reads them.</summary>
@@ -81,7 +82,7 @@ public static class CarFactory
             new(3, false, false, -b.CgToRearAxle, -b.RearTrack / 2, new(car.RearTyres)),
         ];
         return new(b, Drivetrain(car, wheels), Find(Suspensions, car.Chassis, "chassis")(car.Chassis, b, wheels),
-            new(car.Steering, b.WheelBase, b.FrontTrack), new(car.Brakes), new(car.Aerodynamics), wheels);
+            new(car.Steering, b.WheelBase, b.FrontTrack), new(car.Brakes), new(car.Aerodynamics), wheels, car.Aids);
     }
 
     /// <summary>The car's own drivetrain, fitted to these wheels.</summary>

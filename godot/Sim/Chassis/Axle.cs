@@ -7,7 +7,7 @@ namespace CityDriver.Sim.Chassis;
 /// The two wheels at one end of the car, with their springs, dampers, bump stops and tyre springs. Weight
 /// transfer, wheel lift and jumps come out of that. Dampers are solved implicitly, so stiff settings stay stable.
 /// <para>A solid axle differs in four ways. Its beam makes moving one wheel move the other. Its springs sit
-/// inside the wheels, so they resist its tilting less. Both wheels lean with it. And it holds the body sideways
+/// inside the wheels, so they resist its tilting less. Both wheels lean with it, not each by itself. And it holds the body sideways
 /// at its own height instead of at the ground, so cornering tilts the axle as well as the body.</para>
 /// </summary>
 sealed class Axle
@@ -30,6 +30,7 @@ sealed class Axle
     readonly Wheel[] _wheels;
     readonly double _own, _shared;              // force per unit of a wheel's own acceleration, and of its partner's
     readonly double _hub, _moving, _track;      // mass at each wheel; that plus its share of the body; between the wheels
+    readonly double _arm;                       // from an independent wheel in to the point it swings about; infinite if it stays square
     readonly double _near, _far;                // how much a spring moves with its own wheel, and with the other
     readonly double _spring, _damper, _bar, _springLoad, _travel, _tyreRate, _tyreDamper;
     Pair _speed;                                // of the hubs along the body's upright axis, over the ground
@@ -47,6 +48,8 @@ sealed class Axle
         (_own, _shared) = (spec.UnsprungMass + beam / 3, beam / 6);
         _hub = spec.UnsprungMass + beam / 2;
         _moving = share + _hub;
+        // Leaning over, each side moves by the lean times half the track, so an arm that long would undo all of it.
+        _arm = _track / 2 / (left.IsFront ? spec.FrontCamberRecovery : spec.RearCamberRecovery);
         double spacing = (solid?.SpringSpacing ?? _track) / _track;
         (_near, _far) = ((1 + spacing) / 2, (1 - spacing) / 2);
 
@@ -70,10 +73,15 @@ sealed class Axle
     public Wrench Update(Body body, ITerrain terrain, Span<double> relative, double h)
     {
         Wheel left = _wheels[0], right = _wheels[1];
-        // The body leans the wheels on independent suspension. A beam leans them itself.
-        double tilt = (left.Travel - right.Travel) / _track;
+        // A beam leans both wheels together. Otherwise each swings on its own arm: pushed up, its top goes inwards, and
+        // hanging down, outwards.
         foreach (var w in _wheels)
-            w.Lean = w.Tyre.Spec.StaticCamber * (w.IsLeft ? 1 : -1) + (IsSolid ? Math.Atan(tilt) : (1 + w.Tyre.Spec.CamberGain) * tilt);
+        {
+            // Lying on its side it is a fixed part of the bodywork, or the springs would push the car about through it.
+            if (!w.Upright) continue;
+            int side = w.IsLeft ? 1 : -1;
+            w.Lean = -side * w.Tyre.Spec.StaticCamber + (IsSolid ? Math.Atan((left.Travel - right.Travel) / _track) : side * Math.Atan(w.Travel / _arm));
+        }
 
         var up = body.AxisUp;
         Vec3 sideL = Prepare(left, body, terrain, out double bodyL), sideR = Prepare(right, body, terrain, out double bodyR);

@@ -17,7 +17,7 @@
     "converter": { "stallRpm": 2200, "stallTorque": 542, "stallTorqueRatio": 1.9 }
   },
   "driveline": { "type": "rear-wheel-drive", "lock": 0.45, "preload": 90 },
-  "chassis": { "type": "quarter-car", "rideFrequency": 1.9, "dampingRatio": 0.44, "unsprungMass": 51 },
+  "chassis": { "type": "quarter-car", "rideFrequency": 1.9, "dampingRatio": 0.44, "unsprungMass": 51, "frontCamberRecovery": 0.45, "rearCamberRecovery": 0.6 },
   "steering": { "maxAngle": 0.55, "rackSpeed": 3.8, "ratio": 16 },
   "brakes": { "maxTorque": 8000, "frontBias": 0.6, "handbrakeTorque": 4000 },
   "aerodynamics": { "drag": 0.42 },

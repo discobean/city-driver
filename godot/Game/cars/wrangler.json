@@ -23,6 +23,7 @@
     "frontSolidAxle": { "mass": 105, "springSpacing": 0.95 }, "rearSolidAxle": { "mass": 110, "springSpacing": 1.05 } },
   "steering": { "maxAngle": 0.6, "rackSpeed": 2.8, "ratio": 16 },
   "brakes": { "maxTorque": 10500, "frontBias": 0.6, "handbrakeTorque": 6500 },
+  "aids": { "abs": true, "tractionControl": true },
   "aerodynamics": { "drag": 0.9 },
   // Sold as 35 inch tyres.
   "frontTyres": { "compound": "offroad", "size": "315/70R17 113", "ratedPressure": 350000, "rollingResistance": 0.018, "rollingResistancePerSpeed": 0.000095 },

@@ -6,7 +6,7 @@ namespace CityDriver;
 /// <summary>Switches between cars, between manual and automatic, and between the places to start from.</summary>
 public partial class Garage : Node
 {
-    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34", "gwagon", "wrangler", "fiat126", "stuntcar"];
+    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34", "gwagon", "wrangler", "fiat126", "focus_rs", "stuntcar"];
 
     [Export] public CarNode Car { get; set; } = null!;
     [Export] public CarSound Sound { get; set; } = null!;
@@ -24,6 +24,7 @@ public partial class Garage : Node
                 case JoyButton.DpadRight: ChooseCar((_car + 1) % Cars.Length); break;
                 case JoyButton.DpadLeft: ChooseCar((_car + Cars.Length - 1) % Cars.Length); break;
                 case JoyButton.DpadUp: NextStart(); break;
+                case JoyButton.DpadDown: Car.AidsOn = !Car.AidsOn; break;
                 case JoyButton.Back: ChooseGearbox(!Manual); break;
             }
         if (e is not InputEventKey { Pressed: true, Echo: false } key) return;
@@ -31,6 +32,7 @@ public partial class Garage : Node
         {
             case Key.C: ChooseCar((_car + 1) % Cars.Length); break;
             case Key.V: ChooseCar((_car + Cars.Length - 1) % Cars.Length); break;
+            case Key.F: Car.AidsOn = !Car.AidsOn; break;
             case Key.Key1: Car.StartFrom(null); break;
             case Key.Key2: Car.StartFrom(Car.Ground.Tracks[0]); break;
             case Key.Key3: Car.StartFrom(Car.Ground.Tracks[1]); break;

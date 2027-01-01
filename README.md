@@ -37,6 +37,7 @@ The buttons are named as on a PS5 controller; its triggers and stick are analogu
 | `E` / `Q` | R1 / L1 | Selector up / down (R N D), or change gear in manual |
 | | Right stick | Look around. Left alone, the view goes back behind the car as it drives |
 | `T` | Create | Manual or automatic |
+| `F` | D-pad down | ABS and traction control on or off, in the cars that have them |
 | `C` / `V` | D-pad right / left | Next / previous car |
 | `I` | Options | Start the engine |
 | `R` | Triangle | Stand the car up where it crashed, or back on the track where it fell off |
@@ -57,6 +58,7 @@ little before it pulls away.
 | Mercedes-AMG G63 | all | 9 | 850 Nm | 5.2 s | 251 km/h |
 | Jeep Wrangler Rubicon 392 | all | 8 | 637 Nm | 6.0 s | 227 km/h |
 | Fiat 126p 650 | rear | 4 | 41 Nm | 36 s | 112 km/h |
+| Ford Focus RS (Mk2) | front | 6 | 440 Nm | 7.7 s | 255 km/h |
 | Stunt Car | rear | 4 | 666 Nm | 4.7 s | 257 km/h |
 
 These are what the simulation does, not the makers' figures. Every car can change gear by itself, and each has its own

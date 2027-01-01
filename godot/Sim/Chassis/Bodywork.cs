@@ -11,7 +11,7 @@ public sealed class Bodywork
     const double MetalFriction = 0.5, RubberFriction = 0.9;  // on tarmac and concrete
     const double Bounce = 0.12, BounceSpeed = 1;             // share of a hit's speed that comes back, above this speed (m/s)
     const double Slack = 0.004, Recovery = 0.08;             // m left overlapping; share of the rest removed per step
-    const int Sweeps = 10;
+    const int Sweeps = 30;                                   // with 10, a hit square on could still throw the car to one side
 
     readonly record struct Box(Vec3 Min, Vec3 Max)
     {

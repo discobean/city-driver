@@ -9,7 +9,7 @@ namespace CityDriver.Sim.Tests;
 static class GroundTests
 {
     const double Tick = 1 / 125.0;
-    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34", "gwagon", "wrangler", "fiat126", "stuntcar"];
+    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34", "gwagon", "wrangler", "fiat126", "focus_rs", "stuntcar"];
     static readonly ProvingGround Ground = new();
 
     static Vehicle Car(string name = "mustang_gt", ITerrain? terrain = null)
@@ -148,9 +148,14 @@ static class GroundTests
             double Lean(Vehicle car)
             {
                 car.Place(0, 0, 0, 16);
-                double sum = 0;
-                Drive(car, 4, new(Throttle: 0.25, Steer: 0.12), () => sum = 0.95 * sum + 0.05 * Math.Abs(car.Body.Roll));
-                return sum * 57.3;
+                // Per g, because a bar also changes how hard the car turns.
+                double sum = 0, g = 0;
+                Drive(car, 4, new(Throttle: 0.25, Steer: 0.12), () =>
+                {
+                    sum = 0.95 * sum + 0.05 * Math.Abs(car.Body.Roll);
+                    g = 0.95 * g + 0.05 * Math.Abs(car.Body.YawRate * car.Body.Speed) / Gravity;
+                });
+                return sum * 57.3 / g;
             }
             // Dropped level, both sides move together and the bars must not be felt.
             double Bounce(Vehicle car)
@@ -162,9 +167,91 @@ static class GroundTests
             }
             double none = Lean(With(null, null)), zero = Lean(With(0, 0)), front = Lean(With(40000, null)), rear = Lean(With(null, 40000)), both = Lean(With(40000, 40000));
             Check.That(none == zero, $"left out {none}, zero {zero}");
-            Check.That(front < 0.75 * none && rear < 0.75 * none && both < Math.Min(front, rear), $"none {none:F1}, front {front:F1}, rear {rear:F1}, both {both:F1} deg");
+            Check.That(front < 0.75 * none && rear < 0.75 * none && both < Math.Min(front, rear), $"none {none:F1}, front {front:F1}, rear {rear:F1}, both {both:F1} deg per g");
             Check.Near(Bounce(With(40000, 40000)), Bounce(With(0, 0)), 0, 1e-6, "lowest point after a drop");
-            return $"leans {none:F1} deg with none, {front:F1} with a front bar, {rear:F1} with a rear one, {both:F1} with both; same ride";
+            return $"leans {none:F1} deg per g with none, {front:F1} with a front bar, {rear:F1} with a rear one, {both:F1} with both; same ride";
+        });
+        Check.Test("suspension: independent wheels lean as they move, each by itself", () =>
+        {
+            var results = new List<string>();
+            foreach (string name in Cars)
+            {
+                // How far the top of each wheel leans outwards, in degrees, from this direction.
+                double[] Out(Vehicle car, Vec3 up) => [.. car.Wheels.Select(w => (w.IsLeft ? -1 : 1) * Math.Asin(w.Axle.Dot(up)) * 57.3)];
+                var car = Car(name, new FlatTerrain());
+                Drive(car, 3, new(Brake: 1));
+                car.Lift(5);
+                Drive(car, 0.5, new());
+                var air = Out(car, car.Body.AxisUp);
+                // A left turn: the right wheels carry the load.
+                car = Car(name, new FlatTerrain());
+                car.Place(0, 0, 0, 14);
+                Drive(car, 3, new(Throttle: 0.25, Steer: 0.12));
+                var turn = Out(car, Vec3.Up);
+                double body = car.Body.Roll * 57.3;
+                foreach (int i in new[] { 0, 2 })
+                {
+                    Check.Near(air[i], air[i + 1], 0, 0.01, $"{name}: hanging wheels, left and right");
+                    if (car.Suspension.IsSolid(i == 0)) Check.Near(air[i], 0, 0, 0.01, $"{name}: a solid axle in the air");
+                    else Check.That(air[i] > 1, $"{name}: a hanging wheel leans out {air[i]:F1} deg");
+                    Check.That(turn[i + 1] > 0 && turn[i + 1] < body + 0.5, $"{name}: the outer wheel leans out {turn[i + 1]:F1} deg, the body {body:F1}");
+                }
+                results.Add($"{name} {air[0]:F0}/{air[2]:F0}");
+            }
+            return "in the air, front/rear, deg: " + string.Join(", ", results);
+        });
+        Check.Test("aids: ABS keeps the wheels turning, stops sooner, and lets the car steer", () =>
+        {
+            (double Distance, double Turned) Stop(string name, bool on, double steer)
+            {
+                var car = Car(name, new FlatTerrain());
+                car.Aids.On = on;
+                Drive(car, 2, new(Brake: 1));
+                car.Push(27.8);
+                double x = car.Body.X;
+                while (car.Body.Speed > 0.5) car.Update(new(Brake: 1, Steer: steer), Tick);
+                return (car.Body.X - x, Math.Abs(car.Body.Heading) * 57.3);
+            }
+            var results = new List<string>();
+            foreach (string name in Cars)
+            {
+                bool fitted = Car(name).Aids.Spec.Abs;
+                double off = Stop(name, false, 0).Distance, on = Stop(name, true, 0).Distance;
+                if (!fitted) { Check.Near(on, off, 0, 1e-9, $"{name} has no ABS"); continue; }
+                Check.That(on < off && Stop(name, true, 0.3).Turned > 2 * Stop(name, false, 0.3).Turned, $"{name}: {off:F1} m without, {on:F1} m with");
+                results.Add($"{name} {off:F0} to {on:F0} m");
+            }
+            return "from 100 km/h, " + string.Join(", ", results);
+        });
+        Check.Test("steering: left to the tyres it catches a slide, and held it does not", () =>
+        {
+            double Worst(double slack)
+            {
+                var car = Car("mustang_gt", new FlatTerrain());
+                car.Place(0, 0, 0, 25);
+                Drive(car, 0.15, new(Steer: 1));
+                Drive(car, 0.4, new(Steer: 1, Handbrake: 1));
+                double worst = 0;
+                Drive(car, 3, new(Throttle: 0.1, Slack: slack), () => worst = Math.Max(worst, Math.Abs(Math.Atan2(car.Body.Left, car.Body.Forward)) * 57.3));
+                return worst;
+            }
+            double free = Worst(0.85), rigid = Worst(0);
+            Check.That(free < 60 && rigid > 90, $"{free:F0} deg sideways left alone, {rigid:F0} held straight");
+            return $"{free:F0} deg sideways left alone, {rigid:F0} held straight";
+        });
+        Check.Test("tyres: a leaning wheel pushes the way its top leans", () =>
+        {
+            var tyre = new TyreContact(Car().Wheels[0].Tyre);
+            double Push(double lean)
+            {
+                tyre.Reset();
+                for (int i = 0; i < 2000; i++) tyre.Update(new(4500, 0.02, 20, 0, 20 / tyre.Shape.RollingRadius, lean, 1), 0.001);
+                return tyre.ForceLat;
+            }
+            // A positive lean takes the top to the right, and a positive force is to the left.
+            double right = Push(0.05), left = Push(-0.05);
+            Check.That(right < -100 && Math.Abs(right + left) < 1e-6, $"leaning right {right:F0} N, left {left:F0} N");
+            return $"{-right:F0} N at 3 deg";
         });
         Check.Test("suspension: a solid axle tilts as one, and keeps its tyres flat when the body leans", () =>
         {

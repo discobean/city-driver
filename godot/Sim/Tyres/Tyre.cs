@@ -17,8 +17,6 @@ public sealed record TyreSpec
     internal const double StandardRating = 250_000;
     /// <summary>Wheel lean at rest, rad. Positive leans the top of the wheel out.</summary>
     public double StaticCamber { get; init; }
-    /// <summary>Share of body roll that leans the wheel.</summary>
-    public double CamberGain { get; init; } = 0.8;
     /// <summary>Rolling resistance as a share of load, and its increase per m/s.</summary>
     public required double RollingResistance { get; init; }
     public double RollingResistancePerSpeed { get; init; }

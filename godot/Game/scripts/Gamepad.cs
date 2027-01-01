@@ -14,8 +14,11 @@ public static class Gamepad
     // Makes small movements of the stick steer less: 1 is a straight line, and higher is gentler near the middle. It
     // grows with speed, because the faster a car goes the less steering it takes to use all of its grip. Full stick is
     // always full lock, to catch a slide at any speed.
-    const double SteeringCurve = 1.7, FastSteeringCurve = 3, Fast = 150 / 3.6;
-    // The same for the triggers. Half the brakes already lock the wheels, and half the throttle gives most of an engine's
+    const double SteeringCurve = 1.7, FastSteeringCurve = 2.2, Fast = 150 / 3.6;
+    // A thumb cannot feel the front tyres pull the steering wheel towards a slide, so the less the stick is pushed, the
+    // more the wheel is left to them. At full stick the driver has all of it.
+    const double MostSlack = 0.85;
+    // A curve for the triggers too. Half the brakes already lock the wheels, and half the throttle gives most of an engine's
     // torque, so this spreads the useful part over more of the trigger. That changes little with speed.
     const double PedalCurve = 1.5;
 
@@ -25,7 +28,7 @@ public static class Gamepad
     /// <param name="speed">Of the car, m/s.</param>
     public static Controls Read(double speed) => new(
         Throttle: Pressed(JoyAxis.TriggerRight), Brake: Pressed(JoyAxis.TriggerLeft), Steer: -Curved(Stick(JoyAxis.LeftX), speed),
-        Handbrake: On(JoyButton.A) ? 1 : 0, ShiftUp: On(JoyButton.RightShoulder), ShiftDown: On(JoyButton.LeftShoulder));
+        Handbrake: On(JoyButton.A) ? 1 : 0, ShiftUp: On(JoyButton.RightShoulder), ShiftDown: On(JoyButton.LeftShoulder), Slack: MostSlack * (1 - Math.Abs(Stick(JoyAxis.LeftX))));
 
     /// <summary>The right stick, for looking around: to the right, and down. -1 to 1.</summary>
     public static Vector2 Look => new((float)Stick(JoyAxis.RightX), (float)Stick(JoyAxis.RightY));

@@ -59,8 +59,18 @@ one with an output file, copy that to `Game/models`, then run `godot-mono --head
 `kind` is `open`, `locked`, `clutch` (limited slip), `torsen` or `viscous`. They cannot be switched while driving.
 
 **Anti-roll bars** are optional: `frontAntiRoll` and `rearAntiRoll` in a car's `chassis` block, in N/m. They resist
-lean without stiffening the ride. Leave one out, or set it to 0, for no bar at that end. The G-Wagon
-and Wrangler have them, and the Fiat has a front one that stands for its leaf spring.
+lean without stiffening the ride. Leave one out, or set it to 0, for no bar at that end. The Mustang, Skyline,
+Focus, G-Wagon, Wrangler and Stunt Car have them, and the Fiat has a front one that stands for its leaf spring.
+
+**Independent wheels** lean as they move up and down, because each swings on its own arm. `frontCamberRecovery` and
+`rearCamberRecovery` in the `chassis` block set how much: 0 keeps a wheel square to the body, 1 is a swing axle. They are
+estimates from the kind of suspension each car has.
+
+**ABS and traction control** are fitted with `"aids": { "abs": true, "tractionControl": true }`, to the cars that really
+have them. `Vehicle.Aids.On` switches them; it starts off in the tests and on in the game.
+
+**Steering** is shared between the driver and the front tyres, which pull it towards the way they travel. `Controls.Slack`
+says how loosely the driver holds it. The keyboard holds it rigid, and the controller looser the less its stick is pushed.
 
 **Solid axles** are optional too: `frontSolidAxle` and `rearSolidAxle` in the `chassis` block, each with the beam's
 `mass` in kg, `springSpacing` between its left and right springs in m, and optionally `rollCentre`, the height of its

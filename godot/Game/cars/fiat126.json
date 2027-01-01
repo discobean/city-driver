@@ -17,7 +17,8 @@
     "rearDifferential": { "kind": "open" }
   },
   // It has no anti-roll bars, but its front spring is one leaf across the car, which resists lean like one.
-  "chassis": { "type": "quarter-car", "rideFrequency": 1.3, "dampingRatio": 0.35, "unsprungMass": 21, "frontAntiRoll": 9000, "rearAntiRoll": 0 },
+  // The back wheels are on semi-trailing arms, so they tuck under when they hang down.
+  "chassis": { "type": "quarter-car", "rideFrequency": 1.3, "dampingRatio": 0.35, "unsprungMass": 21, "frontCamberRecovery": 0.6, "rearCamberRecovery": 0.65, "frontAntiRoll": 9000, "rearAntiRoll": 0 },
   "steering": { "maxAngle": 0.6, "rackSpeed": 2.6, "ratio": 18 },
   "brakes": { "maxTorque": 2200, "frontBias": 0.58, "handbrakeTorque": 900 },
   "aerodynamics": { "drag": 0.386 },

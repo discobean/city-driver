@@ -17,9 +17,10 @@
     "rearDifferential": { "kind": "clutch", "driveLock": 0.45 },
     "centreDifferential": { "kind": "clutch", "frontShare": 0, "driveLock": 0.6 }
   },
-  "chassis": { "type": "quarter-car", "rideFrequency": 2.1, "dampingRatio": 0.45, "unsprungMass": 61 },
+  "chassis": { "type": "quarter-car", "rideFrequency": 2.1, "dampingRatio": 0.45, "unsprungMass": 61, "frontCamberRecovery": 0.65, "rearCamberRecovery": 0.65 },
   "steering": { "maxAngle": 0.55, "rackSpeed": 4, "ratio": 13 },
   "brakes": { "maxTorque": 8200, "frontBias": 0.62, "handbrakeTorque": 4500 },
+  "aids": { "abs": true, "tractionControl": true },
   "aerodynamics": { "drag": 0.49 },
   "frontTyres": { "compound": "sport", "size": "255/35R19 92", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
   "rearTyres": { "compound": "sport", "size": "335/30R20 108", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },

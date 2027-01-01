@@ -17,9 +17,10 @@
     "rearDifferential": { "kind": "clutch", "driveLock": 0.5 },
     "centreDifferential": { "kind": "clutch", "frontShare": 0, "driveLock": 0.6 }
   },
-  "chassis": { "type": "quarter-car", "rideFrequency": 2, "dampingRatio": 0.44, "unsprungMass": 44 },
+  "chassis": { "type": "quarter-car", "rideFrequency": 2, "dampingRatio": 0.44, "unsprungMass": 44, "frontCamberRecovery": 0.65, "rearCamberRecovery": 0.65, "frontAntiRoll": 30000, "rearAntiRoll": 5000 },
   "steering": { "maxAngle": 0.56, "rackSpeed": 4, "ratio": 15 },
   "brakes": { "maxTorque": 7000, "frontBias": 0.6, "handbrakeTorque": 3400 },
+  "aids": { "abs": true },
   "aerodynamics": { "drag": 0.441 },
   "frontTyres": { "compound": "sport", "size": "245/40R18 94", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
   "rearTyres": { "compound": "sport", "size": "245/40R18 94", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },

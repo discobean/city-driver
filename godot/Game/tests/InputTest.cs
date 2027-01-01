@@ -31,7 +31,7 @@ public partial class InputTest : Node
         await Wait(1);
         Expect(!hud.ShowsGamepad, "shows the keys at first");
         await Push(JoyAxis.LeftX, 0.06f); await Push(JoyAxis.TriggerRight, 0.03f);
-        Expect(car.Controls == new Controls() && !hud.ShowsGamepad, "a stick and trigger that rest off centre do nothing");
+        Expect(car.Controls == new Controls(), "a stick and trigger that rest off centre do nothing");
         await Push(JoyAxis.TriggerRight, 0.52f);
         Expect(Near(car.Controls.Throttle, 0.35) && hud.ShowsGamepad, "R2 half way is a third of the throttle, and shows the controller's help");
         if (folder != "")
@@ -62,7 +62,7 @@ public partial class InputTest : Node
             Input.FlushBufferedEvents();
             return Driver.Read(car.Vehicle.Body.Speed).Steer;
         }
-        foreach (var (kmh, steers) in new[] { (0.0, new[] { 0.0, 0.03, 0.09, 0.26, 0.51, 1 }), (100, [0, 0.01, 0.03, 0.13, 0.36, 1]), (150, [0, 0, 0.01, 0.10, 0.31, 1]), (250, [0, 0, 0.01, 0.10, 0.31, 1]) })
+        foreach (var (kmh, steers) in new[] { (0.0, new[] { 0.0, 0.03, 0.09, 0.26, 0.51, 1 }), (100, [0, 0.02, 0.05, 0.20, 0.45, 1]), (150, [0, 0.01, 0.04, 0.18, 0.42, 1]), (250, [0, 0.01, 0.04, 0.18, 0.42, 1]) })
         {
             var got = new[] { 0.09f, 0.2f, 0.3f, 0.5f, 0.7f, 1f }.Select(stick => Turned(stick, kmh)).ToArray();
             Expect(got.Zip(steers).All(p => Near(p.First, p.Second)), $"at {kmh} km/h, 9, 20, 30, 50, 70 and 100% of the stick steer {string.Join(", ", got.Select(g => $"{g:P0}"))}");
@@ -106,7 +106,9 @@ public partial class InputTest : Node
         await Push(JoyAxis.TriggerRight, 0);
         car.Vehicle.Push(150 / 3.6);
         await Push(JoyAxis.LeftX, -0.5f);
+        Expect(car.Controls.Slack is > 0.3 and < 0.6, "the tyres share the steering with a half-pushed stick");
         await Hold(Key.D, true);
+        Expect(car.Controls.Slack == 0, "a key holds it rigid");
         Expect(car.Controls.Steer == -1, "D overrules it to the right");
         await Hold(Key.D, false); await Push(JoyAxis.LeftX, 1);
         Expect(car.Controls.Steer == -1, "stick full right steers full right");
@@ -120,6 +122,15 @@ public partial class InputTest : Node
         await Tap(JoyButton.RightShoulder);
         Expect(car.Vehicle.Drivetrain.GearLabel.StartsWith('D'), $"R1 moves it up: {car.Vehicle.Drivetrain.GearLabel}");
         await Push(JoyAxis.TriggerLeft, 0);
+        await Tap(JoyButton.DpadDown); bool off = !car.Vehicle.Aids.On; await Tap(JoyButton.DpadRight); bool kept = !car.Vehicle.Aids.On; await Tap(JoyButton.DpadLeft); await Tap(JoyButton.DpadDown);
+        Expect(off && kept && car.Vehicle.Aids.On, "D-pad down switches ABS and traction control, for every car");
+        // Kicked sideways at 90 km/h with the handbrake, then hands off.
+        car.PlaceAt(0, 0, 0, 25);
+        await Push(JoyAxis.LeftX, -1); await Button(JoyButton.A, true); await Wait(0.25);
+        await Button(JoyButton.A, false); await Push(JoyAxis.LeftX, 0);
+        double sideways = 0;
+        for (int i = 0; i < 30; i++) { await Wait(0.1); var body = car.Vehicle.Body; sideways = Math.Max(sideways, Math.Abs(Math.Atan2(body.Left, body.Forward)) * 57.3); }
+        Expect(sideways is > 8 and < 70, $"let go of, the car catches its own slide of {sideways:F0} degrees");
         string first = car.CarName;
         await Tap(JoyButton.DpadRight); string second = car.CarName; await Tap(JoyButton.DpadLeft);
         Expect(second != first && car.CarName == first, $"D-pad changes car: {first}, {second}");

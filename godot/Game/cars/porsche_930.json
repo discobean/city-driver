@@ -16,7 +16,8 @@
     },
     "rearDifferential": { "kind": "clutch", "driveLock": 0.4 }
   },
-  "chassis": { "type": "quarter-car", "rideFrequency": 1.9, "dampingRatio": 0.44, "unsprungMass": 40 },
+  // Semi-trailing arms at the back, which lean the wheels as they move.
+  "chassis": { "type": "quarter-car", "rideFrequency": 1.9, "dampingRatio": 0.44, "unsprungMass": 40, "frontCamberRecovery": 0.45, "rearCamberRecovery": 0.65 },
   "steering": { "maxAngle": 0.56, "rackSpeed": 4, "ratio": 16 },
   "brakes": { "maxTorque": 6000, "frontBias": 0.64, "handbrakeTorque": 3600 },
   "aerodynamics": { "drag": 0.429 },

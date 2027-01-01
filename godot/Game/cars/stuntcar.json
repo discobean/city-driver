@@ -18,7 +18,7 @@
     "rearDifferential": { "kind": "clutch", "driveLock": 0.5 }
   },
   // Soft and long, to land jumps on.
-  "chassis": { "type": "quarter-car", "rideFrequency": 1.6, "dampingRatio": 0.5, "unsprungMass": 45, "frontAntiRoll": 14000, "rearAntiRoll": 4000 },
+  "chassis": { "type": "quarter-car", "rideFrequency": 1.6, "dampingRatio": 0.5, "unsprungMass": 45, "frontCamberRecovery": 0.6, "rearCamberRecovery": 0.6, "frontAntiRoll": 14000, "rearAntiRoll": 4000 },
   "steering": { "maxAngle": 0.52, "rackSpeed": 3.6, "ratio": 15 },
   "brakes": { "maxTorque": 5600, "frontBias": 0.58, "handbrakeTorque": 3000 },
   "aerodynamics": { "drag": 0.75 },

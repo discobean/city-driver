@@ -1,0 +1,29 @@
+{
+  "name": "Ford Focus RS (Mk2)",
+  "body": {
+    "mass": 1467, "cgHeight": 0.54, "dynamicIndex": 0.85,
+    "cgToFrontAxle": 1.03, "cgToRearAxle": 1.61, "cgToFrontBumper": 1.95, "cgToRearBumper": 2.45,
+    "frontTrack": 1.586, "rearTrack": 1.587, "width": 1.842, "height": 1.497, "clearance": 0.13
+  },
+  // 2.5 litre turbo five, across the front, driving the front wheels. The pressure setting gives the published 440 Nm.
+  // The ratios are the usual ones of its M66 gearbox, and the balance of its weight is an estimate. The front
+  // differential is a Quaife, which works like a Torsen.
+  "drivetrain": {
+    "type": "revforge",
+    "car": {
+      "cylinders": 5, "layout": "inline", "displacementCc": 2522, "boreMm": 83, "redlineRpm": 6800, "compressionRatio": 9.0, "fuelGrade": "ron98",
+      "aspiration": "turbo", "turboSize": "small", "boostBar": 1.4, "turboRelease": "dump_valve", "naturalBmepBar": 10.71,
+      "exhaust": "sport", "pops": "light", "body": "compact", "placement": "front", "drive": "front",
+      "boxKind": "synchro", "boxGears": 6, "boxFamily": "custom", "boxRatios": "3.385,2.05,1.433,1.088,0.868,0.7", "boxFinal": 4.0
+    },
+    "frontDifferential": { "kind": "torsen", "biasRatio": 2.5 }
+  },
+  "chassis": { "type": "quarter-car", "rideFrequency": 1.8, "dampingRatio": 0.44, "unsprungMass": 44, "frontCamberRecovery": 0.45, "rearCamberRecovery": 0.6, "frontAntiRoll": 35000, "rearAntiRoll": 5000 },
+  "steering": { "maxAngle": 0.6, "rackSpeed": 3.8, "ratio": 15 },
+  "brakes": { "maxTorque": 6800, "frontBias": 0.66, "handbrakeTorque": 3000 },
+  "aids": { "abs": true, "tractionControl": true },
+  "aerodynamics": { "drag": 0.49 },
+  "frontTyres": { "compound": "sport", "size": "235/35R19 91", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
+  "rearTyres": { "compound": "sport", "size": "235/35R19 91", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
+  "visual": { "model": "res://models/focus_rs.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 0.874, "forwardOffset": -0.288 }
+}

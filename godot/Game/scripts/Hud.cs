@@ -12,8 +12,8 @@ public partial class Hud : CanvasLayer
     [Export] public Garage Garage { get; set; } = null!;
     readonly Label _speed = new(), _tyres = new(), _message = new(), _engine = new(), _help = new(), _pedals = new();
 
-    const string KeyboardHelp = "W/S throttle, brake   A/D steer   Space handbrake   E/Q selector up, down (R N D)   I start   R back on the wheels where you crashed\nStart on: 1 the ground   2 the stunt track   3 the Little Ramp\nC/V next, previous car   T manual or automatic (then E/Q change gear)";
-    const string GamepadHelp = "R2 throttle   L2 brake   Left stick steer   Right stick look around   Cross handbrake\nR1/L1 selector up, down (R N D)   Options start engine   Triangle back on the wheels where you crashed\nD-pad up next place to start   D-pad left/right change car   Create manual or automatic (then R1/L1 change gear)";
+    const string KeyboardHelp = "W/S throttle, brake   A/D steer   Space handbrake   E/Q selector up, down (R N D)\nI start engine   R back on the wheels where you crashed\nStart on: 1 the ground   2 the stunt track   3 the Little Ramp   C/V next, previous car\nT manual or automatic (then E/Q change gear)   F ABS and traction control on, off";
+    const string GamepadHelp = "R2 throttle   L2 brake   Left stick steer   Right stick look around   Cross handbrake\nR1/L1 selector up, down (R N D)   Options start engine   Triangle back on the wheels where you crashed\nD-pad up next place to start   D-pad left/right change car   Create manual or automatic (then R1/L1 change gear)\nD-pad down ABS and traction control on, off";
 
     /// <summary>The throttle, brakes and steering shown.</summary>
     public string Pedals => _pedals.Text;
@@ -66,13 +66,21 @@ public partial class Hud : CanvasLayer
         _speed.Text = $"{Math.Abs(v.Body.Forward) * 3.6:F0} km/h   {v.Drivetrain.GearLabel}   {v.Drivetrain.EngineRpm:F0} rpm";
         // What the car gets, after the controller's curves, and where its front wheels really point.
         double steer = Math.Round(v.Steering.Angle * 180 / Math.PI);
-        _pedals.Text = $"Throttle {Car.Controls.Throttle * 100:F0}%   Brakes {Car.Controls.Brake * 100:F0}%   Steering {Math.Abs(steer):F0}°{(steer > 0 ? " left" : steer < 0 ? " right" : "")}";
+        _pedals.Text = $"Throttle {Car.Controls.Throttle * v.Aids.Throttle * 100:F0}%   Brakes {Car.Controls.Brake * 100:F0}%   Steering {Math.Abs(steer):F0}°{(steer > 0 ? " left" : steer < 0 ? " right" : "")}{Working(v.Aids)}";
         _tyres.Text = string.Join("\n", v.Wheels.Select(w =>
             $"{Names[w.Index]}: {w.Contact.Load / 1000:F1} kN, {(w.Contact.Load <= 0 ? "in the air" : w.Contact.Sliding ? "sliding" : $"{w.Contact.Saturation * 100:F0}% of peak slip")}"));
-        _engine.Text = $"{Car.CarName}, {(Garage.Manual ? "manual" : "automatic")}\n{Engine(v.Drivetrain)}";
+        _engine.Text = $"{Car.CarName}, {(Garage.Manual ? "manual" : "automatic")}\n{Fitted(v.Aids)}\n{Engine(v.Drivetrain)}";
         bool cranking = v.Drivetrain is RevforgeDrivetrain { Gauges.Cranking: true };
         _message.Text = v.Overturned ? $"Overturned. Press {(ShowsGamepad ? "triangle" : "R")} to stand it up." : v.Drivetrain.Running || cranking ? "" : $"Engine stalled. Press {(ShowsGamepad ? "options" : "I")} to start.";
     }
+
+    static string Fitted(Sim.Aids aids)
+    {
+        string names = string.Join(" and ", new[] { aids.Spec.Abs ? "ABS" : "", aids.Spec.TractionControl ? "traction control" : "" }.Where(n => n != ""));
+        return names == "" ? "No ABS or traction control" : $"{names}: {(aids.On ? "on" : "off")}";
+    }
+
+    static string Working(Sim.Aids aids) => (aids.AbsWorking ? "   ABS" : "") + (aids.TractionWorking ? "   TRACTION" : "");
 
     static string Engine(IDrivetrain drivetrain)
     {

@@ -16,6 +16,13 @@ public sealed record SuspensionSpec
     /// <summary>Anti-roll bars: force on each wheel per metre that one side is squashed more than the other, N/m. 0 = none.</summary>
     public double FrontAntiRoll { get; init; }
     public double RearAntiRoll { get; init; }
+    /// <summary>
+    /// Independent suspension: the share of the body's lean that its arms take back out of the wheels. Each wheel swings
+    /// on an arm, so it also leans as it moves up and down by itself. 0 keeps the wheels square to the body; 1 is a
+    /// swing axle, pivoting in the middle of the car, which keeps them square to the road.
+    /// </summary>
+    public double FrontCamberRecovery { get; init; } = 0.5;
+    public double RearCamberRecovery { get; init; } = 0.6;
     /// <summary>A beam joining the two wheels. Left out, each wheel moves on its own.</summary>
     public SolidAxleSpec? FrontSolidAxle { get; init; }
     public SolidAxleSpec? RearSolidAxle { get; init; }

@@ -138,8 +138,32 @@ static class RevforgeTests
         // Torque and power from the car's maker or our own figures, and the range of published 0-100 km/h times, widened for
         // a launch with no clutch technique or driver aids.
         foreach (var (name, torque, power, least, most) in new[]
-            { ("aventador", 690.0, 515.0, 2.7, 5.0), ("audi_s1", 490, 350, 2.8, 5.5), ("porsche_930", 432, 221, 4.8, 8.0), ("skyline_r34", 392, 259, 4.5, 7.0), ("gwagon", 850, 430, 3.8, 6.5), ("wrangler", 637, 350, 4.2, 7.0), ("fiat126", 41, 17.7, 35, 60), ("stuntcar", 666, 367, 3.0, 6.0) })
+            { ("aventador", 690.0, 515.0, 2.7, 5.0), ("audi_s1", 490, 350, 2.8, 5.5), ("porsche_930", 432, 221, 4.8, 8.0), ("skyline_r34", 392, 259, 4.5, 7.0), ("gwagon", 850, 430, 3.8, 6.5), ("wrangler", 637, 350, 4.2, 7.0), ("fiat126", 41, 17.7, 35, 60), ("focus_rs", 440, 224, 5.0, 8.0), ("stuntcar", 666, 367, 3.0, 6.0) })
             Check.Test($"revforge: {name}", () => Another(name, torque, power, least, most));
+        Check.Test("revforge: front-wheel drive pulls from the front, and runs wide on the throttle", () =>
+        {
+            var car = CarFactory.Build(Spec("focus_rs"));
+            Check.That(((RevforgeDrivetrain)car.Drivetrain).Driven.SequenceEqual([true, true, false, false]), "the wrong wheels are driven");
+            // A standing start: only the front tyres can spin.
+            Drive(car, 3, new(Brake: 1));
+            double front = 0, rear = 0;
+            Drive(car, 2, new(Throttle: 1), () => { front = Math.Max(front, car.Wheels[0].Contact.Saturation); rear = Math.Max(rear, car.Wheels[2].Contact.Saturation); });
+            Check.That(front > 1 && rear < 0.3, $"front {front:F1}, rear {rear:F1} of peak slip");
+            // The same corner at the limit, then a second and a half with the throttle down or lifted.
+            (double Radius, double Turned) Corner(double throttle)
+            {
+                car.Reset();
+                car.Push(17);
+                Drive(car, 2.5, new(Throttle: 0.3, Steer: 0.3));
+                double heading = car.Body.Heading, path = 0;
+                Drive(car, 1.5, new(Throttle: throttle, Steer: 0.3), () => path += car.Body.Speed * Tick);
+                double turned = car.Body.Heading - heading;
+                return (path / turned, turned * 57.3);
+            }
+            var power = Corner(1); var lift = Corner(0);
+            Check.That(power.Radius > 1.25 * lift.Radius, $"radius {power.Radius:F0} m on the throttle, {lift.Radius:F0} m lifted");
+            return $"start: front tyres at {front:F1} of peak slip, rear {rear:F1}; corner of {power.Radius:F0} m radius on the throttle, {lift.Radius:F0} m lifted";
+        });
         Check.Test("revforge: every preset drives this car", () =>
         {
             var results = RevforgeDrivetrain.Presets.AsParallel().Select(p =>

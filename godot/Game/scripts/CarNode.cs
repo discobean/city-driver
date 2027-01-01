@@ -18,6 +18,9 @@ public partial class CarNode : Node3D
     public ProvingGround Ground { get; } = new();
     /// <summary>What the driver asked for in the last tick.</summary>
     public Controls Controls { get; private set; }
+    /// <summary>Anti-lock brakes and traction control, on the cars that have them.</summary>
+    public bool AidsOn { get => _aidsOn; set => Vehicle.Aids.On = _aidsOn = value; }
+    bool _aidsOn = true;
     /// <summary>Raised after each physics tick.</summary>
     public event Action? Ticked;
     public event Action? WasReset;
@@ -48,6 +51,7 @@ public partial class CarNode : Node3D
         _spec = CarSpec.Parse(Godot.FileAccess.GetFileAsString(file));
         Vehicle = CarFactory.Build(_spec);
         Vehicle.Terrain = Ground;
+        Vehicle.Aids.On = _aidsOn;
         var start = StartingPlace;
         Vehicle.Place(start.X, start.Y, start.Heading);
         _along = Track?.Start ?? 0;

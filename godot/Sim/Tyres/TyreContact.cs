@@ -8,7 +8,7 @@ namespace CityDriver.Sim.Tyres;
 /// <param name="Forward">Hub speed along the wheel's heading, m/s.</param>
 /// <param name="Sideways">Hub speed to the wheel's left, m/s.</param>
 /// <param name="Omega">Wheel rotation speed, rad/s.</param>
-/// <param name="Camber">Lean relative to the road surface, rad.</param>
+/// <param name="Camber">Lean relative to the road surface, rad. Positive leans the top to the right.</param>
 /// <param name="Friction">Surface friction, where 1 is dry tarmac.</param>
 public readonly record struct ContactInput(double Load, double Drop, double Forward, double Sideways, double Omega, double Camber, double Friction);
 
@@ -64,7 +64,8 @@ public sealed class TyreContact(Tyre tyre)
 
         double r = Shape.RollingRadius, tread = c.Omega * r;
         double slipLong = tread - c.Forward;
-        double slipLat = c.Sideways - tread * Math.Tan(Tyre.CamberSlip(c.Camber, Shape));
+        // A leaning wheel rolls like a cone, and pushes the way its top leans.
+        double slipLat = c.Sideways + tread * Math.Tan(Tyre.CamberSlip(c.Camber, Shape));
         SlideSpeed = (slipLong, slipLat);
         // Fresh rubber enters the patch at the road speed or the tread speed, whichever is greater.
         double refresh = Math.Max(Math.Abs(c.Forward), Math.Abs(tread));

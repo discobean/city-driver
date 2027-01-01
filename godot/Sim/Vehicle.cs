@@ -10,7 +10,7 @@ namespace CityDriver.Sim;
 /// order; each part owns its own physics. Build one with <see cref="Cars.CarFactory"/>.
 /// </summary>
 public sealed class Vehicle(BodySpec spec, IDrivetrain drivetrain, ISuspension suspension, Steering steering, Brakes brakes,
-    Aerodynamics aerodynamics, IReadOnlyList<Wheel> wheels)
+    Aerodynamics aerodynamics, IReadOnlyList<Wheel> wheels, AidsSpec? aids = null)
 {
     /// <summary>Ticks per second the physics is designed for, and the steps inside each tick.</summary>
     public const int TickRate = 120, Substeps = 4;
@@ -26,6 +26,7 @@ public sealed class Vehicle(BodySpec spec, IDrivetrain drivetrain, ISuspension s
     public IDrivetrain Drivetrain { get; set; } = drivetrain;
     public Bodywork Bodywork { get; } = new(spec);
     public Steering Steering => steering;
+    public Aids Aids { get; } = new(aids ?? new(), wheels.Count);
     public IReadOnlyList<Wheel> Wheels => wheels;
     public ITerrain Terrain { get; set; } = new FlatTerrain();
     /// <summary>Lying on its side or roof.</summary>
@@ -49,9 +50,10 @@ public sealed class Vehicle(BodySpec spec, IDrivetrain drivetrain, ISuspension s
 
     void Step(in Controls controls, double h)
     {
-        var (steerLeft, steerRight) = steering.Update(controls.Steer, h);
+        var (steerLeft, steerRight) = steering.Update(controls.Steer, controls.Slack, Body.Forward, Body.Left + spec.CgToFrontAxle * Body.YawRate, Body.YawRate, h);
         foreach (var w in wheels) if (w.IsFront) w.SteerAngle = w.IsLeft ? steerLeft : steerRight;
-        brakes.Apply(controls.Brake, controls.Handbrake, wheels, h);
+        Aids.Update(controls, Body.Speed, wheels, h);
+        brakes.Apply(controls.Brake, controls.Handbrake, wheels, Aids, h);
 
         var total = suspension.Update(Body, Terrain, h);
         foreach (var w in wheels) total += Grip(w, h);
@@ -59,7 +61,7 @@ public sealed class Vehicle(BodySpec spec, IDrivetrain drivetrain, ISuspension s
         // Turn the wheels. The body feels the change in their spin about the axles, and nose up is the way they push back.
         double momentum = 0, before = 0;
         foreach (var w in wheels) before += w.Tyre.Inertia * w.Omega;
-        Drivetrain.Turn(controls, Motion, _contactSpeed, h);
+        Drivetrain.Turn(controls with { Throttle = controls.Throttle * Aids.Throttle }, Motion, _contactSpeed, h);
         foreach (var w in wheels)
         {
             momentum += w.Tyre.Inertia * w.Omega;
@@ -147,6 +149,7 @@ public sealed class Vehicle(BodySpec spec, IDrivetrain drivetrain, ISuspension s
         _acceleration = 0;
         steering.Reset();
         brakes.Reset();
+        Aids.Reset();
         Place(x, y, heading);
     }
 }
