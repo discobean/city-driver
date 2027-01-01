@@ -94,12 +94,13 @@ public sealed class Bodywork
 
     void Against(Body body, Vec3 at, ITerrain terrain, double friction)
     {
-        var ground = terrain.Under(at);
-        if (ground.Height > at.Z) Add(body, at, ground.Normal, (ground.Height - at.Z) * ground.NormalZ, friction * ground.Friction);
-        foreach (var t in terrain.Tracks)
-            if (t.Side(at, 0) is { } side) Add(body, at, side.Away, -side.Distance, friction);
-        foreach (var b in terrain.Blocks)
+        if (terrain.HeightUnder(at) > at.Z && terrain.Under(at) is var ground) Add(body, at, ground.Normal, (ground.Height - at.Z) * ground.NormalZ, friction * ground.Friction);
+        var (tracks, blocks) = (terrain.Tracks, terrain.Blocks);
+        for (int i = 0; i < tracks.Count; i++)
+            if (tracks[i].Side(at, 0) is { } side) Add(body, at, side.Away, -side.Distance, friction);
+        for (int i = 0; i < blocks.Count; i++)
         {
+            var b = blocks[i];
             if (Far(b, at, 0)) continue;
             var (distance, away) = b.Outside(at);
             if (distance < 0) Add(body, at, away, -distance, friction);

@@ -5,6 +5,8 @@
     <RootNamespace>CityDriver</RootNamespace>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Godot runs the Debug build. The physics is several times slower unless it is optimised. -->
+    <Optimize>true</Optimize>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Sim/CityDriver.Sim.csproj" />

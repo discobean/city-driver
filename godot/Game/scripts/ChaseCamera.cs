@@ -11,6 +11,7 @@ public partial class ChaseCamera : Camera3D
     [Export] public float TurnRate { get; set; } = 5;
 
     const float Clearance = 0.8f, HeightRate = 8;
+    const float MostLines = 1080;
 
     float _heading, _height;
     bool _jump = true;
@@ -18,8 +19,16 @@ public partial class ChaseCamera : Camera3D
     public override void _Ready()
     {
         PhysicsInterpolationMode = PhysicsInterpolationModeEnum.Off;
+        GetViewport().SizeChanged += Scale;
+        Scale();
         Car.WasReset += () => { _heading = (float)Car.Vehicle.Body.Heading; _jump = true; };
     }
+
+    public override void _ExitTree() => GetViewport().SizeChanged -= Scale;
+
+    // A screen with very small pixels would need several times the work for hardly any gain, and a laptop on battery
+    // cannot keep up. Text is still drawn at full size.
+    void Scale() => GetViewport().Scaling3DScale = Mathf.Min(1, MostLines / GetWindow().Size.Y);
 
     public override void _Process(double delta)
     {

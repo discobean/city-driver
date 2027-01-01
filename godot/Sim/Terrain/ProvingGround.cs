@@ -72,7 +72,8 @@ public sealed class ProvingGround : ITerrain
     // The slope a wheel feels is averaged over about the length of a tyre's contact patch.
     const double Patch = 0.06;
 
-    public IReadOnlyList<Feature> Features { get; } =
+    public IReadOnlyList<Feature> Features => _features;
+    readonly Feature[] _features =
     [
         new Ramp(90, -14, 7, 0.4, 0.10, 18, 0, 0.35, 4),
         new Ramp(190, -14, 7, 0.8, 0.14, 25, 0, 0.35, 5),
@@ -93,7 +94,8 @@ public sealed class ProvingGround : ITerrain
         new(480, -14, 0.3, 1.6, 1.6, 1.1), new(560, 30, 0, 0.6, 16, 2.0),
     ];
 
-    public IReadOnlyList<StuntTrack> Tracks { get; } = [StuntTrack.HumpsAndGap(), StuntTrack.LittleRamp()];
+    readonly StuntTrack[] _tracks = [StuntTrack.HumpsAndGap(), StuntTrack.LittleRamp()];
+    public IReadOnlyList<StuntTrack> Tracks => _tracks;
 
     public Surface Sample(double x, double y)
     {
@@ -105,21 +107,27 @@ public sealed class ProvingGround : ITerrain
 
     public double HeightAt(double x, double y)
     {
-        foreach (var t in Tracks) if (t.Above(x, y) is { } road) return road.Height;
+        foreach (var t in _tracks) if (t.Above(x, y) is { } road) return road.Height;
         return Height(x, y);
     }
 
     public Surface Under(Vec3 at)
     {
-        foreach (var t in Tracks) if (t.Under(at) is { } road) return road;
+        foreach (var t in _tracks) if (t.Under(at) is { } road) return road;
         return Sample(at.X, at.Y);
+    }
+
+    public double HeightUnder(Vec3 at)
+    {
+        foreach (var t in _tracks) if (t.Under(at) is { } road) return road.Height;
+        return Height(at.X, at.Y);
     }
 
     public double Height(double x, double y)
     {
         double height = Base(x, y);
         if (Math.Abs(y) < StraightHalfWidth && x > 0 && x < StraightEnd)
-            foreach (var f in Features) height += f.Height(x, y);
+            foreach (var f in _features) height += f.Height(x, y);
         return height;
     }
 

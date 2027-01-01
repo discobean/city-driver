@@ -4,19 +4,20 @@ using Godot;
 namespace CityDriver;
 
 /// <summary>
-/// Draws the ground the physics drives on. Fine tiles are made around the car as it goes, with a coarse
-/// sheet beyond them for the distance. Ramps and humps get their own meshes, so their edges are exact.
+/// Draws the ground the physics drives on. Tiles are made around the car as it goes, fine ones close to it and
+/// coarser ones further off, with a sheet beyond them for the distance. Ramps and humps get their own meshes, so their edges are exact.
 /// </summary>
 public partial class Ground : Node3D
 {
-    const float Tile = 128, Fine = 2, View = 640;           // m
+    const float Tile = 128, Fine = 2, Coarse = 8, View = 640;   // m
+    const int FineRings = 1;                                    // tiles each way from the one under the car
     const float FarSize = 4096, FarStep = 32, FarDrop = 1.5f;
     const int TilesPerFrame = 2;
 
     [Export] public CarNode Car { get; set; } = null!;
     [Export] public Shader Shader { get; set; } = null!;
 
-    readonly Dictionary<(int, int), MeshInstance3D> _tiles = [];
+    readonly Dictionary<(int, int), (MeshInstance3D Mesh, float Step)> _tiles = [];
     readonly MeshInstance3D _far = new();
     ProvingGround _ground = null!;
     ShaderMaterial _tarmac = null!, _built = null!;
@@ -59,17 +60,26 @@ public partial class Ground : Node3D
         }
         int reach = (int)(View / Tile), cx = (int)Math.Floor(x / Tile), cy = (int)Math.Floor(y / Tile);
         foreach (var (key, tile) in _tiles)
-            if (Math.Abs(key.Item1 - cx) > reach + 1 || Math.Abs(key.Item2 - cy) > reach + 1) { tile.QueueFree(); _tiles.Remove(key); }
+            if (Math.Abs(key.Item1 - cx) > reach + 1 || Math.Abs(key.Item2 - cy) > reach + 1) { tile.Mesh.QueueFree(); _tiles.Remove(key); }
         // The nearest first.
         for (int ring = 0; ring <= reach; ring++)
             for (int i = -ring; i <= ring; i++)
                 for (int j = -ring; j <= ring; j += Math.Abs(i) == ring ? 1 : 2 * ring)
                 {
                     var key = (cx + i, cy + j);
-                    if (_tiles.ContainsKey(key)) continue;
+                    float step = ring <= FineRings ? Fine : Coarse;
+                    bool made = _tiles.TryGetValue(key, out var old);
+                    // One that was fine stays so until it is a ring further out, or driving along a border would remake it again and again.
+                    if (made && (old.Step == step || ring == FineRings + 1)) continue;
                     if (budget-- <= 0) return;
-                    var tile = new MeshInstance3D { Mesh = Sheet(key.Item1 * Tile, key.Item2 * Tile, Tile, Fine, 0), MaterialOverride = _tarmac };
-                    _tiles[key] = tile;
+                    // The hills are too gentle to shade one another.
+                    var tile = new MeshInstance3D
+                    {
+                        Mesh = Sheet(key.Item1 * Tile, key.Item2 * Tile, Tile, step, 0), MaterialOverride = _tarmac,
+                        CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+                    };
+                    if (made) old.Mesh.QueueFree();
+                    _tiles[key] = (tile, step);
                     AddChild(tile);
                 }
     }

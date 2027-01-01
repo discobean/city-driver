@@ -7,6 +7,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Godot runs the Debug build. The physics is several times slower unless it is optimised. -->
+    <Optimize>true</Optimize>
   </PropertyGroup>
   <!-- Revforge, in C++. The script only recompiles what changed. -->
   <Target Name="BuildRevforge" BeforeTargets="AssignTargetPaths">
