@@ -9,7 +9,7 @@ namespace CityDriver.Sim.Tests;
 static class GroundTests
 {
     const double Tick = 1 / 125.0;
-    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34", "gwagon", "wrangler", "fiat126", "focus_rs", "stuntcar"];
+    static readonly string[] Cars = ["mustang_gt", "aventador", "audi_s1", "porsche_930", "skyline_r34", "gwagon", "wrangler", "fiat126", "focus_rs", "rx7", "stuntcar"];
     static readonly ProvingGround Ground = new();
 
     static Vehicle Car(string name = "mustang_gt", ITerrain? terrain = null)

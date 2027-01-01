@@ -1,0 +1,29 @@
+{
+  "name": "Mazda RX-7 Turbo (Series 3)",
+  "body": {
+    "mass": 1080, "cgHeight": 0.46, "dynamicIndex": 0.85,
+    "cgToFrontAxle": 1.193, "cgToRearAxle": 1.227, "cgToFrontBumper": 2.093, "cgToRearBumper": 2.227,
+    "frontTrack": 1.42, "rearTrack": 1.40, "width": 1.67, "height": 1.26, "clearance": 0.15
+  },
+  // The 1.3 litre two-rotor 13B of the GSL-SE, with a turbo added, as many owners did. Mazda's own turbo Series 3, sold
+  // only in Japan, had the smaller 12A. The pressure setting gives the published 180 Nm without the turbo. The five-speed gearbox and final drive are the GSL-SE's.
+  "drivetrain": {
+    "type": "revforge",
+    "car": {
+      "cylinders": 2, "layout": "rotary", "displacementCc": 1308, "redlineRpm": 7500, "compressionRatio": 8.5, "fuelGrade": "ron98",
+      "aspiration": "turbo", "turboSize": "medium", "boostBar": 0.7, "naturalBmepBar": 8.65, "turboRelease": "flutter",
+      "exhaust": "sport", "pops": "strong", "body": "coupe", "placement": "front", "drive": "rear", "insulation": "light",
+      "boxKind": "synchro", "boxGears": 5, "boxFamily": "custom", "boxRatios": "3.622,2.186,1.419,1.0,0.758", "boxFinal": 4.076
+    },
+    "rearDifferential": { "kind": "clutch", "driveLock": 0.4 }
+  },
+  // Struts at the front, and a live axle on coil springs at the back, held sideways by a Watt's linkage.
+  "chassis": { "type": "quarter-car", "rideFrequency": 1.6, "dampingRatio": 0.44, "unsprungMass": 32, "frontCamberRecovery": 0.45, "frontAntiRoll": 18000, "rearAntiRoll": 3000,
+    "rearSolidAxle": { "mass": 65, "springSpacing": 1.0 } },
+  "steering": { "maxAngle": 0.62, "rackSpeed": 3.8, "ratio": 17 },
+  "brakes": { "maxTorque": 4500, "frontBias": 0.66, "handbrakeTorque": 2400 },
+  "aerodynamics": { "drag": 0.38 },
+  "frontTyres": { "compound": "sport", "size": "205/60R14 88", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
+  "rearTyres": { "compound": "sport", "size": "205/60R14 88", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
+  "visual": { "model": "res://models/rx7.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 1.0, "forwardOffset": -0.017 }
+}

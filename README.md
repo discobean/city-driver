@@ -59,11 +59,14 @@ little before it pulls away.
 | Jeep Wrangler Rubicon 392 | all | 8 | 637 Nm | 6.0 s | 227 km/h |
 | Fiat 126p 650 | rear | 4 | 41 Nm | 36 s | 112 km/h |
 | Ford Focus RS (Mk2) | front | 6 | 440 Nm | 7.7 s | 255 km/h |
+| Mazda RX-7 Turbo (Series 3) | rear | 5 | 275 Nm | 6.4 s | 250 km/h |
 | Stunt Car | rear | 4 | 666 Nm | 4.7 s | 257 km/h |
 
 These are what the simulation does, not the makers' figures. Every car can change gear by itself, and each has its own
 kind of gearbox: an automatic in the Mustang, the G63, the Wrangler and the Stunt Car, a paddle-shift one in the Aventador that
 changes in under a tenth of a second, and ordinary manuals in the rest, slowest in the Porsche.
+
+The RX-7 has a two-rotor rotary engine. Its turbo is an owner's addition, not Mazda's, so its power is an estimate.
 
 ## The ground
 
@@ -86,7 +89,7 @@ the corners and 75 km/h clears the gap.
 
 ```
 godot/        the game: physics, tests, Godot project and the engine simulation. See godot/README.md
-tools/models/ scripts that build the low-poly G-Wagon, Wrangler, Fiat and Stunt Car
+tools/models/ scripts that build the low-poly G-Wagon, Wrangler, Fiat, RX-7 and Stunt Car
 docs/         other notes
 ```
 

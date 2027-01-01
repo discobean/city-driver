@@ -8,7 +8,7 @@ import json, math, struct, zlib
 # The same few colours on every car: its paint, black trim, dark glass, white lamps front and back.
 TRIM = dict(black=(26, 26, 28), silver=(200, 202, 206), glass=(32, 32, 34), white=(255, 255, 255))
 # Any car may use these too, as extra palette entries.
-EXTRA = dict(blue=(38, 72, 158))
+EXTRA = dict(blue=(38, 72, 158), red=(190, 30, 32), lamp=(74, 20, 24), amber=(214, 106, 24))
 NAMES = ["paint", *TRIM, *EXTRA]
 MATERIALS = ["Material", "Emission", "Windows"]
 

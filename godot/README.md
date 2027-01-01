@@ -52,7 +52,7 @@ describes an engine in its format; `Native/revforge/README.md` lists what we cha
 **To add a car**, copy `Game/cars/mustang_gt.json` and add its name to `Cars` in
 `Garage.cs`. `scale` and `forwardOffset` line the model's wheel arches up with the axles.
 
-**Models** of the G-Wagon, Wrangler, Fiat and Stunt Car are built by the scripts in `tools/models`, which share `lowpoly.py`. Run
+**Models** of the G-Wagon, Wrangler, Fiat, RX-7 and Stunt Car are built by the scripts in `tools/models`, which share `lowpoly.py`. Run
 one with an output file, copy that to `Game/models`, then run `godot-mono --headless --path godot/Game --import`.
 
 **Differentials** are `frontDifferential`, `centreDifferential` and `rearDifferential` in the `drivetrain` block. Their
@@ -60,7 +60,7 @@ one with an output file, copy that to `Game/models`, then run `godot-mono --head
 
 **Anti-roll bars** are optional: `frontAntiRoll` and `rearAntiRoll` in a car's `chassis` block, in N/m. They resist
 lean without stiffening the ride. Leave one out, or set it to 0, for no bar at that end. The Mustang, Skyline,
-Focus, G-Wagon, Wrangler and Stunt Car have them, and the Fiat has a front one that stands for its leaf spring.
+Focus, RX-7, G-Wagon, Wrangler and Stunt Car have them, and the Fiat has a front one that stands for its leaf spring.
 
 **Independent wheels** lean as they move up and down, because each swings on its own arm. `frontCamberRecovery` and
 `rearCamberRecovery` in the `chassis` block set how much: 0 keeps a wheel square to the body, 1 is a swing axle. They are
@@ -74,8 +74,8 @@ says how loosely the driver holds it. The keyboard holds it rigid, and the contr
 
 **Solid axles** are optional too: `frontSolidAxle` and `rearSolidAxle` in the `chassis` block, each with the beam's
 `mass` in kg, `springSpacing` between its left and right springs in m, and optionally `rollCentre`, the height of its
-links above the axle in m. Leave one out for independent suspension at that end. The G-Wagon has one
-at the rear, the Wrangler at both ends.
+links above the axle in m. Leave one out for independent suspension at that end. The G-Wagon and RX-7
+have one at the rear, the Wrangler at both ends.
 
 **Tyres** come in the compounds listed in `Sim/Tyres/TyreCompound.cs`. Their
 sidewall stiffness follows from their size, `pressure` and `ratedPressure`, which says how strongly they are built:
