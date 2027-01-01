@@ -17,6 +17,7 @@ godot-mono --path godot/Game res://tests/drive_test.tscn
 godot-mono --path godot/Game --audio-driver Dummy res://tests/cars_test.tscn -- folder     # pictures of each car
 godot-mono --path godot/Game --audio-driver Dummy res://tests/hills_test.tscn -- folder    # pictures on hills and ramps
 godot-mono --path godot/Game --audio-driver Dummy res://tests/track_test.tscn -- folder    # and on the stunt tracks
+godot-mono --path godot/Game --audio-driver Dummy res://tests/input_test.tscn    # keyboard and a pretend controller
 godot-mono --path godot/Game res://tests/sound_test.tscn     # silent, but needs an audio device
 ```
 

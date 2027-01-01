@@ -10,7 +10,13 @@ public partial class Hud : CanvasLayer
 
     [Export] public CarNode Car { get; set; } = null!;
     [Export] public Garage Garage { get; set; } = null!;
-    readonly Label _speed = new(), _tyres = new(), _message = new(), _engine = new();
+    readonly Label _speed = new(), _tyres = new(), _message = new(), _engine = new(), _help = new();
+
+    const string KeyboardHelp = "W/S throttle, brake   A/D steer   Space handbrake   E/Q selector up, down (R N D)   I start   R back on the wheels where you crashed\nStart on: 1 the ground   2 the stunt track   3 the Little Ramp\nC/V next, previous car   T manual or automatic (then E/Q change gear)";
+    const string GamepadHelp = "R2 throttle   L2 brake   Left stick steer   Cross handbrake   R1/L1 selector up, down (R N D)\nOptions start engine   Triangle back on the wheels where you crashed   D-pad up next place to start\nD-pad left/right change car   Create manual or automatic (then R1/L1 change gear)";
+
+    /// <summary>The help shown is for whichever was used last.</summary>
+    public bool ShowsGamepad => _help.Text == GamepadHelp;
 
     public override void _Ready()
     {
@@ -18,8 +24,9 @@ public partial class Hud : CanvasLayer
         Add(_tyres, 15, Control.LayoutPreset.TopLeft);
         Add(_engine, 15, Control.LayoutPreset.TopRight);
         Add(_message, 24, Control.LayoutPreset.Center);
-        var keys = new Label { Text = "W/S throttle, brake   A/D steer   Space handbrake   E/Q selector up, down (R N D)   I start   R back on the wheels where you crashed\nStart on: 1 the ground   2 the stunt track   3 the Little Ramp\nC/V next, previous car   T manual or automatic (then E/Q change gear)", HorizontalAlignment = HorizontalAlignment.Right };
-        Add(keys, 14, Control.LayoutPreset.BottomRight);
+        _help.HorizontalAlignment = HorizontalAlignment.Right;
+        _help.Text = KeyboardHelp;
+        Add(_help, 14, Control.LayoutPreset.BottomRight);
     }
 
     void Add(Label label, int size, Control.LayoutPreset corner)
@@ -33,6 +40,20 @@ public partial class Hud : CanvasLayer
         label.SetAnchorsAndOffsetsPreset(corner, Control.LayoutPresetMode.Minsize, 16);
     }
 
+    public override void _Input(InputEvent e)
+    {
+        string? help = e switch
+        {
+            InputEventKey { Pressed: true } => KeyboardHelp,
+            InputEventJoypadButton { Pressed: true } or InputEventJoypadMotion { AxisValue: > 0.3f or < -0.3f } => GamepadHelp,
+            _ => null,
+        };
+        if (help is null || help == _help.Text) return;
+        _help.Text = help;
+        // Longer or shorter text must still end at the corner.
+        _help.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomRight, Control.LayoutPresetMode.Minsize, 16);
+    }
+
     public override void _Process(double delta)
     {
         var v = Car.Vehicle;
@@ -41,7 +62,7 @@ public partial class Hud : CanvasLayer
             $"{Names[w.Index]}: {w.Contact.Load / 1000:F1} kN, {(w.Contact.Load <= 0 ? "in the air" : w.Contact.Sliding ? "sliding" : $"{w.Contact.Saturation * 100:F0}% of peak slip")}"));
         _engine.Text = $"{Car.CarName}, {(Garage.Manual ? "manual" : "automatic")}\n{Engine(v.Drivetrain)}";
         bool cranking = v.Drivetrain is RevforgeDrivetrain { Gauges.Cranking: true };
-        _message.Text = v.Overturned ? "Overturned. Press R to stand it up." : v.Drivetrain.Running || cranking ? "" : "Engine stalled. Press I to start.";
+        _message.Text = v.Overturned ? $"Overturned. Press {(ShowsGamepad ? "triangle" : "R")} to stand it up." : v.Drivetrain.Running || cranking ? "" : $"Engine stalled. Press {(ShowsGamepad ? "options" : "I")} to start.";
     }
 
     static string Engine(IDrivetrain drivetrain)

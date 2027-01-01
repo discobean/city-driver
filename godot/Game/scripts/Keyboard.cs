@@ -11,7 +11,7 @@ public static class Keyboard
         Steer: On(Key.A, Key.Left) - On(Key.D, Key.Right), Handbrake: On(Key.Space),
         ShiftUp: On(Key.E) > 0, ShiftDown: On(Key.Q) > 0);
 
-    public static bool Reset => On(Key.R) > 0;
+    public static bool Recover => On(Key.R) > 0;
     public static bool Start => On(Key.I) > 0;
 
     static double On(params Key[] keys) => keys.Any(Input.IsPhysicalKeyPressed) ? 1 : 0;

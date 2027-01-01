@@ -16,8 +16,16 @@ public partial class Garage : Node
     public static int CarCount => Cars.Length;
     public bool Manual { get; private set; }
 
-    public override void _UnhandledKeyInput(InputEvent e)
+    public override void _UnhandledInput(InputEvent e)
     {
+        if (e is InputEventJoypadButton { Pressed: true } button)
+            switch (button.ButtonIndex)
+            {
+                case JoyButton.DpadRight: ChooseCar((_car + 1) % Cars.Length); break;
+                case JoyButton.DpadLeft: ChooseCar((_car + Cars.Length - 1) % Cars.Length); break;
+                case JoyButton.DpadUp: NextStart(); break;
+                case JoyButton.Back: ChooseGearbox(!Manual); break;
+            }
         if (e is not InputEventKey { Pressed: true, Echo: false } key) return;
         switch (key.PhysicalKeycode)
         {
@@ -28,6 +36,13 @@ public partial class Garage : Node
             case Key.Key3: Car.StartFrom(Car.Ground.Tracks[1]); break;
             case Key.T: ChooseGearbox(!Manual); break;
         }
+    }
+
+    // The ground, then each track in turn.
+    void NextStart()
+    {
+        int next = Car.Track is null ? 0 : Car.Ground.Tracks.ToList().IndexOf(Car.Track) + 1;
+        Car.StartFrom(next < Car.Ground.Tracks.Count ? Car.Ground.Tracks[next] : null);
     }
 
     public void ChooseCar(int car)

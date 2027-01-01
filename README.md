@@ -25,18 +25,21 @@ It has only been run on macOS. There is no Windows build yet.
 
 ## Controls
 
-| Key | Action |
-| --- | --- |
-| `W` / `↑` | Throttle |
-| `S` / `↓` | Brake |
-| `A` `D` / `←` `→` | Steer |
-| `Space` | Handbrake |
-| `E` / `Q` | Selector up / down (R N D), or change gear in manual |
-| `T` | Manual or automatic |
-| `C` / `V` | Next / previous car |
-| `I` | Start the engine |
-| `R` | Stand the car up where it crashed, or back on the track where it fell off |
-| `1` / `2` / `3` | Go to the start on the ground / on the stunt track / on the Little Ramp |
+Keyboard and controller both work at any time, with nothing to switch. For each control, whichever is pushed further wins.
+The buttons are named as on a PS5 controller; its triggers and stick are analogue.
+
+| Key | Controller | Action |
+| --- | --- | --- |
+| `W` / `↑` | R2 | Throttle |
+| `S` / `↓` | L2 | Brake |
+| `A` `D` / `←` `→` | Left stick | Steer |
+| `Space` | Cross | Handbrake |
+| `E` / `Q` | R1 / L1 | Selector up / down (R N D), or change gear in manual |
+| `T` | Create | Manual or automatic |
+| `C` / `V` | D-pad right / left | Next / previous car |
+| `I` | Options | Start the engine |
+| `R` | Triangle | Stand the car up where it crashed, or back on the track where it fell off |
+| `1` / `2` / `3` | D-pad up, for the next one | Go to the start on the ground / on the stunt track / on the Little Ramp |
 
 The selector changes direction only at a standstill. A stopped car drops into neutral, so on a hill it can roll back a
 little before it pulls away.

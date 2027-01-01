@@ -16,6 +16,8 @@ public partial class CarNode : Node3D
 
     public Vehicle Vehicle { get; private set; } = null!;
     public ProvingGround Ground { get; } = new();
+    /// <summary>What the driver asked for in the last tick.</summary>
+    public Controls Controls { get; private set; }
     /// <summary>Raised after each physics tick.</summary>
     public event Action? Ticked;
     public event Action? WasReset;
@@ -87,9 +89,10 @@ public partial class CarNode : Node3D
 
     public override void _PhysicsProcess(double delta)
     {
-        if (Keyboard.Reset) Recover();
-        if (Keyboard.Start) Vehicle.Drivetrain.Start();
-        Vehicle.Update(Keyboard.Read(), delta);
+        if (Driver.Recover) Recover();
+        if (Driver.Start) Vehicle.Drivetrain.Start();
+        Controls = Driver.Read();
+        Vehicle.Update(Controls, delta);
         if (Track?.Carrying(Vehicle.Body) is { } spot) _along = spot.Along;
         Pose();
         Ticked?.Invoke();
