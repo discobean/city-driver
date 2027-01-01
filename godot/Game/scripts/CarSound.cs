@@ -34,7 +34,7 @@ public partial class CarSound : AudioStreamPlayer
         Stream = new AudioStreamGenerator { MixRate = ISoundSource.SampleRate, BufferLength = 0.04f };
         Play();
         _playback = (AudioStreamGeneratorPlayback)GetStreamPlayback();
-        _thread = new(Generate) { IsBackground = true, Name = "Car sound", Priority = ThreadPriority.AboveNormal };
+        _thread = new(Generate) { IsBackground = true, Name = "Car sound" };
         _thread.Start();
     }
 
@@ -73,6 +73,8 @@ public partial class CarSound : AudioStreamPlayer
 
     void Generate()
     {
+        const double Seconds = (double)Block / ISoundSource.SampleRate;
+        if (!RealTime.Claim(Seconds, Seconds / 2)) GD.PushWarning("The sound may skip: its thread could not be made real-time.");
         float[] left = new float[Block], right = new float[Block];
         var frames = new Vector2[Block];
         while (!_stop)
