@@ -33,7 +33,7 @@ public partial class InputTest : Node
         await Push(JoyAxis.LeftX, 0.06f); await Push(JoyAxis.TriggerRight, 0.03f);
         Expect(car.Controls == new Controls() && !hud.ShowsGamepad, "a stick and trigger that rest off centre do nothing");
         await Push(JoyAxis.TriggerRight, 0.52f);
-        Expect(Near(car.Controls.Throttle, 0.5) && hud.ShowsGamepad, "R2 half way is half throttle, and shows the controller's help");
+        Expect(Near(car.Controls.Throttle, 0.35) && hud.ShowsGamepad, "R2 half way is a third of the throttle, and shows the controller's help");
         if (folder != "")
         {
             for (int i = 0; i < 3; i++) await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
@@ -44,14 +44,46 @@ public partial class InputTest : Node
         await Hold(Key.W, true);
         Expect(car.Controls.Throttle == 1 && !hud.ShowsGamepad, "W on top of it is full throttle");
         await Hold(Key.W, false);
-        Expect(Near(car.Controls.Throttle, 0.5), "and back to half when let go");
+        Expect(Near(car.Controls.Throttle, 0.35), "and back to a third when let go");
+        foreach (var (trigger, pedal) in new[] { (0.28f, 0.125), (0.52f, 0.354), (0.76f, 0.65), (1f, 1.0) })
+        {
+            await Push(JoyAxis.TriggerRight, trigger); double throttle = car.Controls.Throttle; await Push(JoyAxis.TriggerRight, 0);
+            await Push(JoyAxis.TriggerLeft, trigger); double brake = car.Controls.Brake; await Push(JoyAxis.TriggerLeft, 0);
+            Expect(Near(throttle, pedal) && Near(brake, pedal), $"trigger at {trigger:P0} gives {throttle:P0} throttle or {brake:P0} brakes");
+        }
+        await Hold(Key.S, true);
+        Expect(car.Controls.Brake == 1, "S still brakes fully");
+        await Hold(Key.S, false);
         await Push(JoyAxis.TriggerRight, 0);
-        await Push(JoyAxis.LeftX, -0.54f);
-        Expect(Near(car.Controls.Steer, 0.5), "stick half left steers half left");
+        double Turned(float stick, double kmh)
+        {
+            car.Vehicle.Push(kmh / 3.6);
+            Input.ParseInputEvent(new InputEventJoypadMotion { Device = Made, Axis = JoyAxis.LeftX, AxisValue = -stick });
+            Input.FlushBufferedEvents();
+            return Driver.Read(car.Vehicle.Body.Speed).Steer;
+        }
+        foreach (var (kmh, steers) in new[] { (0.0, new[] { 0.0, 0.03, 0.09, 0.26, 0.51, 1 }), (100, [0, 0.01, 0.03, 0.13, 0.36, 1]), (150, [0, 0, 0.01, 0.10, 0.31, 1]), (250, [0, 0, 0.01, 0.10, 0.31, 1]) })
+        {
+            var got = new[] { 0.09f, 0.2f, 0.3f, 0.5f, 0.7f, 1f }.Select(stick => Turned(stick, kmh)).ToArray();
+            Expect(got.Zip(steers).All(p => Near(p.First, p.Second)), $"at {kmh} km/h, 9, 20, 30, 50, 70 and 100% of the stick steer {string.Join(", ", got.Select(g => $"{g:P0}"))}");
+        }
+        // What is shown, with the wheels given time to turn.
+        car.Reset();
+        await Push(JoyAxis.TriggerLeft, 0.52f); await Push(JoyAxis.TriggerRight, 0.28f); await Push(JoyAxis.LeftX, 0.7f);
+        await Wait(0.5);
+        for (int i = 0; i < 3; i++) await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+        // The Mustang's wheels turn 0.55 rad, or 31.5 degrees.
+        Expect(hud.Pedals == "Throttle 13%   Brakes 35%   Steering 16° right", $"shows \"{hud.Pedals}\"");
+        if (folder != "") GetViewport().GetTexture().GetImage().SavePng($"{folder}/input-pedals.png");
+        await Push(JoyAxis.TriggerLeft, 0); await Push(JoyAxis.TriggerRight, 0);
+        car.Vehicle.Push(150 / 3.6);
+        await Push(JoyAxis.LeftX, -0.5f);
         await Hold(Key.D, true);
         Expect(car.Controls.Steer == -1, "D overrules it to the right");
         await Hold(Key.D, false); await Push(JoyAxis.LeftX, 1);
         Expect(car.Controls.Steer == -1, "stick full right steers full right");
+        // The selector needs the car to be standing.
+        car.Reset();
         await Push(JoyAxis.LeftX, 0); await Push(JoyAxis.TriggerLeft, 1); await Button(JoyButton.A, true);
         Expect(car.Controls is { Brake: 1, Handbrake: 1, Throttle: 0, Steer: 0 }, "L2 brakes, cross pulls the handbrake");
         await Button(JoyButton.A, false); await Wait(3);

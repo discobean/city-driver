@@ -10,17 +10,23 @@ public partial class Hud : CanvasLayer
 
     [Export] public CarNode Car { get; set; } = null!;
     [Export] public Garage Garage { get; set; } = null!;
-    readonly Label _speed = new(), _tyres = new(), _message = new(), _engine = new(), _help = new();
+    readonly Label _speed = new(), _tyres = new(), _message = new(), _engine = new(), _help = new(), _pedals = new();
 
     const string KeyboardHelp = "W/S throttle, brake   A/D steer   Space handbrake   E/Q selector up, down (R N D)   I start   R back on the wheels where you crashed\nStart on: 1 the ground   2 the stunt track   3 the Little Ramp\nC/V next, previous car   T manual or automatic (then E/Q change gear)";
     const string GamepadHelp = "R2 throttle   L2 brake   Left stick steer   Cross handbrake   R1/L1 selector up, down (R N D)\nOptions start engine   Triangle back on the wheels where you crashed   D-pad up next place to start\nD-pad left/right change car   Create manual or automatic (then R1/L1 change gear)";
 
+    /// <summary>The throttle, brakes and steering shown.</summary>
+    public string Pedals => _pedals.Text;
     /// <summary>The help shown is for whichever was used last.</summary>
     public bool ShowsGamepad => _help.Text == GamepadHelp;
 
     public override void _Ready()
     {
         Add(_speed, 34, Control.LayoutPreset.BottomLeft);
+        Add(_pedals, 20, Control.LayoutPreset.BottomLeft);
+        // Above the speed.
+        _pedals.OffsetTop -= 52;
+        _pedals.OffsetBottom -= 52;
         Add(_tyres, 15, Control.LayoutPreset.TopLeft);
         Add(_engine, 15, Control.LayoutPreset.TopRight);
         Add(_message, 24, Control.LayoutPreset.Center);
@@ -58,6 +64,9 @@ public partial class Hud : CanvasLayer
     {
         var v = Car.Vehicle;
         _speed.Text = $"{Math.Abs(v.Body.Forward) * 3.6:F0} km/h   {v.Drivetrain.GearLabel}   {v.Drivetrain.EngineRpm:F0} rpm";
+        // What the car gets, after the controller's curves, and where its front wheels really point.
+        double steer = Math.Round(v.Steering.Angle * 180 / Math.PI);
+        _pedals.Text = $"Throttle {Car.Controls.Throttle * 100:F0}%   Brakes {Car.Controls.Brake * 100:F0}%   Steering {Math.Abs(steer):F0}°{(steer > 0 ? " left" : steer < 0 ? " right" : "")}";
         _tyres.Text = string.Join("\n", v.Wheels.Select(w =>
             $"{Names[w.Index]}: {w.Contact.Load / 1000:F1} kN, {(w.Contact.Load <= 0 ? "in the air" : w.Contact.Sliding ? "sliding" : $"{w.Contact.Saturation * 100:F0}% of peak slip")}"));
         _engine.Text = $"{Car.CarName}, {(Garage.Manual ? "manual" : "automatic")}\n{Engine(v.Drivetrain)}";

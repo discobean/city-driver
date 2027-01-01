@@ -91,7 +91,7 @@ public partial class CarNode : Node3D
     {
         if (Driver.Recover) Recover();
         if (Driver.Start) Vehicle.Drivetrain.Start();
-        Controls = Driver.Read();
+        Controls = Driver.Read(Vehicle.Body.Speed);
         Vehicle.Update(Controls, delta);
         if (Track?.Carrying(Vehicle.Body) is { } spot) _along = spot.Along;
         Pose();
