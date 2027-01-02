@@ -22,5 +22,6 @@
   "aerodynamics": { "drag": 0.49 },
   "frontTyres": { "compound": "sport", "size": "245/45R16 96", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
   "rearTyres": { "compound": "sport", "size": "245/45R16 96", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
-  "visual": { "model": "res://models/audi_s1.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 0.834, "forwardOffset": -0.016 }
+  "visual": { "model": "res://models/audi_s1.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 0.834, "forwardOffset": -0.016,
+    "tailpipes": [{ "at": [0.1, 0.787, -1.753] }, { "at": [-0.1, 0.787, -1.753] }] }
 }

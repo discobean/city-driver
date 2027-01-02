@@ -10,7 +10,7 @@ namespace CityDriver;
 /// <summary>Runs one simulated car and shows it. All of the physics is in CityDriver.Sim.</summary>
 public partial class CarNode : Node3D
 {
-    sealed record VisualSpec(string Model, string[] Hide, float Scale, float ForwardOffset);
+    sealed record VisualSpec(string Model, string[] Hide, float Scale, float ForwardOffset, TailpipeSpec[]? Tailpipes = null);
 
     [Export(PropertyHint.File, "*.json")] public string CarFile { get; set; } = "";
 
@@ -32,6 +32,7 @@ public partial class CarNode : Node3D
     readonly List<AxleNode> _axles = [];
     Node3D? _body;
     public BrakeLights BrakeLights { get; private set; } = null!;
+    public ExhaustFlames Flames { get; private set; } = null!;
 
     /// <summary>The stunt track the car last started on. Null on the ground.</summary>
     public StuntTrack? Track { get; private set; }
@@ -72,6 +73,7 @@ public partial class CarNode : Node3D
         model.Transform = new(new Basis(Vector3.Up, Mathf.Pi).Scaled(Vector3.One * visual.Scale), Axes.ToGodot(visual.ForwardOffset, 0, 0));
         _body.AddChild(model);
         model.AddChild(BrakeLights = new(model));
+        _body.AddChild(Flames = new(visual.Tailpipes ?? [], model.Transform));
 
         foreach (var wheel in Vehicle.Wheels)
         {

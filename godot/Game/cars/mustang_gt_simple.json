@@ -23,5 +23,6 @@
   "aerodynamics": { "drag": 0.42 },
   "frontTyres": { "compound": "sport", "size": "255/40R19 98", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
   "rearTyres": { "compound": "sport", "size": "275/40R19 104", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
-  "visual": { "model": "res://models/mustang_gt.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 0.986, "forwardOffset": -0.151 }
+  "visual": { "model": "res://models/mustang_gt.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 0.986, "forwardOffset": -0.151,
+    "tailpipes": [{ "at": [0.505, 0.345, -2.345] }, { "at": [-0.505, 0.345, -2.345] }] }
 }

@@ -7,8 +7,8 @@ public readonly record struct Direction(double Forward, double Left, double Up);
 public readonly record struct Ear(double Forward, double Left, double Up, Direction Look);
 
 /// <summary>
-/// Something that can be heard. The game publishes and listens; one other thread renders. No other
-/// member may be used from that thread, and it must have finished before the source is disposed.
+/// Something that can be heard. The game publishes and listens; one other thread renders and counts
+/// the pops. No other member may be used from that thread, and it must have finished before the source is disposed.
 /// </summary>
 public interface ISoundSource
 {
@@ -19,4 +19,6 @@ public interface ISoundSource
     /// <summary>Moves the listener, taking this long to get there. 0 jumps.</summary>
     void Listen(in Ear ear, double seconds);
     void Render(Span<float> left, Span<float> right, float volume);
+    /// <summary>Bangs in the exhaust rendered so far, and how hard the last one was: about 0.3 for a faint one to 0.75.</summary>
+    (uint Count, float Force) Pops { get; }
 }

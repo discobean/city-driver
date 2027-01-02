@@ -24,5 +24,6 @@
   "aerodynamics": { "drag": 0.75 },
   "frontTyres": { "compound": "sport", "size": "275/60R15 107", "rollingResistance": 0.014, "rollingResistancePerSpeed": 0.000095 },
   "rearTyres": { "compound": "sport", "size": "325/60R15 115", "rollingResistance": 0.014, "rollingResistancePerSpeed": 0.000095 },
-  "visual": { "model": "res://models/stuntcar.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 1.0, "forwardOffset": 0.05 }
+  "visual": { "model": "res://models/stuntcar.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 1.0, "forwardOffset": 0.05,
+    "tailpipes": [{ "at": [0.66, 0.34, -0.726] }, { "at": [-0.66, 0.34, -0.726] }] }
 }

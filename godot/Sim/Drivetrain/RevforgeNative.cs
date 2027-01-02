@@ -44,6 +44,7 @@ static unsafe partial class RevforgeNative
     [LibraryImport(Library)] public static partial void cd_listen(Handle car, Pose* pose);
     [LibraryImport(Library)] public static partial void cd_render(Handle car, float* left, float* right, int frames, float volume);
     [LibraryImport(Library)] public static partial void cd_squeal(Handle car, float* share, float* hz);
+    [LibraryImport(Library)] public static partial uint cd_pops(Handle car, float* force);
 
     // Godot loads assemblies in its own way, so look for the library next to this one explicitly.
     static RevforgeNative() => NativeLibrary.SetDllImportResolver(typeof(RevforgeNative).Assembly, (name, assembly, _) =>

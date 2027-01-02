@@ -10,6 +10,7 @@ namespace CityDriver;
 public partial class CarSound : AudioStreamPlayer
 {
     const int Block = ISoundSource.SampleRate / 200;
+    const double FramesToScreen = 3;    // between drawing a picture and seeing it
 
     [Export] public CarNode Car { get; set; } = null!;
     [Export] public Camera3D Camera { get; set; } = null!;
@@ -24,6 +25,8 @@ public partial class CarSound : AudioStreamPlayer
     volatile bool _stop;
     AudioStreamGeneratorPlayback? _playback;
     System.Threading.Thread? _thread;
+    // Pops in the exhaust, and when each will be heard: the sound is made a little ahead.
+    readonly System.Collections.Concurrent.ConcurrentQueue<(ulong At, float Force)> _pops = new();
 
     public override void _Ready()
     {
@@ -63,6 +66,9 @@ public partial class CarSound : AudioStreamPlayer
     // The camera moves every frame, and its speed relative to the car changes the pitch, as it should.
     public override void _Process(double delta)
     {
+        // A flame must be drawn before its bang is heard, to be seen together with it.
+        ulong seen = Time.GetTicksUsec() + (ulong)(1e6 * FramesToScreen / Math.Max(Engine.GetFramesPerSecond(), 30));
+        while (_pops.TryPeek(out var pop) && seen >= pop.At && _pops.TryDequeue(out pop)) Car.Flames.Fire(pop.Force);
         if (_source is null) return;
         var car = Car.GetGlobalTransformInterpolated();
         var at = car.AffineInverse() * Camera.GlobalPosition;
@@ -77,12 +83,22 @@ public partial class CarSound : AudioStreamPlayer
         if (!RealTime.Claim(Seconds, Seconds / 2)) GD.PushWarning("The sound may skip: its thread could not be made real-time.");
         float[] left = new float[Block], right = new float[Block];
         var frames = new Vector2[Block];
+        int room = _playback!.GetFramesAvailable();     // while it is empty
+        ISoundSource? heard = null;
+        uint pops = 0;
         while (!_stop)
         {
-            if (_playback!.GetFramesAvailable() < Block) { System.Threading.Thread.Sleep(2); continue; }
+            int free = _playback.GetFramesAvailable();
+            if (free < Block) { System.Threading.Thread.Sleep(2); continue; }
             lock (_lock)
             {
-                if (_source is { } source) source.Render(left, right, Loudness);
+                if (_source is { } source)
+                {
+                    source.Render(left, right, Loudness);
+                    var (count, force) = source.Pops;
+                    if (source == heard && count != pops) _pops.Enqueue((Time.GetTicksUsec() + (ulong)(1e6 * Math.Max(room - free, 0) / ISoundSource.SampleRate), force));
+                    (heard, pops) = (source, count);
+                }
                 else { Array.Clear(left); Array.Clear(right); }
             }
             for (int i = 0; i < Block; i++) frames[i] = new(left[i], right[i]);

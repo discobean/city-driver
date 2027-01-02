@@ -230,6 +230,16 @@ public sealed unsafe class RevforgeDrivetrain : IDrivetrain, ISoundSource, IDisp
         fixed (float* l = left, r = right) cd_render(_car, l, r, Math.Min(left.Length, right.Length), volume);
     }
 
+    public (uint Count, float Force) Pops
+    {
+        get
+        {
+            float force;
+            uint count = cd_pops(_car, &force);
+            return (count, force);
+        }
+    }
+
     /// <summary>How much each tyre is squealing, 0 to 1, and its note in Hz.</summary>
     public (float[] Share, float[] Hertz) Squeal()
     {

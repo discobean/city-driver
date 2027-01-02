@@ -25,5 +25,6 @@
   // Much softer in front than behind, as the handbook asks, to keep the heavy tail in check.
   "frontTyres": { "compound": "economy", "size": "135/80R12 68", "pressure": 140000, "rollingResistance": 0.012, "rollingResistancePerSpeed": 0.000095 },
   "rearTyres": { "compound": "economy", "size": "135/80R12 68", "pressure": 200000, "rollingResistance": 0.012, "rollingResistancePerSpeed": 0.000095 },
-  "visual": { "model": "res://models/fiat126.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 1.0, "forwardOffset": 0.184 }
+  "visual": { "model": "res://models/fiat126.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 1.0, "forwardOffset": 0.184,
+    "tailpipes": [{ "at": [-0.3, 0.235, -1.616] }] }
 }

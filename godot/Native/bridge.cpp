@@ -226,3 +226,9 @@ API void cd_render(RevCar* c, float* left, float* right, int frames, float volum
 API void cd_squeal(const RevCar* c, float* share, float* hz) {
     for (int i = 0; i < kWheels; ++i) { share[i] = c->sound.chassisSquealShare(i); hz[i] = c->sound.chassisSquealHz(i); }
 }
+
+/// How many times the exhaust has popped, and how hard it last did. Audio thread.
+API unsigned cd_pops(const RevCar* c, float* force) {
+    *force = c->sound.lastPopForce();
+    return c->sound.pops();
+}

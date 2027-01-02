@@ -29,5 +29,6 @@
   "aerodynamics": { "drag": 0.943 },
   "frontTyres": { "compound": "touring", "size": "275/50R20 116", "ratedPressure": 290000, "rollingResistance": 0.015, "rollingResistancePerSpeed": 0.000095 },
   "rearTyres": { "compound": "touring", "size": "275/50R20 116", "ratedPressure": 290000, "rollingResistance": 0.015, "rollingResistancePerSpeed": 0.000095 },
-  "visual": { "model": "res://models/gwagon.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 1.0, "forwardOffset": -0.087 }
+  "visual": { "model": "res://models/gwagon.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 1.0, "forwardOffset": -0.087,
+    "tailpipes": [{ "at": [0.947, 0.275, -0.62], "out": [1, 0, 0] }, { "at": [-0.947, 0.275, -0.62], "out": [-1, 0, 0] }, { "at": [0.947, 0.275, -0.74], "out": [1, 0, 0] }, { "at": [-0.947, 0.275, -0.74], "out": [-1, 0, 0] }] }
 }

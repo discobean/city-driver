@@ -56,6 +56,10 @@ describes an engine in its format; `Native/revforge/README.md` lists what we cha
 one with an output file, copy that to `Game/models`, then run `godot-mono --headless --path godot/Game --import`.
 Lamps go in the `Emission` material. Those at the back turn dark red, and bright red on the brakes, so give reversing lamps another one.
 
+**Flames** come out of each of a car's `tailpipes`, listed in its `visual` block as `at` (left, up and forward in the model's own
+axes) and optionally `out`, the way the pipe points. One burns with each pop in the exhaust, as big as the pop is loud. The
+engine's `pops` setting says how often: `off`, `light` or `strong`.
+
 **Differentials** are `frontDifferential`, `centreDifferential` and `rearDifferential` in the `drivetrain` block. Their
 `kind` is `open`, `locked`, `clutch` (limited slip), `torsen` or `viscous`. They cannot be switched while driving.
 

@@ -3,8 +3,8 @@ using Godot;
 namespace CityDriver;
 
 /// <summary>
-/// Drives the real game and listens to it: the engine's pitch must match its revs, and the sound must
-/// never break up. It plays silently, but needs a real audio device: Godot's Dummy driver takes bigger
+/// Drives the real game and listens to it: the engine's pitch must match its revs, the sound must
+/// never break up, and flames must come with the pops when the throttle is let go. It plays silently, but needs a real audio device: Godot's Dummy driver takes bigger
 /// bites than the sound buffer holds.
 /// Run: godot-mono --path godot/Game res://tests/sound_test.tscn
 /// </summary>
@@ -44,6 +44,7 @@ public partial class SoundTest : Node
         // Each car starts, revs and is heard.
         string cars = "";
         bool heardAll = true;
+        int flames = 0;
         for (int i = 1; i <= Garage.CarCount; i++)
         {
             garage.ChooseCar(i % Garage.CarCount);
@@ -51,6 +52,8 @@ public partial class SoundTest : Node
             Press(Key.W, true);
             double level = Loudness(await Listen(1.5));
             Press(Key.W, false);
+            await Listen(0.6);
+            flames += car.Flames.Count;
             cars += $", {car.CarName} {level:F2}";
             heardAll &= level > 0.02 && car.Vehicle.Drivetrain.Running && car.Vehicle.Body.Forward > 1;
         }
@@ -61,8 +64,8 @@ public partial class SoundTest : Node
 
         double quiet = Loudness(idle), loud = Loudness(launch);
         GD.Print($"idle {rpm:F0} rpm, heard {heard:F0} rpm; loudness idle {quiet:F3}, launch {loud:F3} (reached {top:F0} rpm), locked brakes {Loudness(braking):F3}, "
-            + $"idle after {swaps} swaps {Loudness(after):F3}; {skips} skips{cars}");
-        bool ok = Math.Abs(heard - rpm) < 0.04 * rpm && quiet > 0.005 && loud > quiet && Loudness(after) > 0.005 && heardAll && skips == 0;
+            + $"idle after {swaps} swaps {Loudness(after):F3}; {skips} skips, {flames} flames{cars}");
+        bool ok = Math.Abs(heard - rpm) < 0.04 * rpm && quiet > 0.005 && loud > quiet && Loudness(after) > 0.005 && heardAll && flames > 0 && skips == 0;
         GD.Print(ok ? "PASS" : "FAIL");
         GetTree().Quit(ok ? 0 : 1);
     }

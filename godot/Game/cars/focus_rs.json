@@ -25,5 +25,6 @@
   "aerodynamics": { "drag": 0.49 },
   "frontTyres": { "compound": "sport", "size": "235/35R19 91", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
   "rearTyres": { "compound": "sport", "size": "235/35R19 91", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
-  "visual": { "model": "res://models/focus_rs.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 0.874, "forwardOffset": -0.288 }
+  "visual": { "model": "res://models/focus_rs.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 0.874, "forwardOffset": -0.288,
+    "tailpipes": [{ "at": [0.503, 0.429, -2.256] }, { "at": [-0.503, 0.429, -2.256] }] }
 }

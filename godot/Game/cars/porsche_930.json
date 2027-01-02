@@ -23,5 +23,6 @@
   "aerodynamics": { "drag": 0.429 },
   "frontTyres": { "compound": "sport", "size": "205/55R16 91", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
   "rearTyres": { "compound": "sport", "size": "245/45R16 96", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
-  "visual": { "model": "res://models/porsche_930.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 0.851, "forwardOffset": 0.127 }
+  "visual": { "model": "res://models/porsche_930.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 0.851, "forwardOffset": 0.127,
+    "tailpipes": [{ "at": [0.575, 0.3, -2.295] }, { "at": [-0.575, 0.3, -2.295] }] }
 }

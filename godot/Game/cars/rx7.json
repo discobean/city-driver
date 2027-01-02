@@ -25,5 +25,6 @@
   "aerodynamics": { "drag": 0.38 },
   "frontTyres": { "compound": "sport", "size": "205/60R14 88", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
   "rearTyres": { "compound": "sport", "size": "205/60R14 88", "rollingResistance": 0.013, "rollingResistancePerSpeed": 0.000095 },
-  "visual": { "model": "res://models/rx7.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 1.0, "forwardOffset": -0.017 }
+  "visual": { "model": "res://models/rx7.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 1.0, "forwardOffset": -0.017,
+    "tailpipes": [{ "at": [-0.52, 0.225, -2.172] }] }
 }

@@ -28,5 +28,6 @@
   // Sold as 35 inch tyres.
   "frontTyres": { "compound": "offroad", "size": "315/70R17 113", "ratedPressure": 350000, "rollingResistance": 0.018, "rollingResistancePerSpeed": 0.000095 },
   "rearTyres": { "compound": "offroad", "size": "315/70R17 113", "ratedPressure": 350000, "rollingResistance": 0.018, "rollingResistancePerSpeed": 0.000095 },
-  "visual": { "model": "res://models/wrangler.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 1.0, "forwardOffset": -0.09 }
+  "visual": { "model": "res://models/wrangler.glb", "hide": ["FLW", "FRW", "RLW", "RRW"], "scale": 1.0, "forwardOffset": -0.09,
+    "tailpipes": [{ "at": [0.5, 0.5, -2.392] }, { "at": [-0.5, 0.5, -2.392] }, { "at": [0.61, 0.5, -2.392] }, { "at": [-0.61, 0.5, -2.392] }] }
 }
