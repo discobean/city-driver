@@ -4,8 +4,8 @@ namespace CityDriver;
 
 /// <summary>
 /// Takes a picture of each car, from the side and the front, to check that body and wheels fit, and from behind
-/// with its left wheels up on a kerb, to check that they move as their axles should, with the brake lights on. The last
-/// is in a slide, to check how far the tyres bend. Checks that the brake lights work on both sides.
+/// with its left wheels up on a kerb, to check that they move as their axles should, with the brake lights on and then
+/// off. The last is in a slide, to check how far the tyres bend. Checks that the brake lights work on both sides.
 /// Run: godot-mono --path godot/Game --audio-driver Dummy res://tests/cars_test.tscn -- output-folder
 /// </summary>
 public partial class CarsTest : Node
@@ -42,16 +42,20 @@ public partial class CarsTest : Node
             for (int f = 0; f < 3; f++) await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
             GetViewport().GetTexture().GetImage().SavePng($"{folder}/{System.IO.Path.GetFileNameWithoutExtension(car.CarFile)}-kerb.png");
             var lamps = car.BrakeLights;
-            bool lit = lamps.Visible;
-            Press(Key.S, false); Press(Key.A, true);
+            bool lit = lamps.Lit;
+            Press(Key.S, false);
+            for (int t = 0; t < 10; t++) await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
+            for (int f = 0; f < 3; f++) await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+            GetViewport().GetTexture().GetImage().SavePng($"{folder}/{System.IO.Path.GetFileNameWithoutExtension(car.CarFile)}-kerb-unbraked.png");
+            Press(Key.A, true);
             car.PlaceAt(0, 0, 0, 20);
             for (int t = 0; t < 90; t++) await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
             camera.LookAtFromPosition(car.GlobalTransform * new Vector3(1.1f, 0.5f, -5.2f), car.GlobalTransform * new Vector3(0.3f, 0.45f, 0));
             await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
             GetViewport().GetTexture().GetImage().SavePng($"{folder}/{System.IO.Path.GetFileNameWithoutExtension(car.CarFile)}-slide.png");
             Press(Key.A, false);
-            bool good = lit && !lamps.Visible && lamps.Area.Left > 0.002 && Mathf.Abs(lamps.Area.Left / lamps.Area.Right - 1) < 0.1;
-            GD.Print($"{(good ? "ok" : "WRONG")}: {car.CarName}, brake lights {lamps.Area.Left * 1e4:F0} and {lamps.Area.Right * 1e4:F0} cm2, {(lit ? "lit" : "dark")} on the brakes, {(lamps.Visible ? "lit" : "dark")} off them");
+            bool good = lit && !lamps.Lit && lamps.Area.Left > 0.002 && Mathf.Abs(lamps.Area.Left / lamps.Area.Right - 1) < 0.1;
+            GD.Print($"{(good ? "ok" : "WRONG")}: {car.CarName}, brake lights {lamps.Area.Left * 1e4:F0} and {lamps.Area.Right * 1e4:F0} cm2, {(lit ? "lit" : "dark")} on the brakes, {(lamps.Lit ? "lit" : "dark")} off them");
             ok &= good;
         }
         GD.Print(ok ? "PASS" : "FAIL");

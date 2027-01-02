@@ -99,7 +99,7 @@ public partial class CarNode : Node3D
         if (Driver.Start) Vehicle.Drivetrain.Start();
         Controls = Driver.Read(Vehicle.Body.Speed);
         Vehicle.Update(Controls, delta);
-        BrakeLights.Visible = Controls.Brake > 0;
+        BrakeLights.Lit = Controls.Brake > 0;
         if (Track?.Carrying(Vehicle.Body) is { } spot) _along = spot.Along;
         Pose();
         Ticked?.Invoke();
