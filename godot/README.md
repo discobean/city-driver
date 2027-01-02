@@ -54,6 +54,7 @@ describes an engine in its format; `Native/revforge/README.md` lists what we cha
 
 **Models** of the G-Wagon, Wrangler, Fiat, RX-7 and Stunt Car are built by the scripts in `tools/models`, which share `lowpoly.py`. Run
 one with an output file, copy that to `Game/models`, then run `godot-mono --headless --path godot/Game --import`.
+Lamps go in the `Emission` material. Those at the back light up red on the brakes, so give reversing lamps another one.
 
 **Differentials** are `frontDifferential`, `centreDifferential` and `rearDifferential` in the `drivetrain` block. Their
 `kind` is `open`, `locked`, `clutch` (limited slip), `torsen` or `viscous`. They cannot be switched while driving.

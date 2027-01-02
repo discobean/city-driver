@@ -31,6 +31,7 @@ public partial class CarNode : Node3D
     readonly List<WheelNode> _wheels = [];
     readonly List<AxleNode> _axles = [];
     Node3D? _body;
+    public BrakeLights BrakeLights { get; private set; } = null!;
 
     /// <summary>The stunt track the car last started on. Null on the ground.</summary>
     public StuntTrack? Track { get; private set; }
@@ -70,6 +71,7 @@ public partial class CarNode : Node3D
         // The model faces +z; Godot's forward is -z.
         model.Transform = new(new Basis(Vector3.Up, Mathf.Pi).Scaled(Vector3.One * visual.Scale), Axes.ToGodot(visual.ForwardOffset, 0, 0));
         _body.AddChild(model);
+        model.AddChild(BrakeLights = new(model));
 
         foreach (var wheel in Vehicle.Wheels)
         {
@@ -97,6 +99,7 @@ public partial class CarNode : Node3D
         if (Driver.Start) Vehicle.Drivetrain.Start();
         Controls = Driver.Read(Vehicle.Body.Speed);
         Vehicle.Update(Controls, delta);
+        BrakeLights.Visible = Controls.Brake > 0;
         if (Track?.Carrying(Vehicle.Body) is { } spot) _along = spot.Along;
         Pose();
         Ticked?.Invoke();

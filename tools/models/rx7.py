@@ -88,9 +88,18 @@ def body():
     # ---- bonnet: a low nose that climbs quickly over the wheels, then flattens
     def over(x, z):
         """Height of the bonnet."""
-        edge = e(z) if z <= nose_z else e(nose_z) + (lip_y - e(nose_z)) * (z - nose_z) / (lip_z - nose_z)
-        fade = 1 if z <= nose_z else (lip_z - z) / (lip_z - nose_z)
-        return edge + crown * fade * (1 - min(1, max(0, (abs(x) - flat) / (shoulder - flat))))
+        x = abs(x)
+        if z <= nose_z:
+            return e(z) + crown * (1 - min(1, max(0, (x - flat) / (shoulder - flat))))
+        # On the nose, the flat triangle that the point is over.
+        inner, outer, (a, b) = (flat, e(nose_z) + crown, nose_z), (shoulder, e(nose_z), nose_z), nose[-1][:2]
+        for p, q, t in ((inner, outer, a), (outer, b, a), ((0, *inner[1:]), inner, a), ((0, *inner[1:]), a, (0, *a[1:]))):
+            size = (q[0] - p[0]) * (t[2] - p[2]) - (t[0] - p[0]) * (q[2] - p[2])
+            u = ((x - p[0]) * (t[2] - p[2]) - (t[0] - p[0]) * (z - p[2])) / size
+            v = ((q[0] - p[0]) * (z - p[2]) - (x - p[0]) * (q[2] - p[2])) / size
+            if min(u, v, 1 - u - v) > -1e-6:
+                return p[1] + u * (q[1] - p[1]) + v * (t[1] - p[1])
+        raise ValueError(f"({x}, {z}) is off the nose")
     zs = [z for z in stations if z >= cowl]
     for z0, z1 in zip(zs, zs[1:]):
         m.face([(-flat, over(0, z0), z0), (flat, over(0, z0), z0), (flat, over(0, z1), z1), (-flat, over(0, z1), z1)], "paint", UP)
@@ -103,15 +112,16 @@ def body():
     def line(p, q, wide=0.005, mirror=True):
         """A shut line on the bonnet."""
         (xa, za), (xb, zb) = p, q
-        cuts = [0, 1] + [(z - za) / (zb - za) for z in zs if zb != za and 0 < (z - za) / (zb - za) < 1]
+        cuts = [i / 12 for i in range(13)] + [(z - za) / (zb - za) for z in zs if zb != za and 0 < (z - za) / (zb - za) < 1]
         cuts = sorted(cuts)
         d = (wide, 0) if abs(za - zb) > abs(xa - xb) else (0, wide)
         at = lambda t, s: (xa + (xb - xa) * t + s * d[0], over(xa + (xb - xa) * t, za + (zb - za) * t + s * d[1]) + 0.005, za + (zb - za) * t + s * d[1])
         for t0, t1 in zip(cuts, cuts[1:]):
             (m.pair if mirror else m.face)([at(t0, -1), at(t0, 1), at(t1, 1), at(t1, -1)], "black", UP)
-    for p, q in (((0.36, 1.49), (0.63, 1.49)), ((0.63, 1.49), (0.655, 1.87)), ((0.655, 1.87), (0.40, 1.93)), ((0.40, 1.93), (0.36, 1.49)), ((0.63, 1.49), (0.655, 0.58))):
+    # The lids are square across the car at both ends. The bonnet stops a little ahead of their back edge.
+    for p, q in (((0.425, 1.45), (0.690, 1.45)), ((0.690, 1.45), (0.700, 1.87)), ((0.700, 1.87), (0.445, 1.87)), ((0.445, 1.87), (0.425, 1.45)), ((0.690, 1.45), (0.680, 0.58))):
         line(p, q)
-    line((-0.36, 1.49), (0.36, 1.49), mirror=False)
+    line((-0.428, 1.52), (0.428, 1.52), mirror=False)
     m.face([(-0.58, over(0, 0.62) + 0.005, 0.62), (0.58, over(0, 0.62) + 0.005, 0.62), (0.62, over(0, 0.52) + 0.005, 0.52), (-0.62, over(0, 0.52) + 0.005, 0.52)], "black", UP)   # wipers
 
     # ---- lamps in the front bumper strip, and a number plate
@@ -143,8 +153,8 @@ def body():
         for t0, t1 in spans:
             m.pair([on_tail(t0, y0, lift), on_tail(t1, y0, lift), on_tail(t1, y1, lift), on_tail(t0, y1, lift)], colour, [(0, 0, -1), (0.3, 0, -1), (0.8, 0, -0.5)][min(2, int(t0))], material)
     patch(((0.50, 1), (1, 2), (2, 2.55)), 0.572, 0.712, 0.005, "black")
-    patch(((0.72, 1), (1, 1.95), (2.05, 2.48)), 0.588, 0.696, 0.009, "lamp")
-    patch(((0.545, 0.70),), 0.588, 0.696, 0.009, "white", "Emission")
+    patch(((0.72, 1), (1, 1.95), (2.05, 2.48)), 0.588, 0.696, 0.009, "lamp", "Emission")
+    patch(((0.545, 0.70),), 0.588, 0.696, 0.009, "white")
     patch(((0.80, 0.95),), 0.615, 0.669, 0.012, "red")
     m.face([(-0.19, 0.575, -2.096), (0.19, 0.575, -2.096), (0.19, 0.690, -2.066), (-0.19, 0.690, -2.066)], "silver", BACK)
     # The deck behind the hatch, and a thin spoiler that kicks up at its back edge.
