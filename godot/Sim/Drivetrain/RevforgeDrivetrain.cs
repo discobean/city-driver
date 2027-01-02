@@ -66,6 +66,9 @@ public sealed unsafe class RevforgeDrivetrain : IDrivetrain, ISoundSource, IDisp
     Range _range = Range.Drive;
     bool _upHeld, _downHeld;
 
+    /// <summary>Burns fuel in the exhaust to keep the turbo spinning when the throttle is let go.</summary>
+    public bool AntiLag { get; }
+
     /// <param name="mass">Of the whole car, kg.</param>
     /// <param name="centre">Middle of the car's length, metres ahead of its centre of gravity.</param>
     public RevforgeDrivetrain(RevforgeSpec spec, IReadOnlyList<Wheel> wheels, double mass, double centre)
@@ -73,6 +76,7 @@ public sealed unsafe class RevforgeDrivetrain : IDrivetrain, ISoundSource, IDisp
         _wheels = wheels;
         _centre = centre;
         _manual = spec.Manual;
+        AntiLag = spec.Car?["antiLag"]?.GetValue<string>() is not (null or "off");
         byte* error = stackalloc byte[256];
         _car = cd_create(spec.Preset, Json(spec), (int)Math.Round(mass), ISoundSource.SampleRate, error, 256);
         if (_car.IsInvalid) throw new ArgumentException($"Revforge: {Encoding.UTF8.GetString(System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpanFromNullTerminated(error))}");

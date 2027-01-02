@@ -57,8 +57,8 @@ one with an output file, copy that to `Game/models`, then run `godot-mono --head
 Lamps go in the `Emission` material. Those at the back turn dark red, and bright red on the brakes, so give reversing lamps another one.
 
 **Flames** come out of each of a car's `tailpipes`, listed in its `visual` block as `at` (left, up and forward in the model's own
-axes) and optionally `out`, the way the pipe points. One burns with each pop in the exhaust, as big as the pop is loud. The
-engine's `pops` setting says how often: `off`, `light` or `strong`.
+axes) and optionally `out`, the way the pipe points. They burn with the pops in the exhaust: the more a pop stands out of the
+engine's noise, the likelier and bigger the flame. The engine's `pops` setting says how often it pops: `off`, `light` or `strong`.
 
 **Differentials** are `frontDifferential`, `centreDifferential` and `rearDifferential` in the `drivetrain` block. Their
 `kind` is `open`, `locked`, `clutch` (limited slip), `torsen` or `viscous`. They cannot be switched while driving.

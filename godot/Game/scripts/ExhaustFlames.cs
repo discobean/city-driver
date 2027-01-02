@@ -5,11 +5,10 @@ namespace CityDriver;
 /// <summary>Where a tailpipe ends, in the model's own axes: left, up, forward. Out is the way it points, straight back if left out.</summary>
 public sealed record TailpipeSpec(float[] At, float[]? Out = null);
 
-/// <summary>A flame from each tailpipe when unburnt fuel goes off in the exhaust. The louder the pop, the bigger the flame.</summary>
+/// <summary>A flame from each tailpipe when unburnt fuel goes off in the exhaust. See CarSound for when.</summary>
 public partial class ExhaustFlames : Node3D
 {
-    const double Life = 0.11;                       // s, of an average flame
-    const float Faintest = 0.28f, Loudest = 0.75f;  // pops, as the sound rates them
+    const double Life = 0.11;       // s, of an average flame
 
     static readonly ArrayMesh Spindle = Shape();
     static readonly StandardMaterial3D Outer = Glow(new(1, 0.36f, 0.05f, 0.8f)), Inner = Glow(new(1, 0.88f, 0.5f));
@@ -20,7 +19,7 @@ public partial class ExhaustFlames : Node3D
     double _left, _life = 1;
     float _size;
 
-    /// <summary>Pops shown since this car was loaded.</summary>
+    /// <summary>Flames since this car was loaded.</summary>
     public int Count { get; private set; }
 
     public ExhaustFlames() { } // Godot needs this to load the script
@@ -46,11 +45,11 @@ public partial class ExhaustFlames : Node3D
         AddChild(_light);
     }
 
-    /// <param name="force">How hard it popped, as the sound rates it.</param>
-    public void Fire(float force)
+    /// <param name="size">From 0, a flicker, to 1.</param>
+    public void Fire(float size)
     {
         Count++;
-        _size = Mathf.Clamp((force - Faintest) / (Loudest - Faintest), 0, 1);
+        _size = size;
         _left = _life = Life * (0.8 + 0.6 * _size);
         for (int i = 0; i < _flames.Count; i++)
         {

@@ -48,7 +48,7 @@ public partial class CarsTest : Node
             for (int f = 0; f < 3; f++) await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
             GetViewport().GetTexture().GetImage().SavePng($"{folder}/{System.IO.Path.GetFileNameWithoutExtension(car.CarFile)}-kerb-unbraked.png");
             // The biggest flame there is, when it is longest.
-            car.Flames.Fire(0.75f);
+            car.Flames.Fire(1);
             for (int t = 0; t < 4; t++) await ToSignal(GetTree(), SceneTree.SignalName.PhysicsFrame);
             await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
             GetViewport().GetTexture().GetImage().SavePng($"{folder}/{System.IO.Path.GetFileNameWithoutExtension(car.CarFile)}-flame.png");

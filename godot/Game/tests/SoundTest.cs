@@ -52,7 +52,7 @@ public partial class SoundTest : Node
             Press(Key.W, true);
             double level = Loudness(await Listen(1.5));
             Press(Key.W, false);
-            await Listen(0.6);
+            await Listen(1.2);
             flames += car.Flames.Count;
             cars += $", {car.CarName} {level:F2}";
             heardAll &= level > 0.02 && car.Vehicle.Drivetrain.Running && car.Vehicle.Body.Forward > 1;
